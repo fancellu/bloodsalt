@@ -1,0 +1,53 @@
+namespace files
+
+// Files and URIs, for the programs that give the engine its view of the world outside.
+
+/// The `file:` URI of an absolute path.
+pub fn to_uri(path: str) -> str {
+    let p = path.replace("\\", "/")
+    let out: str = if p.starts_with("/") { "file://" } else { "file:///" }
+    let b: [u8] = p
+    let hex: [u8] = "0123456789ABCDEF"
+    for i in 0..b.len() {
+        let c = b[i]
+        // What a URI cannot have becomes %XX.
+        if c <= ' ' || c >= 127 || c == '%' || c == '#' || c == '?' || c == '"' || c == '<' || c == '>' || c == '^' || c == '`' || c == '{' || c == '}' || c == '|' {
+            let x: [u8; 3] = ['%', hex[c >> 4], hex[c & 15]]
+            out.push(std.text.from_utf8_slice(x) ?? "")
+        } else { out.push(p[i..i + 1]) }
+    }
+    out
+}
+
+/// The path of a `file:` URI.
+pub fn from_uri(uri: str) -> Option<str> {
+    if !uri.starts_with("file:/") { return .None }
+    let rest: str = salt.own(uri[5..])
+    if rest.starts_with("///") { rest = salt.own(rest[2..]) } else if rest.starts_with("//") { return .None }
+    if (try rest.find("?")).ok() is .Some(i) { rest = salt.own(rest[..i]) }
+    if (try rest.find("#")).ok() is .Some(i) { rest = salt.own(rest[..i]) }
+    let out: str = ""
+    std.url.decode_segment(salt.own(rest[1..]), mut out) catch { std.Malformed { .. } => { out = salt.own(rest[1..]) } }
+    // Drive letters on Windows, a slash elsewhere.
+    let b: [u8] = out
+    .Some(if b.len() > 1 && b[1] == ':' { out } else { "/$out" })
+}
+
+/// The files in a directory whose names fit a pattern, as URIs: `dir?select=*.xml`.
+pub fn collection(uri: str) -> Vec<str> needs { std.sys.Fs } fails { salt.Err } {
+    let .Some(path) = from_uri(uri) else { fail salt.err("FODC0002", "there is no collection $uri") }
+    let glob: str = "*"
+    if (try uri.find("?")).ok() is .Some(i) {
+        for q in salt.own(uri[i + 1..]).split(";") { if q.starts_with("select=") { glob = salt.own(q[7..]) } }
+    }
+    let list = std.sys.Fs.list(path) catch { std.sys.IoError { .. } => { fail salt.err("FODC0002", "$path is not a directory") } }
+    let names: Vec<str> = [e.name.clone() for e in list if !(e.kind is .Dir) && salt.glob_fits(e.name, glob)]
+    names.sort()
+    [to_uri(std.path.join(path, n)) for n in names]
+}
+
+/// What is in a file.
+pub fn read(uri: str) -> Vec<u8> needs { std.sys.Fs } fails { salt.Err } {
+    let .Some(path) = from_uri(uri) else { fail salt.err("FODC0002", "cannot read $uri: only files can be read") }
+    std.sys.Fs.read(path) catch { std.sys.IoError { .. } => { fail salt.err("FODC0002", "cannot read $path") } }
+}

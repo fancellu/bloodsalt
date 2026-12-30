@@ -1,0 +1,104 @@
+namespace salt
+
+// XInclude: `xi:include` elements give way to what they name. The tree is written again with everything in place.
+
+pub const NS_XI: str = "http://www.w3.org/2001/XInclude"
+
+fn World.is_xi(w: World, n: u32, local: str) -> bool {
+    w.nodes[n].kind is .Elem && w.uri(w.nodes[n].name) == NS_XI && w.local(w.nodes[n].name) == local
+}
+
+/// The document with everything included. It is `d` itself when there is nothing to include.
+pub fn World.xincluded(mut w: World, d: u32, open: Vec<str>) -> u32 needs { Outside } fails { Err } {
+    let any = false
+    for i in d..w.nodes[d].end { if w.is_xi(i, "include") { any = true } }
+    if !any { return d }
+    let u = w.base_uri(d)
+    let height = w.bs.len()
+    errdefer w.bs.truncate(height)
+    w.begin(w.sym(u))
+    let info = w.nodes[d].nsm
+    w.start_doc(info)
+    w.xi_children(d, open)?
+    w.end_node()
+    let r = w.finish()
+    if info != NONE { w.docs[info].root = r }
+    r
+}
+
+/// Copies what is in a node, attributes and all.
+fn World.xi_children(mut w: World, n: u32, open: Vec<str>) needs { Outside } fails { Err } {
+    let i = n + 1
+    let end = w.nodes[n].end
+    while i < end {
+        w.xi_node(i, open, "")?
+        i = w.nodes[i].end
+    }
+}
+
+/// Copies one node. `href` is for an element at the top of an included document: it becomes its `xml:base`, so that what
+/// is in it stays where it was. One that has an `xml:base` keeps it as it is. The specification of XInclude would resolve
+/// it, but the parser that Saxon uses does not.
+fn World.xi_node(mut w: World, n: u32, open: Vec<str>, href: str) needs { Outside } fails { Err } {
+    let x = w.nodes[n]
+    if !(x.kind is .Elem) { return w.copy_node(n, false) }
+    if w.is_xi(n, "include") { return w.xi_include(n, open)? }
+    w.start_elem(x.name, x.pfx, x.nsm, false)
+    let k = w.bs.len() - 1
+    // Its namespaces are complete, and its line is where it was.
+    w.bs[k].starting = false
+    let me = w.bs[k].nodes.len() - 1
+    w.bs[k].nodes[me].n = x.n
+    let name = w.name_of(NS_XML, "base")
+    if href != "" && w.attr_of(n, name) is .None {
+        let at = w.text.len()
+        w.text.push(href)
+        w.add_attr(name, 1, at, href.len().to_u32(), 0)
+    }
+    w.xi_children(n, open)?
+    w.end_node()
+}
+
+fn World.xi_att(mut w: World, n: u32, name: str) -> str {
+    let k = w.name_of("", name)
+    match w.attr_of(n, k) { .Some(a) => own(trim_ws(w.view(w.nodes[a].at, w.nodes[a].n))), .None => "" }
+}
+
+fn World.xi_include(mut w: World, n: u32, open: Vec<str>) needs { Outside } fails { Err } {
+    let href = w.xi_att(n, "href")
+    let parse = w.xi_att(n, "parse")
+    if parse != "" && parse != "xml" && parse != "text" { fail err("FODC0002", "xi:include cannot parse as ${show_short(parse)}") }
+    if w.xi_att(n, "xpointer") != "" { fail err("FODC0002", "xi:include with an xpointer is not supported") }
+    if href == "" { fail err("FODC0002", "xi:include needs href") }
+    let uri = resolve_uri(w.base_uri(n), href)
+    if parse != "text" && open.contains(uri) { fail err("FODC0002", "$uri includes itself") }
+    let got = try Outside.fetch(uri)
+    let bytes: Vec<u8> = match got {
+        .Ok(b) => b,
+        .Err(e) => {
+            // Something else may stand in for what is not there.
+            let c = w.first_child(n)
+            while c != NONE {
+                if w.is_xi(c, "fallback") { return w.xi_children(c, open)? }
+                c = w.next_sibling(c)
+            }
+            fail e
+        },
+    }
+    if parse == "text" {
+        let s = line_ends(decode(bytes, w.xi_att(n, "encoding"))?)
+        let at = w.text.len()
+        w.text.push(s)
+        w.add_text(at, s.len().to_u32(), 0)
+        return
+    }
+    let text = decode_xml(bytes) catch { Err { msg, .. } => { fail err("FODC0002", "$uri: $msg") } }
+    let d = w.parse_xml(text, XmlOpts { base: uri.clone(), doc_uri: uri.clone(), external: w.external })?
+    let inside = open.clone()
+    inside.push(uri.clone())
+    let i = w.first_child(d)
+    while i != NONE {
+        w.xi_node(i, inside, href)?
+        i = w.next_sibling(i)
+    }
+}

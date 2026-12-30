@@ -391,3 +391,28 @@ pub fn encode(s: str, encoding: str) -> Vec<u8> {
     for c in b { out.push(c) }
     out
 }
+
+/// Does a name fit a pattern with `*` and `?`?
+pub fn glob_fits(name: str, glob: str) -> bool {
+    let a: [u8] = name
+    let g: [u8] = glob
+    let i: u64 = 0
+    let j: u64 = 0
+    // Where to go on after the last star, when what follows does not fit.
+    let star: Option<(u64, u64)> = .None
+    while i < a.len() {
+        if j < g.len() && g[j] == '*' {
+            star = .Some((j + 1, i))
+            j += 1
+        } else if j < g.len() && (g[j] == '?' || g[j] == a[i]) {
+            i += 1
+            j += 1
+        } else if star is .Some(s) {
+            j = s.0
+            i = s.1 + 1
+            star = .Some((s.0, i))
+        } else { return false }
+    }
+    while j < g.len() && g[j] == '*' { j += 1 }
+    j == g.len()
+}

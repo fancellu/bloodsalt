@@ -87,6 +87,32 @@ fn Xc.settles(mut x: Xc, what: str, prec: u32, pkg: u32) { x.clashes.retain { q 
 
 fn Xc.clash(mut x: Xc, what: str, prec: u32, pkg: u32, e: Err) { x.clashes.push((own(what), prec, pkg, e.clone())) }
 
+/// Remembers a static error, so that the rest of the stylesheet can be looked at too.
+fn World.report(mut w: World, e: Err) { if w.reported.len() < 100 { w.reported.push(e.clone()) } }
+
+/// Fails with the first error that was reported, if there is one.
+fn World.stop_if_wrong(w: World) fails { Err } { if w.reported.len() > 0 { fail w.reported[0].clone() } }
+
+/// What the compiler has open, to go on after an error.
+struct Place { frames: u64, vars: u64, iters: u64, can_jump: bool, s: str, i: u64, cur: u32, saw: bool, pattern: bool }
+
+fn Xc.place(x: Xc) -> Place {
+    let n = x.c.frames.len()
+    Place { frames: n, vars: x.c.frames[n - 1].vars.len(), iters: x.iters.len(), can_jump: x.can_jump, s: x.c.s.clone(), i: x.c.i, cur: x.c.cur_slot, saw: x.c.saw_pos, pattern: x.c.pattern }
+}
+
+fn Xc.return_to(mut x: Xc, p: Place) {
+    x.c.frames.truncate(p.frames)
+    x.c.release(p.vars)
+    x.iters.truncate(p.iters)
+    x.can_jump = p.can_jump
+    x.c.s = p.s.clone()
+    x.c.i = p.i
+    x.c.cur_slot = p.cur
+    x.c.saw_pos = p.saw
+    x.c.pattern = p.pattern
+}
+
 pub fn xerr(code: str, msg: str) -> Err { err(code, msg) }
 
 /// An error at an element of the stylesheet.
@@ -149,7 +175,10 @@ fn World.static_at(mut w: World, mut x: Xc, n: u32) fails { Err } {
     let i = n
     while i != NONE && w.nodes[i].kind is .Elem {
         up.push(i)
-        i = w.nodes[i].parent
+        // What is around a stylesheet in another document means nothing to it.
+        let up_ = w.nodes[i].parent
+        if (w.is_xsl(i, "stylesheet") || w.is_xsl(i, "transform") || w.is_xsl(i, "package")) && !(up_ != NONE && w.in_xsl(up_)) { break }
+        i = up_
     }
     x.c.sc = StaticCx { pkg: x.pkg }
     x.expand = false
@@ -212,18 +241,25 @@ fn World.enter(mut w: World, mut x: Xc, n: u32) fails { Err } {
             let ps = if p == "#default" { 0 } else { w.sym(p) }
             let u = w.ns_get(w.nodes[n].nsm, ps) ?? 0
             if u == 0 { fail w.at_node("XTSE1430", n, "the prefix $p is not declared") }
+            if is_reserved_ns(w.symv(u)) {
+                let e = w.at_node("XTSE0085", n, "${w.symv(u)} is reserved, so it cannot be for extension instructions")
+                if w.reported.len() == 0 { w.report(e) }
+            }
             x.extension.push(u)
             x.excluded.push(u)
         }
     }
     if w.std_att(x, n, "default-validation") is .Some(v) {
         match trim_ws(v) {
-            "preserve" | "strip" => {},
-            "strict" | "lax" => { fail w.at_node("XTSE1660", n, "this processor cannot validate") },
+            "preserve" | "strip" | "lax" => {},
+            "strict" => { fail w.at_node("XTSE1660", n, "this processor cannot validate") },
             _ => { fail w.at_node("XTSE0020", n, "a bad value for default-validation") },
         }
     }
 }
+
+/// Namespaces that stylesheets cannot use for things of their own.
+fn is_reserved_ns(u: str) -> bool { in_list(u, [NS_XSL, NS_XS, NS_XSI, NS_XML, NS_FN, NS_MATH, NS_MAP, NS_ARRAY, NS_ERR]) }
 
 /// A name in the stylesheet: an EQName. Without a prefix it is in no namespace.
 fn World.xname(mut w: World, n: u32, s: str, code: str) -> u32 fails { Err } {
@@ -386,6 +422,11 @@ fn is_blank_xpath(s: str) -> bool {
 
 // ---- Modules --------------------------------------------------------------------------------------------------------
 
+/// The version that holds for an element, which can have its own.
+fn World.version_at(w: World, x: Xc, n: u32) -> f64 {
+    match w.std_att(x, n, "version") { .Some(v) => match BigDec.parse(trim_ws(v)) { .Some(d) => d.to_f64(), .None => x.version }, .None => x.version }
+}
+
 /// Evaluates `use-when` and shadow attributes for an element and everything in it. False when it goes away.
 fn World.prepare(mut w: World, mut x: Xc, n: u32) -> bool needs { Outside } fails { Err } {
     let xsl = w.in_xsl(n)
@@ -525,6 +566,11 @@ fn World.read_module(mut w: World, mut x: Xc, n: u32, mut lv: Level, uri: str, h
         if y.kind is .Elem {
             x.c.sc = sc
             x.version = ver
+            // Declarations of a later version are not looked at.
+            if w.in_xsl(i) && element_row(w.local(w.nodes[i].name)) is .None && w.version_at(x, i) > 3.0 {
+                i = w.next_sibling(i)
+                continue
+            }
             if !w.prepare(mut x, i)? {
                 let _ = x.gone.insert(i)
                 i = w.next_sibling(i)

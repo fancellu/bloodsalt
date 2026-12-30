@@ -29,6 +29,7 @@ What is next to this folder: `saxon-he` (sources, jar and its results in `work/`
 | Folder | What |
 | --- | --- |
 | `salt/` | the engine. `world` and `build` are the data, `xpath` the compiler, `eval` the evaluator, `fn_*` the functions, `xsl_*` everything about stylesheets |
+| `files/` | files, URIs and the web, for the two programs below |
 | `cli/` | the command line program |
 | `suite/` | the driver for the W3C suites |
 | `tools/` | scripts around them |
@@ -47,10 +48,13 @@ Within XSLT: `xsl_load` reads modules, `xsl_decl` settles declarations and packa
   it back. `w.xc.temp` says that this is a temporary output state, where `xsl:result-document` is an error.
 * **Errors.** `w.save()` and `w.restore(m)` put the stacks back; only code that catches an error needs them. Code between
   the two may leave everything in disorder. An error gets its line from the innermost instruction (`World.placed`).
+* **Static errors** are collected in `w.reported`: `World.content` goes on after a bad instruction, and `compile_package`
+  after a bad declaration or body. Code that fails may leave the compiler anywhere, and `Xc.return_to` puts it back.
 * **Ranges.** `Item.Range` stands for more than 100,000 integers, alone on the stack. Call `w.expand(b)` before you count
   or index items, or handle it.
 * **Namespaces** of an element are complete: an index to all prefixes in scope. A copy brings its own and adds what the
-  new parent passes on.
+  new parent passes on. `Builder.pass` is what an open element passes on: with `inherit-namespaces="no"` that is not
+  nothing, but what it took over itself.
 * **Traps kill the process.** Arithmetic on values from outside needs `checked_*`, and a slice of a string must start and
   end between characters.
 * **No quadratic surprises.** `base_uri`, `root_of` and `path_of` walk up the tree. Calling one for each node made the
@@ -63,7 +67,10 @@ Within XSLT: `xsl_load` reads modules, `xsl_decl` settles declarations and packa
   and `tools/differential.py` compares the program's output with Saxon's.
 * As Saxon's driver does, `assert-xml` ignores text that is only whitespace, and `as` on a parameter in the catalog
   does not fail a test.
-* Some failures are not ours to fix: tests that read from the web, and pairs of tests that want opposite results.
+* **Read the dependencies of a test.** Pairs of tests want opposite results, one for XML Schema 1.0 and one for 1.1, or one
+  with assertions and one without. The driver sets `xsd10`, `xml11`, `assertions` and `xinclude` from the catalog.
+* Any of the static errors that are reported will do, as with Saxon's driver. Look at the first one all the same.
+* `unparsed-text-2002` and `2003` read pages from w3.org. Without a network they show up as `LOST`.
 
 ## What we learned about Blood 0.0.28
 
@@ -81,6 +88,8 @@ Within XSLT: `xsl_load` reads modules, `xsl_decl` settles declarations and packa
 * **The main stack is 8 MB on Windows** and nothing in the language changes that. `tools/stack.py` changes the header of
   the finished program. The limit `MAX_DEPTH` is set for the 1 GB that it gives. Unit tests run with the small stack, so
   recursion in them must stay shallow.
+* **`std.sys.argv_command` throws standard output away.** `std.sys.command` with `std.sys.arg` captures it.
+* **A program cannot be a dependency**, so what two programs share is a library of its own.
 * **`std.sys.cwd` needs FFI**, so `cli/package.blood` has an `ffi` entry although nothing else there needs one.
 * **`pkg/xml`** is a tokenizer. It has no namespaces, no DTDs and no tree, which is most of the work, so it is not used.
 * `blood build --lto thin` takes 5 to 15 seconds and gives a program that is fast enough to run 8,000 tests in 7 seconds.

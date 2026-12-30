@@ -172,6 +172,8 @@ pub struct NodeTest {
     pub inner: u32 = NONE
     /// The type in `element(*, T)`.
     pub ty: T = .AnyType
+    /// `element(e, T)` has no nilled elements, but `element(e, T?)` and `element(e)` do.
+    pub no_nil: bool = false
 }
 
 /// An item type. Parts are indices into `itys` and `stys`.
@@ -427,7 +429,7 @@ pub fn World.item_within(w: World, a: u32, b: u32) -> bool {
             let q = w.tests[u]
             if p.kinds & ~q.kinds != 0 { return false }
             if q.inner != NONE && (p.inner == NONE || !(w.tests[p.inner].name == w.tests[q.inner].name || w.tests[q.inner].name is .Any)) { return false }
-            if !p.ty.is_a(q.ty) { return false }
+            if !p.ty.is_a(q.ty) || q.no_nil && !p.no_nil { return false }
             match q.name {
                 .Any => true,
                 .Is(_) => p.name == q.name,

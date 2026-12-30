@@ -284,7 +284,7 @@ fn Ser.text(mut o: Ser, s: str, raw: bool, cdata: bool) fails { Err } {
 
 fn Ser.put_text(mut o: Ser, s: str, raw: bool, cdata: bool) fails { Err } {
     o.close_tag()
-    if cdata {
+    if cdata && !raw {
         // Characters that the encoding does not have go outside the section.
         let open = false
         let b: [u8] = s
@@ -711,10 +711,7 @@ pub fn World.copy_node(mut w: World, n: u32, inherit: bool) {
             w.start_elem(x.name, x.pfx, x.nsm, false)
             // What the elements around the copy pass on goes to everything in it.
             let extra: u32 = 0
-            if inherit && depth > 0 && w.bs[k].inherit[depth - 1] {
-                let up = w.bs[k].nodes[w.bs[k].open[depth - 1].node]
-                if up.kind is .Elem { extra = up.nsm }
-            }
+            if inherit && depth > 0 { extra = w.bs[k].pass[depth - 1] }
             w.copy_inside(n, extra)
             w.end_node()
         },
@@ -983,7 +980,7 @@ fn World.adaptive_item(mut w: World, x: Item, p: OutProps, mut out: std.bytes.By
                 out.push_str("${w.qname(y.name, y.pfx)}=\"${o.out.to_str() ?? ""}\"")
                 return
             }
-            let q = OutProps { method: "xml", omit: "yes", indent: p.indent.clone(), encoding: p.encoding.clone(), chars: p.chars.clone(), lenient: true }
+            let q = OutProps { method: "xml", omit: if p.omit == "no" { "no" } else { "yes" }, indent: p.indent.clone(), encoding: p.encoding.clone(), chars: p.chars.clone(), lenient: true }
             let b = w.st.len()
             w.push(x)
             let s = w.serialize(b, q)?
@@ -1060,6 +1057,13 @@ fn sci_dbl(d: f64) -> str {
 pub const NS_OUT: str = "http://www.w3.org/2010/xslt-xquery-serialization"
 
 /// Sets one parameter from its text. `nsm` resolves prefixes in lists of names.
+/// Punctuation that a public identifier can have.
+fn is_pubid(c: u8) -> bool {
+    let good: [u8] = "-'()+,./:=?;!*#@$$_%"
+    for g in good { if g == c { return true } }
+    false
+}
+
 pub fn World.set_param(mut w: World, mut p: OutProps, name: str, value: str, nsm: u32, elem_ns: bool, bad: str) fails { Err } {
     let v: str = trim_ws(value).to_owned()
     let flag: str = match v { "yes" | "true" | "1" => "yes", "no" | "false" | "0" => "no", _ => "" }
@@ -1093,6 +1097,8 @@ pub fn World.set_param(mut w: World, mut p: OutProps, name: str, value: str, nsm
             p.standalone = if flag == "" { v } else { flag }
         },
         "doctype-public" => {
+            let b: [u8] = v
+            for c in b { if !(std.text.is_ascii_alnum(c) || c == ' ' || c == '\r' || c == '\n' || is_pubid(c)) { fail need } }
             p.public_id = value.clone()
             p.has_public = value != ""
         },

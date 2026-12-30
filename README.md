@@ -14,10 +14,11 @@ Bloodsalt is scored on the tests that Saxon-HE passes:
 
 | W3C suite | Saxon-HE 13.1 passes | Bloodsalt passes of those |
 | --- | --- | --- |
-| XSLT 3.0 (`xslt30-test`) | 8,222 | 8,179 (99.5%) |
+| XSLT 3.0 (`xslt30-test`) | 8,222 | 8,222 (100%) |
 | XPath 3.1 (`qt3tests`) | 22,001 | 21,959 (99.8%) |
 
-Error codes must match exactly. `tools/differential.py` also runs both programs on the sample stylesheets of SaxonC and
+Error codes must match exactly. A stylesheet with several static errors passes when one of those that Bloodsalt reports is
+the expected one, as with Saxon's driver; four tests need that. Two tests read pages from w3.org. `tools/differential.py` also runs both programs on the sample stylesheets of SaxonC and
 Saxon, and on a DocBook article turned into XSL-FO and HTML. In all 102 cases where Saxon gives a result, Bloodsalt gives
 the same one, apart from generated IDs, times, version names and the order of namespace declarations. Where both fail, 17
 of 107 errors have another code.
@@ -30,17 +31,17 @@ JVM that is already warm would do far better than that.
 
 Templates, modes, packages, accumulators, `xsl:iterate`, `xsl:merge`, `xsl:try`, `xsl:evaluate`, `fn:transform`, maps,
 arrays, higher-order functions, JSON, all output methods, character maps, DTDs, decimal formats, `format-date` and so on.
-Version 1.0 behaviour is there too, with `exsl:node-set`.
+Version 1.0 behaviour is there too, with `exsl:node-set`. XInclude works for whole documents and text, without `xpointer`.
 
 ### What is not
 
 * Schema-awareness and streaming. Saxon-HE does not have them either; `streamable="yes"` is accepted and changes nothing.
 * XQuery, XSLT 4.0 drafts, and extension functions in Java.
-* Reading from the web. Only `file:` URIs work, so a document whose DTD is on a web server cannot be read.
+* Reading from the web without being told to. `-net:on` allows it, with `curl`, because the TLS in Blood's own packages is
+  not audited yet.
 * The full Unicode Collation Algorithm. `http://www.w3.org/2013/collation/UCA` compares by base letter, accent and case,
   without the tailoring for languages.
 * Local time: the implicit time zone is UTC.
-* XInclude.
 
 The tests that fail are listed in `suite/out/xslt-fails.tsv` and `qt3-fails.tsv` after a run of the suites.
 
@@ -72,6 +73,9 @@ The options are Saxon's. `bloodsalt -?` lists them all.
 | `?name=EXPR`, `+name=FILE` | a parameter as an XPath expression, or a document |
 | `!indent=yes` | a serialization parameter |
 | `-external:off` | do not read external entities and DTDs of documents |
+| `-net:on` | read `http:` and `https:` URIs, with `curl` |
+| `-xi:on` | expand `xi:include` in documents |
+| `-ea:on` | check `xsl:assert`, which is ignored otherwise, as with Saxon |
 
 ```
 $ bloodsalt -xpath:"for $i in 1 to 3 return $i * $i"
@@ -80,7 +84,8 @@ $ bloodsalt -xpath:"for $i in 1 to 3 return $i * $i"
 9
 ```
 
-Messages and errors go to standard error, with the line of the stylesheet. The exit status is 0, 1 for a
+Messages and errors go to standard error, with the line of the stylesheet. All static errors are shown, not only the
+first. The exit status is 0, 1 for a
 transformation that failed, or 2 for bad options.
 
 **Stylesheets are programs.** One that you do not trust can read any file that you can, and write files with

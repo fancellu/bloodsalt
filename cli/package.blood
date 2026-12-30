@@ -3,7 +3,7 @@ Package {
     version: "0.1.0"
     src: "."
     entry: "bloodsalt.main"
-    deps: [Dep { name: "salt" }]
+    deps: [Dep { name: "salt" }, Dep { name: "files" }]
     // Only to ask for the working directory.
     ffi: Ffi { symbols: ["getcwd"] }
 }

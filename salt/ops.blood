@@ -215,6 +215,7 @@ pub struct Func {
     pub cache: bool = false
     /// new-each-time="no".
     pub once: bool = false
+    pub abst: bool = false
     pub pkg: u32 = 0
 }
 

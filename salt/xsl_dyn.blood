@@ -36,6 +36,7 @@ fn World.result_op(mut w: World, at: u32, n: u32, x: u32) needs { Outside } fail
         let m = if sc.elem_ns == 0 { sc.nsm } else { w.ns_with(sc.nsm, 0, sc.elem_ns) }
         w.set_param(mut p, a, v, m, true, "XTDE0030") catch { Err { code, msg, .. } => { fail err(if code == "FORG0001" || code == "FONS0004" { "XTDE0030" } else { code }, msg) } }
     }
+    if p.method == "adaptive" && p.omit == "" { p.omit = "no" }
     let to = if href == "" { w.pr.base_out.clone() } else { resolve_uri(w.pr.base_out, href) }
     if to.contains("#") { fail err("XTDE1461", "the URI of a result cannot have a fragment") }
     if w.loaded.get_view_str(to) is .Some(d) && d != NONE { fail err("XTDE1500", "$to has been read, so it cannot be written") }
@@ -509,7 +510,8 @@ fn World.fn_xslt(mut w: World, g: Builtin, sc: u32, a: Args) needs { Outside } f
             let s = w.arg_str(a, 0)
             let c = w.scs[sc]
             let q = w.eq_or_qname(s, if c.elem_ns != 0 { w.ns_with(c.nsm, 0, c.elem_ns) } else { c.nsm }, true) catch { Err { .. } => { fail err("XTDE1428", "${show_short(s)} is not a name") } }
-            w.push_bool(w.uri(q) == NS_XS && type_named(w.local(q)) is .Some(_))
+            // This type came with XML Schema 1.1.
+            w.push_bool(w.uri(q) == NS_XS && type_named(w.local(q)) is .Some(_) && !(w.xsd10 && w.local(q) == "dateTimeStamp"))
         },
         .StreamAvailable => {
             // Everything is read as a whole, so this only says whether it can be read.
@@ -518,7 +520,7 @@ fn World.fn_xslt(mut w: World, g: Builtin, sc: u32, a: Args) needs { Outside } f
                 let m = w.save()
                 let s = w.arg_str(a, 0)
                 if (try Outside.fetch(resolve_uri(w.symv(w.scs[sc].base), s))).ok() is .Some(b) {
-                    if (try decode_xml(b)).ok() is .Some(t) { ok = trim_ws(t).starts_with("<") || t.starts_with("\u{FEFF}<") }
+                    if (try decode_xml(b)).ok() is .Some(t) { ok = starts_as_xml(t) }
                 }
                 w.restore(m)
             }
@@ -550,10 +552,37 @@ fn World.fn_xslt(mut w: World, g: Builtin, sc: u32, a: Args) needs { Outside } f
     }
 }
 
+/// Does text have an element after what may come before one? That is as far as this looks.
+fn starts_as_xml(s: str) -> bool {
+    let b: [u8] = s
+    let i: u64 = if s.starts_with("\u{FEFF}") { 3 } else { 0 }
+    while i < b.len() {
+        i = skip_ws(b, i)
+        if starts(b, i, "<!--") { i = (try s.find_from("-->", i + 4)).ok() ?? { return false } } else if starts(b, i, "<?") { i = (try s.find_from("?>", i)).ok() ?? { return false } } else if starts(b, i, "<!DOCTYPE") {
+            // To the end of the internal subset, past strings and comments.
+            let inside = false
+            while i < b.len() && (inside || b[i] != '>') {
+                if starts(b, i, "<!--") { i = (try s.find_from("-->", i + 4)).ok() ?? { return false } } else if b[i] == '"' || b[i] == '\'' {
+                    let q = b[i]
+                    i += 1
+                    while i < b.len() && b[i] != q { i += 1 }
+                } else if b[i] == '[' { inside = true } else if b[i] == ']' { inside = false }
+                i += 1
+            }
+        } else { return i < b.len() && b[i] == '<' && name_end(s, i + 1) > i + 1 }
+        while i < b.len() && b[i] != '>' { i += 1 }
+        i += 1
+    }
+    false
+}
+
 /// `fn:snapshot`: a copy of a node with copies of its ancestors, without their other content.
 fn World.snapshot(mut w: World, x: Item) -> Item fails { Err } {
-    let .Node(n) = x else { return x }
+    // A namespace node belongs to an element like an attribute, and is made from the copy of that.
+    let space: Option<(u32, u32)> = if x is .Ns { el, pfx, uri } && el != NONE { .Some((pfx, uri)) } else { .None }
+    let n: u32 = match x { .Node(n) => n, .Ns { el, .. } => if el == NONE { return x } else { el }, _ => { return x } }
     let up: Vec<u32> = []
+    if space is .Some(_) { up.push(n) }
     let i = w.nodes[n].parent
     while i != NONE {
         up.push(i)
@@ -562,7 +591,7 @@ fn World.snapshot(mut w: World, x: Item) -> Item fails { Err } {
     let u = w.base_uri(n)
     let us = w.sym(u)
     w.begin(us)
-    if up.len() == 0 && !(w.nodes[n].kind is .Elem | .Doc) {
+    if up.len() == 0 && space is .None && !(w.nodes[n].kind is .Elem | .Doc) {
         w.bs.truncate(w.bs.len() - 1)
         let y = w.nodes[n]
         let id = w.nodes.len().to_u32()
@@ -570,11 +599,17 @@ fn World.snapshot(mut w: World, x: Item) -> Item fails { Err } {
         return .Node(id)
     }
     let depth = up.len()
-    let attr = w.nodes[n].kind is .Attr
+    let top = w.root_of(n)
+    let up_doc: u32 = if w.nodes[top].kind is .Doc { top } else { NONE }
+    let attr = w.nodes[n].kind is .Attr || space is .Some(_)
     let pos: u32 = 0
     while (try up.pop()).ok() is .Some(k) {
         let y = w.nodes[k]
         if y.kind is .Doc { w.start_doc(NONE) } else {
+            if space is .Some(_) && k == n {
+                w.settle()
+                pos = w.bs[w.bs.len() - 1].nodes.len().to_u32()
+            }
             w.start_elem(y.name, y.pfx, y.nsm, true)
             let j = k + 1
             while j < y.end && w.nodes[j].kind is .Attr {
@@ -594,6 +629,8 @@ fn World.snapshot(mut w: World, x: Item) -> Item fails { Err } {
     }
     for _ in 0..depth { w.end_node() }
     let r = w.finish()
+    if up_doc != NONE { w.keep_entities(up_doc, r) }
+    if space is .Some(s) { return .Ns { el: r + pos, pfx: s.0, uri: s.1 } }
     // Its nodes have the accumulator values of the originals.
     let from: Vec<(u32, u32, u32)> = [(r + pos, n, if attr { 1 } else { w.nodes[n].end - n })]
     let k = w.nodes[n].parent
@@ -625,10 +662,10 @@ fn World.fn_document(mut w: World, sc: u32, a: Args) needs { Outside } fails { E
             if !good_uri(u) { fail err("FODC0005", "${show_short(u)} is not a URI") }
             if base == "" && Uri.split(u).scheme == "" { fail err("XTDE1162", "the relative URI ${show_short(u)} has no base") }
             let to = resolve_uri(base, u)
+            if (try to.find("#")).ok() is .Some(k) && k + 1 < to.len() && !is_ncname(to[k + 1..]) { fail err("XTDE1160", "the fragment ${show_short(to[k + 1..])} is not an ID") }
             let d = w.load_for(to, w.scs[sc].pkg)?
             if (try to.find("#")).ok() is .Some(k) && k + 1 < to.len() {
                 let id = own(to[k + 1..])
-                if !is_ncname(id) { fail err("XTDE1160", "the fragment ${show_short(id)} is not an ID") }
                 let m = w.ids(d)
                 if w.id_maps[m].get_view_str(id) is .Some(n) { let q = n; w.st.push(.Node(q)) }
             } else {

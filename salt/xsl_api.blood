@@ -25,7 +25,18 @@ pub fn World.compile_sheet(mut w: World, mut x: Xc, uri: str, top: u32) needs { 
     w.pr = Prog {}
     let none: Map<CKey, u32> = Map.new()
     w.pr.main = 1
-    let p = w.compile_package(mut x, top, uri, none)?
+    // Another stylesheet may be waiting for this one: fn:transform.
+    let before = std.mem.replace(mut w.reported, [])
+    let r = try w.compile_package(mut x, top, uri, none)
+    let p: u32 = match r {
+        .Ok(p) => p,
+        .Err(e) => {
+            if w.reported.len() == 0 { w.report(e) }
+            fail w.reported[0].clone()
+        },
+    }
+    w.stop_if_wrong()?
+    w.reported = before
     w.pr.main = p
     // Nothing abstract may be left in what is run.
     for c in w.pr.pkgs[p].comps.values() {
@@ -56,8 +67,8 @@ fn World.says_visibility(w: World, n: u32) -> bool {
 fn World.start_at(w: World, k: CKey, code: str, what: str) -> u32 fails { Err } {
     let p = w.pr.main
     let c = w.pr.pkgs[p].comps.get_cloned(k) ?? { fail err(code, "there is no $what ${w.eqname(k.name)}") }
-    let said = k.kind == .Function && c.node != NONE && w.says_visibility(c.node)
-    if (w.pr.pkgs[p].is_pkg || said) && !(c.vis is .Public | .Final) { fail err(code, "the $what ${w.eqname(k.name)} is not public") }
+    // A function is private unless it says otherwise, even without a package.
+    if (w.pr.pkgs[p].is_pkg || k.kind == .Function) && !(c.vis is .Public | .Final) { fail err(code, "the $what ${w.eqname(k.name)} is not public") }
     c.at
 }
 
@@ -219,6 +230,8 @@ pub fn World.main_props(w: World) -> OutProps {
     if w.pr.main_props is .Some(p) { return p.clone() }
     let p: OutProps = w.pr.pkgs[w.pr.main].outputs.get_cloned(NONE) ?? OutProps {}
     p.v1 = w.pr.pkgs[w.pr.main].v1
+    // Nodes in adaptive output have an XML declaration, unless the stylesheet says that they do not.
+    if p.method == "adaptive" && p.omit == "" { p.omit = "no" }
     p
 }
 
@@ -287,6 +300,7 @@ fn World.fn_transform(mut w: World, sc: u32, a: Args) needs { Outside } fails { 
     let xslt = w.is_xslt
     let loaded = std.mem.replace(mut w.loaded, Map.new())
     let formats = std.mem.replace(mut w.formats, [])
+    let reported = std.mem.replace(mut w.reported, [])
     w.tree = false
     let r: Result<Vec<(str, Val)>, Err> = try { w.transform_with(m, base)? }
     w.pr = old_pr
@@ -295,6 +309,7 @@ fn World.fn_transform(mut w: World, sc: u32, a: Args) needs { Outside } fails { 
     w.is_xslt = xslt
     w.loaded = loaded
     w.formats = formats
+    w.reported = reported
     let list: Vec<(str, Val)> = match r { .Ok(l) => l, .Err(e) => { fail e } }
     // The function that looks at each result belongs to the stylesheet that called, so it runs when that is back.
     let post: Option<Item> = .None

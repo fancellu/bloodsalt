@@ -997,7 +997,9 @@ fn World.to_type_of(mut w: World, x: Item, y: Item) -> Item fails { Err } {
     if num_kind(y) != .Not { return w.cast(x, .Dbl, 0)? }
     if t.prim() is .Str | .Uri { return w.typed(x) }
     if t is .Dtd | .Ymd { return w.cast(x, t, 0)? }
-    if t.prim() is .QName | .Notation { fail err("XPTY0004", "cannot compare an untyped value with an xs:QName") }
+    // The prefix means what it means where the comparison is.
+    if t.prim() is .QName { return w.cast(x, .QName, w.cmp_nsm)? }
+    if t.prim() is .Notation { fail err("XPTY0004", "cannot compare an untyped value with an xs:NOTATION") }
     w.cast(x, t.prim(), 0)?
 }
 
@@ -1010,6 +1012,7 @@ fn World.general(mut w: World, op: Cmp, a: u32, b: u32, sc: u32, v1: bool) -> bo
     if v1 { return w.general_v1(op, base, mid, sc)? }
     w.atomize_part(base, mid)?
     let coll = w.scs[sc].coll
+    w.cmp_nsm = w.scs[sc].nsm
     let end = w.st.len()
     if end == base { return false }
     // The left side may have changed its size.

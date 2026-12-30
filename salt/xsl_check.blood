@@ -135,7 +135,7 @@ fn World.check_elem(mut w: World, mut x: Xc, n: u32) fails { Err } {
         if !known && !forward { fail w.at_node("XTSE0090", n, "xsl:$l has no attribute $k") }
     }
     for z in words {
-        if z.ends_with("!") && w.xa(x, n, z[..z.len() - 1]) is .None { fail w.at_node(if w.xa(x, n, "type") is .Some(_) && in_list("type", words) { "XTSE1660" } else { "XTSE0010" }, n, "xsl:$l needs the attribute ${z[..z.len() - 1]}") }
+        if z.ends_with("!") && w.xa(x, n, z[..z.len() - 1]) is .None { fail w.at_node(if w.xa(x, n, "type") is .Some(_) && in_list("type", words) || w.xa(x, n, "validation") is .Some(v) && trim_ws(v) == "strict" { "XTSE1660" } else { "XTSE0010" }, n, "xsl:$l needs the attribute ${z[..z.len() - 1]}") }
     }
     let content = row[2].clone()
     if content == "seq" || content == "top" { return }

@@ -203,3 +203,53 @@ test "comments in a stylesheet as text" {
 test "comments in a stylesheet as a node" {
     assert one("<xsl:template name=\"xsl:initial-template\"><xsl:variable name=\"inner\" as=\"xs:string\">&lt;xsl:stylesheet version=\"3.0\" xmlns:xsl=\"http://www.w3.org/1999/XSL/Transform\" xmlns:f=\"urn:f\" expand-text=\"yes\"&gt;&lt;xsl:template name=\"xsl:initial-template\"&gt;&lt;out&gt;{1&lt;!--c--&gt; + 2}&lt;/out&gt;&lt;/xsl:template&gt;&lt;/xsl:stylesheet&gt;</xsl:variable><xsl:sequence select=\"transform(map{'stylesheet-node':parse-xml($$inner)})?output\"/></xsl:template>", "") == "<out xmlns:f=\"urn:f\">3</out>"
 }
+
+// ---- Found with the last of the W3C tests ----------------------------------------------------------------------------
+
+test "namespaces go past an element that passes on nothing" {
+    let sheet = "<xsl:template match=\"/\"><o xmlns:p=\"one\"><xsl:element name=\"q:e\" xmlns:q=\"two\" inherit-namespaces=\"no\"><e/></xsl:element></o></xsl:template>"
+    assert one("$sheet", "<a/>") == "<o xmlns:p=\"one\"><q:e xmlns:q=\"two\"><e/></q:e></o>"
+    assert one("<xsl:variable name=\"v\"><o xmlns:p=\"one\"><xsl:element name=\"e\" inherit-namespaces=\"no\"><xsl:namespace name=\"q\">two</xsl:namespace><xsl:element name=\"f\"/></xsl:element></o></xsl:variable><xsl:template match=\"/\"><xsl:value-of select=\"sort(in-scope-prefixes($$v//f))\"/></xsl:template>", "<a/>") == "p xml"
+}
+
+test "every static error is reported" {
+    let sheet = "$HEAD<xsl:template match=\"/\"><xsl:value-of select=\"$$nope\"/><xsl:iff/><xsl:variable name=\"v\" select=\"1 +\"/><xsl:value-of select=\"$$v\"/></xsl:template><xsl:template name=\"t\"><xsl:call-template name=\"u\"/></xsl:template></xsl:stylesheet>"
+    provide { Files([("x:/main.xsl", sheet)]) } {
+        let w = World.new()
+        let x = Xc { c: Comp {} }
+        let top = w.open_sheet("x:/main.xsl")?
+        assert (try w.compile_sheet(mut x, "x:/main.xsl", top)).is_err()
+        let codes: Vec<str> = [e.code.clone() for e in w.reported]
+        assert std.text.join(codes, " ") == "XPST0008 XTSE0010 XPST0003 XTSE0650"
+    }
+}
+
+test "xsl:evaluate has only the functions of XPath" {
+    assert one("<xsl:template match=\"/\"><xsl:evaluate xpath=\"'string-length(''abc'')'\"/></xsl:template>", "<a/>") == "3"
+    assert one("<xsl:template match=\"/\"><xsl:evaluate xpath=\"'system-property(''xsl:version'')'\"/></xsl:template>", "<a/>") == "XTDE3160"
+}
+
+test "XInclude" {
+    let files: Vec<(str, str)> = [
+        ("x:/source.xml", "<a xmlns:xi=\"$NS_XI\"><xi:include href=\"d/b.xml\"/><xi:include href=\"t.txt\" parse=\"text\"/><xi:include href=\"none\"><xi:fallback><f/></xi:fallback></xi:include></a>")
+        ("x:/d/b.xml", "<!--c--><b xmlns:xi=\"$NS_XI\"><xi:include href=\"c.xml\"/></b>")
+        ("x:/d/c.xml", "<c/>")
+        ("x:/t.txt", "1 < 2")
+        ("x:/loop.xml", "<a xmlns:xi=\"$NS_XI\"><xi:include href=\"loop.xml\"/></a>")
+    ]
+    provide { Files(move files) } {
+        let w = World.new()
+        w.xinclude = true
+        let d = w.load_doc("x:/source.xml")?
+        w.st.push(.Node(d))
+        let s = w.serialize(0, OutProps { method: "xml", omit: "yes", indent: "no" })?
+        assert s == "<a xmlns:xi=\"$NS_XI\"><!--c--><b xml:base=\"d/b.xml\"><c xml:base=\"c.xml\"/></b>1 &lt; 2<f/></a>"
+        assert (try w.load_doc("x:/loop.xml")).is_err()
+    }
+}
+
+test "where an element starts" {
+    assert starts_as_xml("<?xml version=\"1.0\"?><!DOCTYPE a [<!ENTITY x \"]>\"><!-- ]> -->]>\n<a")
+    assert !starts_as_xml("<!DOCTYPE a [<!ELEMENT a ANY>]>")
+    assert !starts_as_xml("text")
+}

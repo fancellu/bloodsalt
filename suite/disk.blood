@@ -6,36 +6,32 @@ pub struct Places {
     pub uris: Vec<(str, str)> = []
     /// Collections: a URI and one of its documents.
     pub members: Vec<(str, str)> = []
+    /// Collections that are there, even with nothing in them.
+    pub known: Vec<str> = []
 }
 
-pub fn to_uri(path: str) -> str {
-    let p = path.replace("\\", "/")
-    if p.starts_with("/") { "file://$p" } else { "file:///$p" }
-}
-
-fn from_uri(uri: str) -> Option<str> {
-    if !uri.starts_with("file:///") { return .None }
-    let rest: str = uri[8..].clone()
-    let out: str = ""
-    std.url.decode_segment(rest, mut out) catch { std.Malformed { .. } => { out = rest.clone() } }
-    // Drive letters on Windows, a slash elsewhere.
-    let b: [u8] = out
-    .Some(if b.len() > 1 && b[1] == ':' { out } else { "/$out" })
-}
+/// The only pages on the web that tests get, apart from those that a catalog has as a resource. Others name web pages too, but want to see that they cannot be read, or do
+/// not care, and going there for them would only be slow.
+const WEB: [str; 2] = [
+    "https://www.w3.org/Consortium/mission.html", "https://www.w3.org/TR/1999/WD-font-19990902",
+]
 
 /// The outside world of a test: its environment first, then the disk.
-pub layer Disk(move places: Places): salt.Outside needs { std.sys.Fs } {
+pub layer Disk(move places: Places): salt.Outside needs { std.sys.Fs, std.sys.Process } {
     fn fetch(uri: str) -> Vec<u8> fails { salt.Err } {
         for p in places.uris {
-            if p.0 == uri { return std.sys.Fs.read(p.1) catch { std.sys.IoError { .. } => { fail salt.err("FODC0002", "cannot read ${p.1}") } } }
+            if p.0 != uri { continue }
+            if files.is_web(p.1) { return files.web_get(p.1)? }
+            return std.sys.Fs.read(p.1) catch { std.sys.IoError { .. } => { fail salt.err("FODC0002", "cannot read ${p.1}") } }
         }
-        let .Some(path) = from_uri(uri) else { fail salt.err("FODC0002", "cannot read $uri") }
-        std.sys.Fs.read(path) catch { std.sys.IoError { .. } => { fail salt.err("FODC0002", "cannot read $uri") } }
+        if salt.in_list(uri, WEB) { return files.web_get(uri)? }
+        files.read(uri)?
     }
     fn collection(uri: str) -> Vec<str> fails { salt.Err } {
         let out: Vec<str> = [p.1.clone() for p in places.members if p.0 == uri]
-        if out.len() == 0 { fail salt.err("FODC0002", "there is no collection $uri") }
-        out
+        if out.len() > 0 || places.known.contains(uri) { return out }
+        if uri.contains("?select=") { return files.collection(uri)? }
+        fail salt.err("FODC0002", "there is no collection $uri")
     }
     fn message(text: str) -> () { let _ = text }
     fn env(name: str) -> Option<str> { if name == "QTTEST" { .Some("42") } else if name == "QTTEST2" { .Some("other") } else if name == "QTTESTEMPTY" { .Some("") } else { .None } }

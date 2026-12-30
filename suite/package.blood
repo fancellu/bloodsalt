@@ -2,5 +2,5 @@ Package {
     name: "suite"
     src: "."
     entry: "suite.main"
-    deps: [Dep { name: "salt" }]
+    deps: [Dep { name: "salt" }, Dep { name: "files" }]
 }

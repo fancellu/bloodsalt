@@ -51,14 +51,17 @@ fn World.compile_package(mut w: World, mut x: Xc, n: u32, uri: str, over: Map<CK
         if w.xa(x, n, "input-type-annotations") is .Some(v) && !in_list(trim_ws(v), ["preserve", "strip", "unspecified"]) { fail w.at_node("XTSE0020", n, "a bad value for input-type-annotations") }
     }
     let first = x.todo.len()
+    let broken = false
     // Used packages first: their components can be referred to anywhere.
     for d in decls {
         if w.is_xsl(d.node, "use-package") && d.prec + 1 != prec { fail w.at_node("XTSE3008", d.node, "a module that is imported cannot use packages") }
-        if w.is_xsl(d.node, "use-package") { w.use_package(mut x, d, p, over)? }
+        if w.is_xsl(d.node, "use-package") { w.use_package(mut x, d, p, over) catch { e => { w.report(e); broken = true } } }
     }
     let dups: Vec<(CKey, u32, str)> = []
     let alls: Vec<Todo> = []
-    for d in decls { w.declare(mut x, d, p, over, mut dups, mut alls)? }
+    for d in decls { w.declare(mut x, d, p, over, mut dups, mut alls) catch { e => { w.report(e); broken = true } } }
+    // With declarations missing, everything that uses them would look wrong.
+    if broken { w.stop_if_wrong()? }
     // Two declarations of one thing are an error unless something of higher precedence replaces both.
     for d in dups {
         if w.pr.pkgs[p].comps.get_cloned(d.0) is .Some(c) && (d.1 == NONE || c.prec == d.1 && !c.used) { fail w.at_node(d.2, c.node, "${w.eqname(d.0.name)} is declared twice") }
@@ -90,9 +93,16 @@ fn World.compile_package(mut w: World, mut x: Xc, n: u32, uri: str, over: Map<CK
     while i < x.todo.len() {
         let t = x.todo[i]
         x.pkg = t.pkg
-        w.compile_body_of(mut x, t)?
+        let here = x.place()
+        w.compile_body_of(mut x, t) catch {
+            e => {
+                w.report(e)
+                x.return_to(here)
+            },
+        }
         i += 1
     }
+    w.stop_if_wrong()?
     x.todo.truncate(first)
     x.pkg = p
     w.finish_modes(mut x, p, alls)?
@@ -121,7 +131,7 @@ fn World.add_comp(mut w: World, p: u32, c: Component, over: Map<CKey, u32>, code
     if w.pr.pkgs[p].comps.get_cloned(c.key) is .Some(old) {
         if old.used {
             // Its own declarations cannot share a name with what it uses.
-            dups.push((c.key, NONE, if w.pr.pkgs[p].origs.contains(c.key) { "XTSE3055" } else { "XTSE3050" }))
+            dups.push((c.key, NONE, if w.pr.pkgs[p].origs.contains(c.key) && c.key.kind == .Template { "XTSE3055" } else { "XTSE3050" }))
             return
         }
         if old.prec == c.prec { dups.push((c.key, c.prec, code.clone())) }
@@ -197,7 +207,7 @@ fn World.allocate(mut w: World, mut x: Xc, n: u32, p: u32) -> (CKey, u32) needs 
             let fresh: str = own(trim_ws(w.attr_or(x, n, "new-each-time", "maybe")))
             if !in_list(fresh, ["yes", "no", "true", "false", "1", "0", "maybe"]) { fail w.at_node("XTSE0020", n, "new-each-time must be yes, no or maybe") }
             let once = fresh == "no" || fresh == "false" || fresh == "0"
-            w.fns.push(Func { name, arity: m, params: at, ret, cache: w.yes(x, n, "cache", false)? || once, once, pkg: p })
+            w.fns.push(Func { name, arity: m, params: at, ret, cache: w.yes(x, n, "cache", false)? || once, once, abst: w.xa(x, n, "visibility") is .Some(v) && trim_ws(v) == "abstract", pkg: p })
             (CKey { kind: .Function, name, n: m }, (w.fns.len() - 1).to_u32())
         },
         "variable" | "param" => {
@@ -753,7 +763,11 @@ fn World.use_package(mut w: World, mut x: Xc, d: Decl, p: u32, over: Map<CKey, u
     w.check_elem(mut x, n)?
     let name: str = own(trim_ws(w.attr_or(x, n, "name", "")))
     let range: str = own(trim_ws(w.attr_or(x, n, "package-version", "*")))
-    if !good_range(range) { fail w.at_node("XTSE0020", n, "${show_short(range)} is not a range of versions") }
+    if !good_range(range) {
+        let e = w.at_node("XTSE0020", n, "${show_short(range)} is not a range of versions")
+        w.report(e)
+        fail w.at_node("XTSE3000", n, "no package $name can be found with such a version")
+    }
     // Names that cannot be right are wrong whatever the package has.
     let q = w.first_child(n)
     while q != NONE {
@@ -834,6 +848,8 @@ fn World.use_package(mut w: World, mut x: Xc, d: Decl, p: u32, over: Map<CKey, u
         if w.is_xsl(c, "accept") && !x.gone.contains(c) { accepts.push(c) }
         c = w.next_sibling(c)
     }
+    // A wrong `component` is an error, but what else is wrong counts first.
+    let bad: Option<Err> = .None
     let hits: Map<(u32, u64), bool> = Map.new()
     for old in w.pr.pkgs[sub].comps.values() {
         let key = old.key
@@ -845,7 +861,7 @@ fn World.use_package(mut w: World, mut x: Xc, d: Decl, p: u32, over: Map<CKey, u
         let rank: i64 = -1
         for i in 0..accepts.len() {
             let a = accepts[i]
-            if !w.kind_named(x, a, key.kind)? { continue }
+            if !(w.kind_named(x, a, key.kind) catch { e => { bad = .Some(e); false } }) { continue }
             let toks = words(w.attr_or(x, a, "names", ""))
             for t in 0..toks.len() {
                 let r = w.comp_token(x, a, toks[t], key)?
@@ -900,6 +916,7 @@ fn World.use_package(mut w: World, mut x: Xc, d: Decl, p: u32, over: Map<CKey, u
         w.pr.pkgs[p].own.insert(key, at)
         w.bind_comp(p, key, at)
     }
+    if bad is .Some(e) { fail e.clone() }
     // A name in xsl:accept that is not a wildcard must be there.
     for a in accepts {
         let toks = words(w.attr_or(x, a, "names", ""))

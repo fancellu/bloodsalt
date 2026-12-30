@@ -34,6 +34,7 @@ pub fn World.finish(mut w: World) -> u32 {
     b.nodes.clear()
     b.open.clear()
     b.inherit.clear()
+    b.pass.clear()
     b.decls.clear()
     b.bases.clear()
     b.atom = false
@@ -76,18 +77,17 @@ pub fn World.settle(mut w: World) {
     let depth = w.bs[k].open.len()
     let el = w.bs[k].open[depth - 1].node
     let m = w.bs[k].nodes[el].nsm
-    if depth > 1 && w.bs[k].inherit[depth - 2] {
+    let up: u32 = if depth > 1 { w.bs[k].pass[depth - 2] } else { 0 }
+    if up != 0 {
         // A child has its parent's namespaces unless it says otherwise.
-        let up = w.bs[k].nodes[w.bs[k].open[depth - 2].node]
-        if up.kind is .Elem {
-            let own = w.bs[k].nodes[el]
-            let had_default = w.ns_get(up.nsm, 0) is .Some(_)
-            m = w.ns_merge(up.nsm, m)
-            // An element in no namespace cannot live under a default one.
-            if had_default && w.names[own.name].ns == 0 && own.pfx == 0 { m = w.ns_with(m, 0, 0) }
-        }
+        let own = w.bs[k].nodes[el]
+        let had_default = w.ns_get(up, 0) is .Some(_)
+        m = w.ns_merge(up, m)
+        // An element in no namespace cannot live under a default one.
+        if had_default && w.names[own.name].ns == 0 && own.pfx == 0 { m = w.ns_with(m, 0, 0) }
     }
     w.bs[k].nodes[el].nsm = m
+    w.bs[k].pass[depth - 1] = if w.bs[k].inherit[depth - 1] { m } else { up }
 }
 
 pub fn World.start_doc(mut w: World, info: u32) {
@@ -95,6 +95,7 @@ pub fn World.start_doc(mut w: World, info: u32) {
     let k = w.bs.len() - 1
     w.bs[k].open.push(Open { node: id })
     w.bs[k].inherit.push(true)
+    w.bs[k].pass.push(0)
     w.bs[k].atom = false
 }
 
@@ -105,6 +106,7 @@ pub fn World.start_elem(mut w: World, name: u32, pfx: u32, nsm: u32, inherit: bo
     let k = w.bs.len() - 1
     w.bs[k].open.push(Open { node: id })
     w.bs[k].inherit.push(inherit)
+    w.bs[k].pass.push(0)
     w.bs[k].starting = true
     w.bs[k].decls.clear()
     w.bs[k].atom = false
@@ -120,6 +122,7 @@ pub fn World.end_node(mut w: World) {
     w.bs[k].nodes[id].end = count
     w.bs[k].open.truncate(depth - 1)
     w.bs[k].inherit.truncate(depth - 1)
+    w.bs[k].pass.truncate(depth - 1)
     w.bs[k].atom = false
 }
 

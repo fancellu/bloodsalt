@@ -15,6 +15,7 @@ pub fn World.load_doc(mut w: World, uri: str) -> u32 needs { Outside } fails { E
     let bytes = Outside.fetch(plain)?
     let text = decode_xml(bytes) catch { Err { msg, .. } => { fail err("FODC0002", "$plain: $msg") } }
     let n = w.parse_xml(text, XmlOpts { base: plain.clone(), doc_uri: plain.clone(), external: w.external })?
+    if w.xinclude { n = w.xincluded(n, [plain.clone()])? }
     let n = w.strip_doc(n)
     w.loaded.insert(key, n)
     n

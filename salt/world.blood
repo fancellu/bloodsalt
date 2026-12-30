@@ -234,6 +234,9 @@ pub struct Builder {
     pub starting: bool = false
     /// Where the attributes of that element start.
     pub inherit: Vec<bool> = []
+    /// The namespaces that children of each open element take over: those of the element, or only what it took over
+    /// itself when it passes on nothing of its own.
+    pub pass: Vec<u32> = []
     pub base: u32 = 0
     /// Declared on the element on top by `xsl:namespace` or a copy.
     pub decls: Vec<Ns> = []
@@ -372,6 +375,14 @@ pub struct World {
     pub xml11: bool = false
     /// Documents may name external entities and DTDs, which are read.
     pub external: bool = true
+    /// Expand `xi:include` in documents.
+    pub xinclude: bool = false
+    /// Check `xsl:assert`.
+    pub assertions: bool = true
+    /// All static errors that were found in the stylesheet, the first one first.
+    pub reported: Vec<Err> = []
+    /// Namespaces for untyped values that are compared with a QName.
+    pub cmp_nsm: u32 = 0
     /// Nodes that pass the predicates of a pattern that count: by pattern and the node that they count from.
     pub counted: Map<(u32, u32), Vec<u32>> = Map.new()
     /// The last node that xsl:number counted, by instruction, name and parent, and its number.

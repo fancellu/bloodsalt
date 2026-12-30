@@ -1,0 +1,18 @@
+namespace bloodsalt
+
+/// The engine's view of the world outside: the disk, standard error and the environment. `net` says that `http:` and
+/// `https:` can be read too.
+pub layer Disk(net: bool): salt.Outside needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Process } {
+    fn fetch(uri: str) -> Vec<u8> fails { salt.Err } {
+        if !files.is_web(uri) { return files.read(uri)? }
+        if !net { fail salt.err("FODC0002", "cannot read $uri: reading from the web needs -net:on") }
+        files.web_get(uri)?
+    }
+    fn collection(uri: str) -> Vec<str> fails { salt.Err } {
+        if uri == "" { fail salt.err("FODC0002", "there is no default collection") }
+        files.collection(uri)?
+    }
+    fn message(text: str) -> () { std.sys.Stdio.eprintln(text) }
+    fn env(name: str) -> Option<str> { std.sys.Env.var(name) }
+    fn env_names() -> Vec<str> { [] }
+}

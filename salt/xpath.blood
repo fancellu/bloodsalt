@@ -921,7 +921,7 @@ fn World.kind_test(mut w: World, mut c: Comp) -> u32 fails { Err } {
                 let n = w.resolve_raw(c, raw, c.sc.elem_ns)?
                 if w.uri(n) != NS_XS { fail err("XPST0008", "unknown type ${w.eqname(n)}") }
                 t.ty = type_named(w.local(n)) ?? { fail err("XPST0008", "unknown type ${w.eqname(n)}") }
-                if elem { let _ = c.eat("?")? }
+                t.no_nil = elem && !c.eat("?")?
             }
         },
         _ => {
@@ -1347,10 +1347,8 @@ pub fn is_xslt_fn(f: F) -> bool {
 fn World.may_use(w: World, c: Comp, f: F) -> bool {
     let _ = w
     if !c.xslt { return false }
-    if c.eval_only {
-        return f is .CopyOf | .ElementAvailable | .FunctionAvailable | .Snapshot | .StreamAvailable | .SystemProperties | .SystemProperty | .TypeAvailable | .UnparsedEntityPublic
-            | .UnparsedEntityUri | .Accumulator | .AccumulatorAfter | .KeyFn | .Document
-    }
+    // xsl:evaluate has the functions of XPath only.
+    if c.eval_only { return false }
     if !c.is_static { return true }
     f is .SystemProperties | .ElementAvailable | .FunctionAvailable | .SystemProperty | .TypeAvailable
 }

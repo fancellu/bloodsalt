@@ -153,10 +153,9 @@ fn World.copy_bare(mut w: World, n: u32) {
     let extra: u32 = 0
     let k = w.bs.len() - 1
     let depth = w.bs[k].open.len()
-    if depth > 0 && w.bs[k].inherit[depth - 1] {
+    if depth > 0 {
         w.settle()
-        let up = w.bs[k].nodes[w.bs[k].open[depth - 1].node]
-        if up.kind is .Elem { extra = up.nsm }
+        extra = w.bs[k].pass[depth - 1]
     }
     w.bare_elem(n, extra)
 }
@@ -442,7 +441,7 @@ fn World.eval_do_more(mut w: World, k: I, at: u32, n: u32, x: u32) needs { Outsi
             if p == "xmlns" { fail err("XTDE0920", "xmlns is not a prefix") }
             if (p == "xml") != (u == NS_XML) { fail err("XTDE0925", "the prefix ${show_short(p)} cannot stand for ${show_short(u)}") }
             if u == "" { fail err("XTDE0930", "a namespace node with an empty URI") }
-            if u == "http://www.w3.org/2000/xmlns/" { fail err("XTDE0905", "${show_short(u)} is not a namespace") }
+            if u == "http://www.w3.org/2000/xmlns/" || w.xsd10 && !good_uri(u) { fail err("XTDE0905", "${show_short(u)} is not a namespace") }
             let ps = w.sym(p)
             let us = w.sym(u)
             if w.tree { w.put_ns(ps, us)? } else {
@@ -542,7 +541,7 @@ fn World.eval_do_more(mut w: World, k: I, at: u32, n: u32, x: u32) needs { Outsi
         },
         .Assert => {
             let q = w.kids[at]
-            if !w.holds(q)? {
+            if w.assertions && !w.holds(q)? {
                 let b = w.st.len()
                 let e = w.kids[at + 1]
                 w.eval(e)?

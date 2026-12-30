@@ -30,7 +30,7 @@ pub fn main() -> u8 {
 }
 
 /// `suite xpath EXPR`: evaluates an expression, for finding out what went wrong.
-fn show_xpath(text: str) -> u8 needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio } {
+fn show_xpath(text: str) -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio } {
     provide { Disk(Places {}) } {
         let w = salt.World.new()
         set_clock(mut w)

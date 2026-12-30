@@ -140,13 +140,13 @@ fn World.content(mut w: World, mut x: Xc, n: u32, from: u32) -> u32 needs { Outs
                     next = w.next_sibling(next)
                 }
                 if !all_ws(s) || w.text_counts(c) {
-                    if ended { fail w.at_node("XTSE3120", c, "nothing can follow xsl:break or xsl:next-iteration") }
+                    if ended { w.report(w.at_node("XTSE3120", c, "nothing can follow xsl:break or xsl:next-iteration")) }
                     list.push(w.text_op(mut x, n, s, 0)?)
                 }
             },
             .Elem => {
                 if !x.gone.contains(c) {
-                    if ended && !w.is_xsl(c, "fallback") { fail w.at_node("XTSE3120", c, "nothing can follow xsl:break or xsl:next-iteration") }
+                    if ended && !w.is_xsl(c, "fallback") { w.report(w.at_node("XTSE3120", c, "nothing can follow xsl:break or xsl:next-iteration")) }
                     let k = x.keep()
                     w.enter(mut x, c)?
                     if w.is_xsl(c, "on-empty") || w.is_xsl(c, "on-non-empty") {
@@ -157,10 +157,19 @@ fn World.content(mut w: World, mut x: Xc, n: u32, from: u32) -> u32 needs { Outs
                         if kind == .OnEmpty && w.more_content(x, next) { fail w.at_node("XTSE0010", c, "xsl:on-empty must come last") }
                         list.push(w.do_op(kind, [v], 0))
                     } else {
-                        let e = w.instruction(mut x, c)?
+                        let here = x.place()
+                        let e = w.instruction(mut x, c) catch {
+                            q => {
+                                // Go on, to find other mistakes. A variable is there even if its value is wrong.
+                                w.report(q)
+                                x.return_to(here)
+                                if w.is_xsl(c, "variable") && (try w.name_att(x, c, "name")).ok() is .Some(v) { let _ = x.c.declare(v) }
+                                NONE
+                            },
+                        }
                         if e != NONE { list.push(e) }
                         if w.is_xsl(c, "break") || w.is_xsl(c, "next-iteration") { ended = true }
-                        if (w.is_xsl(c, "choose") || w.is_xsl(c, "if")) && x.iters.len() > 0 && w.jumps(x, c) && w.more_content(x, next) { fail w.at_node("XTSE3120", c, "xsl:break and xsl:next-iteration must come last") }
+                        if (w.is_xsl(c, "choose") || w.is_xsl(c, "if")) && x.iters.len() > 0 && w.jumps(x, c) && w.more_content(x, next) { w.report(w.at_node("XTSE3120", c, "xsl:break and xsl:next-iteration must come last")) }
                     }
                     x.back(k)
                 }
@@ -344,8 +353,9 @@ fn World.no_validation(w: World, x: Xc, n: u32) fails { Err } {
     let v = if xsl { w.xa(x, n, "validation") } else { w.std_att(x, n, "validation") }
     if v is .Some(s) {
         match trim_ws(s) {
-            "preserve" | "strip" => {},
-            "strict" | "lax" => { fail w.at_node("XTSE1660", n, "this processor cannot validate") },
+            // Without schemas, validating where possible does nothing.
+            "preserve" | "strip" | "lax" => {},
+            "strict" => { fail w.at_node("XTSE1660", n, "this processor cannot validate") },
             _ => { fail w.at_node("XTSE0020", n, "unknown validation ${show_short(s)}") },
         }
     }
@@ -424,7 +434,7 @@ fn World.instruction_of(mut w: World, mut x: Xc, n: u32) -> u32 needs { Outside 
         if x.version > 3.0 && element_row(l) is .None {
             let f = w.fallbacks(mut x, n)?
             if f != NONE { return f }
-            return w.raise(w.at_node("XTDE1450", n, "xsl:$l is unknown and has no fallback"))
+            fail w.at_node("XTSE0010", n, "xsl:$l is unknown and has no fallback")
         }
         fail w.at_node(if l == "include" { "XTSE0170" } else if l == "import" { "XTSE0190" } else { "XTSE0010" }, n, "xsl:$l is not allowed here")
     }
@@ -771,6 +781,7 @@ fn World.literal(mut w: World, mut x: Xc, n: u32) -> u32 needs { Outside } fails
     let y = w.nodes[n]
     let u = w.names[y.name].ns
     if u != 0 && x.extension.contains(u) {
+        if is_reserved_ns(w.symv(u)) { fail w.at_node("XTSE0800", n, "<${w.qname(y.name, y.pfx)}> is in a reserved namespace, so it cannot be an extension") }
         let f = w.fallbacks(mut x, n)?
         if f != NONE { return f }
         return w.raise(w.at_node("XTDE1450", n, "the extension instruction <${w.qname(y.name, y.pfx)}> is unknown and has no fallback"))
@@ -790,7 +801,10 @@ fn World.literal(mut w: World, mut x: Xc, n: u32) -> u32 needs { Outside } fails
                 alias = true
             }
         }
-        if !alias && (x.excluded.contains(b.uri) || w.symv(b.uri) == NS_XSL) { continue }
+        // What an alias stands for is not excluded.
+        let target = false
+        for a in x.aliases { if a.pkg == x.pkg && a.to == b.uri { target = true } }
+        if !alias && !target && (x.excluded.contains(b.uri) || w.symv(b.uri) == NS_XSL) { continue }
         if to.uri != 0 { nsm = w.ns_with(nsm, to.pfx, to.uri) }
     }
     let said = w.names[name].ns != 0 && w.ns_get(nsm, pfx) is .Some(_)
@@ -1303,6 +1317,25 @@ fn World.compile_key(mut w: World, mut x: Xc, t: Todo) needs { Outside } fails {
     w.pr.keys[t.at].defs.push((pat, e, x.c.frames[x.c.frames.len() - 1].slots))
 }
 
+/// Is it certain before anything runs that a value has an item of the wrong type?
+fn World.never_fits(w: World, e: u32, it: u32) -> bool {
+    let .Atom(want) = w.itys[it] else { return false }
+    if want is .Any { return false }
+    match w.ops[e] {
+        .Seq { at, n } => {
+            for i in at..at + n { if w.never_fits(w.kids[i], it) { return true } }
+            false
+        },
+        .Fn { f, .. } => {
+            let s = w.stys[w.builtins[f].ret]
+            // Strings, numbers and booleans do not become one another. Other pairs may, or it is not worth knowing.
+            s.occ is .One | .Plus && w.itys[s.it] is .Atom(t) && (t is .Str && (want is .Bool || want.is_a(.Dec) || want is .Dbl | .Flt) || t is .Bool && (want.is_a(.Dec) || want is .Dbl | .Flt | .Str))
+        },
+        .Lit(x) => x is .Str { t: .Str, .. } && (want is .Bool || want.is_a(.Dec) || want is .Dbl | .Flt),
+        _ => false,
+    }
+}
+
 fn World.compile_accumulator(mut w: World, mut x: Xc, t: Todo) needs { Outside } fails { Err } {
     let n = t.node
     let a = t.at
@@ -1329,6 +1362,7 @@ fn World.compile_accumulator(mut w: World, mut x: Xc, t: Todo) needs { Outside }
             // $value is the first slot.
             let _ = x.c.declare(value)
             let e = w.value_of(mut x, c, "XTSE3185")?
+            if w.never_fits(e, w.stys[ty].it) { w.report(w.at_node("XPTY0004", c, "this rule can never give ${w.show_sty(ty)}")) }
             e = w.convert_op(e, ty, role, false)
             let slots = x.c.pop_frame().slots
             w.pr.accs[a].rules.push(AccRule { pat, e, end, slots })

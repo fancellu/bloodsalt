@@ -12,6 +12,9 @@ Usage: bloodsalt -xsl:STYLESHEET [-s:SOURCE] [options] [parameters]
   -lib:FILE         a package for xsl:use-package; may be repeated
   -baseout:URI      the base output URI
   -external:off     do not read external entities and DTDs of documents
+  -net:on           read http: and https: URIs, with curl
+  -xi:on            expand xi:include in documents
+  -ea:on            check xsl:assert
   -t                show how long it takes
   -xpath:EXPR       evaluate an XPath expression, with the source as the context item
   -version          show the version
@@ -38,6 +41,9 @@ struct Options {
     xpath: Option<str> = .None
     timing: bool = false
     external: bool = true
+    xinclude: bool = false
+    net: bool = false
+    assertions: bool = false
     params: Vec<(u8, str, str)> = []
 }
 
@@ -58,12 +64,11 @@ pub fn main() -> u8 {
                 return 2
             },
         }
-        provide { Disk, std.sys.FsSys } {
+        provide { Disk(o.net), std.sys.FsSys } {
             let from = std.sys.Clock.wall().ns
             run(o) catch {
                 e => {
-                    let place: str = if e.module == "" { "" } else if e.line == 0 { " in ${e.module}" } else { " at line ${e.line} of ${e.module}" }
-                    std.sys.Stdio.eprintln("Error ${if e.ns == "" || e.ns == "-" { e.code } else { "Q{${e.ns}}${e.code}" }}$place\n  ${e.msg}")
+                    tell(e)
                     return 1
                 },
             }
@@ -71,6 +76,13 @@ pub fn main() -> u8 {
             0
         }
     }
+}
+
+/// Shows an error to the user. Without a code it is only a message.
+fn tell(e: salt.Err) needs { std.sys.Stdio } {
+    if e.code == "" { return std.sys.Stdio.eprintln(e.msg) }
+    let place: str = if e.module == "" { "" } else if e.line == 0 { " in ${e.module}" } else { " at line ${e.line} of ${e.module}" }
+    std.sys.Stdio.eprintln("Error ${if e.ns == "" || e.ns == "-" { e.code } else { "Q{${e.ns}}${e.code}" }}$place\n  ${e.msg}")
 }
 
 fn read_options(args: Vec<str>) -> Options fails { salt.Err } {
@@ -94,9 +106,10 @@ fn read_options(args: Vec<str>) -> Options fails { salt.Err } {
             "baseout" => { o.baseout = value },
             "xpath" => { o.xpath = .Some(value) },
             "t" => { o.timing = true },
-            "external" => {
-                if value != "on" && value != "off" { fail salt.err("", "-external is on or off") }
-                o.external = value == "on"
+            "external" | "xi" | "ea" | "net" => {
+                if value != "on" && value != "off" { fail salt.err("", "-$name is on or off") }
+                let on = value == "on"
+                if name == "external" { o.external = on } else if name == "xi" { o.xinclude = on } else if name == "net" { o.net = on } else { o.assertions = on }
             },
             _ => { fail salt.err("", "there is no option $a") },
         }
@@ -115,7 +128,7 @@ fn uri_of(path: str) -> str needs { std.sys.FsSys } {
         "${dir.replace("\\", "/")}/$p"
     }
     // Resolving takes out `.` and `..`.
-    let u = to_uri(full)
+    let u = files.to_uri(full)
     salt.resolve_uri(u, u)
 }
 
@@ -154,6 +167,8 @@ fn xpath_value(mut w: salt.World, text: str, cx: salt.Focus) -> salt.Val needs {
 fn run(o: Options) needs { salt.Outside, std.sys.Fs, std.sys.FsSys, std.sys.Clock, std.sys.Stdio } fails { salt.Err } {
     let w = salt.World.new()
     w.external = o.external
+    w.xinclude = o.xinclude
+    w.assertions = o.assertions
     let ns: i64 = std.sys.Clock.wall().ns
     w.now = .Dt { t: .DateTime, tz: 0, ns: (ns % 1_000_000_000).to_u32() / 1_000_000 * 1_000_000, s: ns / 1_000_000_000 }
     if o.xpath is .Some(text) {
@@ -187,7 +202,15 @@ fn run(o: Options) needs { salt.Outside, std.sys.Fs, std.sys.FsSys, std.sys.Cloc
         r.params.push((name, v))
     }
     let top = w.open_sheet(main)?
-    w.compile_sheet(mut x, main, top)?
+    w.compile_sheet(mut x, main, top) catch {
+        e => {
+            // All that is wrong with the stylesheet, not only the first thing.
+            let n = w.reported.len()
+            if n < 2 { fail e }
+            for q in w.reported { tell(q) }
+            fail salt.err("", "The stylesheet has $n errors")
+        },
+    }
     if o.source != "" { r.context = .Some(.Node(read_source(mut w, o.source)?)) }
     if o.template is .Some(t) { r.template = name_of(mut w, t) }
     if o.mode is .Some(m) { r.mode = .Some(if m == "#unnamed" { salt.NONE } else { name_of(mut w, m) }) }
@@ -197,7 +220,7 @@ fn run(o: Options) needs { salt.Outside, std.sys.Fs, std.sys.FsSys, std.sys.Cloc
     for q in o.params { if q.0 == '!' { w.set_param(mut p, q.1, q.2, 0, true, "SEPM0016")? } }
     write_to(o.out, w.write(v, p)?, p)?
     for d in w.pr.results.clone() {
-        let .Some(path) = from_uri(d.uri) else { fail salt.err("XTDE1460", "cannot write to ${d.uri}") }
+        let .Some(path) = files.from_uri(d.uri) else { fail salt.err("XTDE1460", "cannot write to ${d.uri}") }
         write_to(path, w.write(d.val, d.props)?, d.props)?
     }
 }
