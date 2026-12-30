@@ -74,6 +74,9 @@ every file.
   and `tools/differential.py` compares the program's output with Saxon's.
 * As Saxon's driver does, `assert-xml` ignores text that is only whitespace, and `as` on a parameter in the catalog
   does not fail a test. `assert-serialization` is strict: apart from whitespace at either end, the text has to be the same.
+* **Measure on a quiet machine, and look at what is running first.** `java` in the path of Windows can be a small launcher.
+  A timeout ends that, and the JVM behind it runs on: two of them made our build times look 60% longer. For times and memory
+  start `bin/java.exe` of the JDK, without the options that `differential.py` has, which slow Saxon down.
 * **A check that always passes looks like one that works.** After changing the driver, break the check on purpose once and
   count the tests that fail.
 * **Read the dependencies of a test.** Pairs of tests want opposite results, one for XML Schema 1.0 and one for 1.1, or one
@@ -106,9 +109,15 @@ every file.
   There is no reason to test with a debug build.
 * `blood test` runs only the tests that a change can reach. After a change in `world.blood` that is all of them.
 
+## Versions
+
+`salt`, `files` and `cli` have one version, in each `package.blood` and in `salt.VERSION`. A test compares them. Raise it with
+every commit that changes what the programs do: the last number for fixes and speed, the middle one for something new or for
+different behaviour. `tools/differential.py` has it too.
+
 ## The look
 
-`docs/banner.png` and `docs/build-time.png` are pictures of the web pages next to them. Edit the `.html`, never the `.png`,
+`docs/banner.png`, `docs/speed.png` and `docs/build-time.png` are pictures of the web pages next to them. Edit the `.html`, never the `.png`,
 then run `python tools/draw_docs.py` and look at them. The rules for colours, type, stamps and bars are those of
 [Bloodwarden](https://github.com/fancellu/bloodwarden/blob/main/AGENTS.md#the-look). Ours is one part more: **code as a
 picture**, in letters cut from red hatching (`.code`). It has to be code that runs. Every picture has alt text with all its

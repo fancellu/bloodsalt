@@ -15,6 +15,7 @@
 
 <p align="center">
   <a href="#how-well-does-it-work">How well it works</a> ·
+  <a href="#java-against-blood">Speed</a> ·
   <a href="#building">Building</a> ·
   <a href="#build-time">Build time</a> ·
   <a href="docs/CLI.md">Using it</a> ·
@@ -45,9 +46,20 @@ The same transformations with both programs, on the samples of SaxonC and Saxon 
 output in all 102 cases where Saxon gives a result, apart from generated IDs, times, version names and the order of
 namespace declarations. Where both fail, 14 of 107 errors have another code.
 
-It starts at once and is quick: 13 small benchmarks on a document of 60,000 orders (8 MB) take 0.1 to 0.5 seconds each,
-apart from one that is quadratic by nature (5 seconds in both). Saxon-HE takes 1 to 4 seconds for the same, most of it to start the JVM. A
-JVM that is already warm would do far better than that.
+### Java against Blood
+
+<img src="docs/speed.png" width="100%" alt="Seconds for Bloodsalt, for Saxon-HE as a command, and for Saxon-HE in a warm JVM. xsl:number: 0.09 s, 1.33 s, 0.64 s. path() of nodes: 0.09 s, 0.82 s, 0.18 s. group and add up: 0.11 s, 0.84 s, 0.13 s. regular expressions: 0.13 s, 0.88 s, 0.22 s. accumulator: 0.13 s, 0.86 s, 0.17 s. xsl:iterate and maps: 0.16 s, 1.10 s, 0.22 s. keys: 0.13 s, 0.81 s, 0.14 s. xsl:merge: 0.15 s, 0.92 s, 0.16 s. copy and indent: 0.15 s, 0.77 s, 0.15 s. copy with templates: 0.16 s, 0.77 s, 0.19 s. sort: 0.20 s, 0.90 s, 0.20 s. recursive function: 0.24 s, 0.95 s, 0.13 s. 18 million comparisons: 1.09 s, 2.10 s, 1.46 s. five lines, no data: 0.011 s, 0.52 s, 0.001 s.">
+
+Each time is for the whole job: read the files, compile the stylesheet, transform, and write the result. Both write the same.
+
+* **As a command**, Bloodsalt is 2 to 15 times as fast. Most of that is the start of the JVM: with next to nothing to do,
+  Saxon takes half a second and Bloodsalt a hundredth.
+* **In a JVM that keeps running**, Saxon is about even: sometimes slower, sometimes faster, and much faster for many tiny
+  jobs, which a new process can never beat.
+* **Memory:** 100 to 180 MB against 280 to 1,130 MB. The JVM takes more than it needs when there is plenty.
+
+Measured on a Ryzen 9 7950X with 64 GB, Windows 11 and Java 25, in December 2026. `python tools/benchmark.py` does it again:
+the stylesheets are in [`tools/benchmark`](tools/benchmark).
 
 ### What is there
 
@@ -80,7 +92,7 @@ here. On other systems use `ulimit -s` if a stylesheet needs it.
 
 ### Build time
 
-<img src="docs/build-time.png" width="100%" alt="Build times of the Windows program. tools/build.sh with nothing cached: 14.7 s. Clean release build: 12.4 s. Clean debug build: 7.8 s. Release after one edit: 3.1 s, 4 times faster than a clean one. Debug after one edit: 0.94 s, 8 times faster. Debug with nothing changed: 0.58 s, 13 times faster.">
+<img src="docs/build-time.png" width="100%" alt="Build times of the Windows program. tools/build.sh with nothing cached: 9.0 s. Clean release build: 7.7 s. Clean debug build: 4.7 s. Release after one edit: 1.9 s, 4 times faster than a clean one. Debug after one edit: 0.62 s, 8 times faster. Debug with nothing changed: 0.39 s, 12 times faster.">
 
 That is 28,000 lines of Blood. "Release" is with `--lto thin`, as `tools/build.sh` does it. The script also builds and runs
 the small tool that sets the stack. The "one edit" changes a constant in the engine. Measured on a Ryzen 9 7950X (16 cores)

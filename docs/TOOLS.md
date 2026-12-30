@@ -9,6 +9,7 @@ of them can be started from anywhere.
 | `sh tools/dev.sh` | builds everything, then runs both [W3C suites](SUITE.md) and the unit tests | 15 s |
 | `python tools/differential.py` | runs the same transformations with Bloodsalt and Saxon | 15 s |
 | `python tools/ranges.py` | looks for functions and instructions that forget compressed ranges | 4 s |
+| `python tools/benchmark.py` | times Bloodsalt and Saxon on the stylesheets in `benchmark/` | 150 s |
 | `python tools/show.py NAME` | shows a test of the XSLT suite with its stylesheets | 1 s |
 | `python tools/draw_docs.py` | draws the pictures of the README from `docs/*.html`, with Chrome and Pillow | 3 s |
 | `python tools/make_golden.py` | takes Saxon's results for the W3C suites from its reports | |
@@ -40,6 +41,13 @@ differs or only one of the two fails. Failures with different codes are only lis
 this gives wrong answers without an error. The script runs about 160 expressions and 40 instructions twice, once with the
 range as it is and once written out. Add new functions and instructions to its lists.
 
+## Speed: `benchmark.py`
+
+Fourteen stylesheets, each for one thing, on a document that the script makes. It times the whole job for both programs as
+commands, and for Saxon in a JVM that has done the same many times (`benchmark/Warm.java`). Names limit it to some of them. It
+says so when times vary, which means that the machine is busy. After a change in the evaluator, run it. When the numbers
+in the README change, change `docs/speed.html` too.
+
 ## Tables
 
 | Script | Needs | Takes from it |
@@ -55,5 +63,5 @@ What they write is checked in, so they are only for a new version of Unicode, th
 | Folder | What | For |
 | --- | --- | --- |
 | `xslt30-test`, `qt3tests` | the W3C suites | `dev.sh`, `show.py`, `differential.py` |
-| `saxon-he` | `work/bin` with the jar, `work/src` with the sources, `work/results*` with the reports | `differential.py`, `make_*.py` |
+| `saxon-he` | `work/bin` with the jar, `work/src` with the sources, `work/results*` with the reports | `differential.py`, `benchmark.py`, `make_*.py` |
 | `saxonc-resources` | the samples of SaxonC | `differential.py` |

@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>The speed of Bloodsalt and Saxon-HE</title>
+  <link rel="stylesheet" href="style/blood.css">
+</head>
+<body>
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true"><filter id="ink" x="-12%" y="-25%" width="124%" height="150%" color-interpolation-filters="sRGB"><feTurbulence type="fractalNoise" baseFrequency="0.045 0.07" numOctaves="2" seed="7"/><feDisplacementMap in="SourceGraphic" scale="4.4" xChannelSelector="R" yChannelSelector="G"/></filter></svg>
+  <div class="page" style="padding: 44px 48px 36px">
+    <p style="font-size: 25px">the whole job, <span class="stamp">2–15× faster</span> than Saxon as a command.</p>
+    <p class="lead" style="margin: 4px 0 20px">the white line is Saxon in a JVM that is already warm. <b>about even.</b></p>
+    <table class="bars tight">
+      <tr><th style="width: 305px">on 60,000 orders, 8 MB</th><th style="color: var(--red-text)">Bloodsalt</th><th class="end">Saxon-HE</th><th class="end" style="width: 165px"></th><th class="end" style="width: 125px">Bloodsalt</th><th class="end" style="width: 115px">Saxon-HE</th><th class="end" style="width: 125px">warm JVM</th></tr>
+      <tr><td>xsl:number</td><td colspan="2"><div class="track"><i style="width: 6.8%"></i><b style="left: 47.8%"></b></div></td><td class="end red">15× faster</td><td class="end">0.09 s</td><td class="end them">1.33 s</td><td class="end them">0.64 s</td></tr>
+      <tr><td>path() of nodes</td><td colspan="2"><div class="track"><i style="width: 11.2%"></i><b style="left: 21.5%"></b></div></td><td class="end red">8.9× faster</td><td class="end">0.09 s</td><td class="end them">0.82 s</td><td class="end them">0.18 s</td></tr>
+      <tr><td>group and add up</td><td colspan="2"><div class="track"><i style="width: 13.6%"></i><b style="left: 15.0%"></b></div></td><td class="end red">7.4× faster</td><td class="end">0.11 s</td><td class="end them">0.84 s</td><td class="end them">0.13 s</td></tr>
+      <tr><td>regular expressions</td><td colspan="2"><div class="track"><i style="width: 14.5%"></i><b style="left: 25.2%"></b></div></td><td class="end red">6.9× faster</td><td class="end">0.13 s</td><td class="end them">0.88 s</td><td class="end them">0.22 s</td></tr>
+      <tr><td>accumulator</td><td colspan="2"><div class="track"><i style="width: 14.5%"></i><b style="left: 19.9%"></b></div></td><td class="end red">6.9× faster</td><td class="end">0.13 s</td><td class="end them">0.86 s</td><td class="end them">0.17 s</td></tr>
+      <tr><td>xsl:iterate and maps</td><td colspan="2"><div class="track"><i style="width: 14.9%"></i><b style="left: 20.3%"></b></div></td><td class="end red">6.7× faster</td><td class="end">0.16 s</td><td class="end them">1.10 s</td><td class="end them">0.22 s</td></tr>
+      <tr><td>keys</td><td colspan="2"><div class="track"><i style="width: 15.7%"></i><b style="left: 16.9%"></b></div></td><td class="end red">6.4× faster</td><td class="end">0.13 s</td><td class="end them">0.81 s</td><td class="end them">0.14 s</td></tr>
+      <tr><td>xsl:merge</td><td colspan="2"><div class="track"><i style="width: 16.7%"></i><b style="left: 17.3%"></b></div></td><td class="end red">6.0× faster</td><td class="end">0.15 s</td><td class="end them">0.92 s</td><td class="end them">0.16 s</td></tr>
+      <tr><td>copy and indent</td><td colspan="2"><div class="track"><i style="width: 19.9%"></i><b style="left: 20.0%"></b></div></td><td class="end red">5.0× faster</td><td class="end">0.15 s</td><td class="end them">0.77 s</td><td class="end them">0.15 s</td></tr>
+      <tr><td>copy with templates</td><td colspan="2"><div class="track"><i style="width: 21.3%"></i><b style="left: 24.5%"></b></div></td><td class="end red">4.7× faster</td><td class="end">0.16 s</td><td class="end them">0.77 s</td><td class="end them">0.19 s</td></tr>
+      <tr><td>sort</td><td colspan="2"><div class="track"><i style="width: 22.3%"></i><b style="left: 22.3%"></b></div></td><td class="end red">4.5× faster</td><td class="end">0.20 s</td><td class="end them">0.90 s</td><td class="end them">0.20 s</td></tr>
+      <tr><td>recursive function</td><td colspan="2"><div class="track"><i style="width: 25.1%"></i><b style="left: 14.2%"></b></div></td><td class="end red">4.0× faster</td><td class="end">0.24 s</td><td class="end them">0.95 s</td><td class="end them">0.13 s</td></tr>
+      <tr><td>18 million comparisons</td><td colspan="2"><div class="track"><i style="width: 51.9%"></i><b style="left: 69.7%"></b></div></td><td class="end red">1.9× faster</td><td class="end">1.09 s</td><td class="end them">2.10 s</td><td class="end them">1.46 s</td></tr>
+      <tr><td>five lines, no data</td><td colspan="2"><div class="track"><i style="width: 2.1%"></i><b style="left: 0.2%"></b></div></td><td class="end red">47× faster</td><td class="end">0.011 s</td><td class="end them">0.52 s</td><td class="end them">0.001 s</td></tr>
+    </table>
+  </div>
+</body>
+</html>
