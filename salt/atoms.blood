@@ -99,14 +99,15 @@ pub fn World.push_atoms(mut w: World, x: Item) fails { Err } {
         .Node(n) => { let a = w.node_atom(n); w.st.push(a) },
         .Ns { uri, .. } => { let s: str = w.symv(uri).to_owned(); let a = w.str(s); w.st.push(a) },
         .Arr(a) => {
-            let ms = w.arr_members(a)
-            for m in ms {
-                for i in 0..m.n {
-                    let y = w.val_at(m, i)
-                    let b = w.st.len()
-                    w.push_atoms(y)?
-                    w.expand(b)?
+            let todo = w.in_array(a)
+            while (try todo.pop()).ok() is .Some(y) {
+                if y is .Arr(q) {
+                    for z in w.in_array(q) { todo.push(z) }
+                    continue
                 }
+                let b = w.st.len()
+                w.push_atoms(y)?
+                w.expand(b)?
             }
         },
         .Map(_) => { fail err("FOTY0013", "a map has no atomic value") },

@@ -75,17 +75,24 @@ priv fn ccc(c: u32) -> u8 { std.text.combining_class(std.text.Char(c)) }
 pub fn decomposed(s: str, k: bool) -> Vec<u32> {
     let out: Vec<u32> = []
     for c in s.chars() { decompose_into(mut out, c, k) }
-    let i: u64 = 1
+    let i: u64 = 0
     while i < out.len() {
-        let c = out[i]
-        let x = ccc(c)
-        if x != 0 {
-            let j = i
-            while j > 0 && ccc(out[j - 1]) > x {
-                out[j] = out[j - 1]
-                j -= 1
-            }
-            out[j] = c
+        // The marks on one letter, in the order of their class, and of their place where that is the same.
+        let marks: Vec<u64> = []
+        let from = i
+        let last: u8 = 0
+        let sorted = true
+        while i < out.len() {
+            let x = ccc(out[i])
+            if x == 0 { break }
+            if x < last { sorted = false }
+            last = x
+            marks.push(x.to_u64() << 56 | (i - from) << 24 | out[i].to_u64())
+            i += 1
+        }
+        if !sorted {
+            marks.sort()
+            for j in 0..marks.len() { out[from + j] = (marks[j] & 0xFF_FFFF).to_u32() }
         }
         i += 1
     }

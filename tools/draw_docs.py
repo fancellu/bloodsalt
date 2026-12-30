@@ -13,7 +13,7 @@ from PIL import Image
 
 DOCS = pathlib.Path(__file__).resolve().parent.parent / "docs"
 # Page, and its height in CSS pixels. All are 1200 wide.
-PAGES = {"banner": 700, "build-time": 500, "speed": 850}
+PAGES = {"banner": 700, "build-time": 447, "speed": 850}
 
 
 def photograph(chrome, page, height):

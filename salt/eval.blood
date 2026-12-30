@@ -5,13 +5,25 @@ namespace salt
 // one item, alone.
 
 /// Ranges longer than this stay compressed.
-const BIG_RANGE: u64 = 100_000
+pub const BIG_RANGE: u64 = 100_000
 /// More items than this cannot be made from a range.
-const MAX_ITEMS: u64 = 100_000_000
+pub const MAX_ITEMS: u64 = 100_000_000
 /// The most rounds of a loop over a compressed range: Saxon's limit for the length of a sequence.
 const MAX_STEPS: u64 = 2_147_483_647
-/// How deep calls may nest.
-pub const MAX_DEPTH: u32 = 50_000
+/// The most that one step of nesting takes from the stack, together with everything up to the next step. The dearest that
+/// we know of takes about half of it. `tools/torture` tries them all.
+const STEP_BYTES: u64 = 7_000
+
+/// Says how big the stack is that this runs on, which decides how deep things may nest. Without this it is taken to be 8 MB,
+/// the usual size: enough for about 200 calls in one another. The programs here run on a thread with 1 GB.
+pub fn World.on_stack(mut w: World, bytes: u64) { w.max_depth = std.num.min((bytes - bytes / 8) / STEP_BYTES, 1_000_000).to_u32() }
+
+/// One step deeper. Everything that can nest without end counts here, and takes 1 from `depth` when it is done. An error
+/// leaves it as it is: [[World.restore]] puts it back.
+pub fn World.deeper(mut w: World) fails { Err } {
+    w.depth += 1
+    if w.depth > w.max_depth { fail err("XPDY0130", "too deeply nested: something calls itself without end, or is in itself too often") }
+}
 
 /// What to put back when an error is caught.
 @derive(Copy)
@@ -296,6 +308,17 @@ pub fn World.eval(mut w: World, e: u32) needs { Outside } fails { Err } {
         .Nil => {},
         .Lit(x) => w.st.push(x),
         .Local(s) => { let v = w.loc[w.fp + s.to_u64()]; w.load(v) },
+        _ => {
+            w.deeper()?
+            w.eval_op(e, op)?
+            w.depth -= 1
+        },
+    }
+}
+
+/// What [[World.eval]] does for everything that has parts.
+fn World.eval_op(mut w: World, e: u32, op: Op) needs { Outside } fails { Err } {
+    match op {
         .Global(g) => { let v = w.global(g)?; w.load(v) },
         .Ctx => {
             w.need_cx()?
@@ -1089,7 +1112,8 @@ fn World.quantified(mut w: World, slot: u32, e: u32, body: u32, some: bool) -> b
     let mark = w.vs.len()
     let found = false
     for i in 0..n {
-        let _ = few_steps(i)?
+        // One that is too long is worth a try, as the answer may come early, but not for long.
+        if i == 10_000_000 { let _ = few_steps(n)? }
         let x = w.nth_from(base, i)
         w.vs.push(x)
         w.loc[k] = Val { at: mark.to_u32(), n: 1 }
@@ -1643,8 +1667,8 @@ fn World.invoke_new(mut w: World, f: u32, bound: u32, lb: u64, vs0: u64) needs {
     let cx = w.cx
     let xc = w.xc
     let tree = w.tree
-    w.depth += 1
-    if w.depth > MAX_DEPTH { fail err("XPDY0130", "calls are nested too deeply") }
+    // This is not only for the count: it makes up for what the way here takes from the stack.
+    w.deeper()?
     while true {
         let slots = w.fns[f].slots.to_u64()
         while w.loc.len() < lb + slots { w.loc.push(Val {}) }
@@ -1733,6 +1757,7 @@ fn World.arg_as(mut w: World, base: u64, params: u32, i: u64) fails { Err } {
 }
 
 /// Makes a function of the open arguments of `g(1, ?)`.
+@inline(never)
 fn World.partial(mut w: World, g: Item, at: u32, n: u32) -> Item needs { Outside } fails { Err } {
     let arity: u32 = match g {
         .Fun(h) => w.funs[h].arity,
@@ -1773,6 +1798,13 @@ fn World.partial(mut w: World, g: Item, at: u32, n: u32) -> Item needs { Outside
 
 /// Calls a function item, map or array. The arguments must be on `vs` or in the heap; the result is pushed.
 pub fn World.call_item(mut w: World, g: Item, vals: Vec<Val>) needs { Outside } fails { Err } {
+    w.deeper()?
+    w.call_it(g, vals)?
+    w.depth -= 1
+}
+
+@inline(never)
+fn World.call_it(mut w: World, g: Item, vals: Vec<Val>) needs { Outside } fails { Err } {
     let n = vals.len().to_u32()
     match g {
         .Map(m) => {

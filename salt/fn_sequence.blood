@@ -2,6 +2,7 @@ namespace salt
 
 // Functions on sequences, and aggregates.
 
+@inline(never)
 fn World.fn_sequence(mut w: World, g: Builtin, sc: u32, a: Args) fails { Err } {
     let from = a.b[0]
     let n = w.count_arg(a, 0)
@@ -97,8 +98,10 @@ fn World.fn_sequence(mut w: World, g: Builtin, sc: u32, a: Args) fails { Err } {
         .DeepEqual => {
             let coll = w.arg_coll(a, 2, sc)?
             let m = w.count_arg(a, 1)
+            // Two long ranges, each as one item: they are the same when their ends are.
+            if n == m && n > BIG_RANGE && w.st[a.b[0]] is .Range { a: p, .. } && w.st[a.b[1]] is .Range { a: q, .. } { return w.push_bool(p == q) }
             let same = n == m
-            for i in 0..n {
+            for i in 0..if same { few_steps(n)? } else { 0 } {
                 if !same { break }
                 let x = w.nth_from_arg(a, i)
                 let y = w.nth_of_arg(a, 1, i)
@@ -243,6 +246,13 @@ fn World.summand(mut w: World, x: Item) -> Item fails { Err } {
 pub fn World.deep_equal(mut w: World, a: Item, b: Item, coll: u32) -> bool fails { Err } {
     if a is .Fun(_) || b is .Fun(_) { fail err("FOTY0015", "deep-equal() cannot compare functions") }
     if is_atomic(a) && is_atomic(b) { return w.equal_atoms(w.typed(a), w.typed(b), coll) || w.both_nan(a, b) }
+    w.deeper()?
+    let r = w.deep_equal_parts(a, b, coll)?
+    w.depth -= 1
+    r
+}
+
+fn World.deep_equal_parts(mut w: World, a: Item, b: Item, coll: u32) -> bool fails { Err } {
     if a is .Map(m) && b is .Map(k) {
         if w.maps[m].n != w.maps[k].n { return false }
         let list = w.map_entries(m)
@@ -292,37 +302,59 @@ fn World.next_content(w: World, i: u32, end: u32) -> u32 {
 }
 
 pub fn World.deep_equal_nodes(w: World, a: u32, b: u32, coll: u32) -> bool {
+    if w.nodes[a].kind is .Elem | .Doc && !w.same_start(a, b, coll) { return false }
+    if !(w.nodes[a].kind is .Elem | .Doc) { return w.nodes[a].kind == w.nodes[b].kind && w.nodes[a].name == w.nodes[b].name && w.same_text(w.nodes[a], w.nodes[b], coll) }
+    // Where the open elements end, on both sides.
+    let open: Vec<(u32, u32)> = [(w.nodes[a].end, w.nodes[b].end)]
+    let i = a + 1
+    let j = b + 1
+    while open.len() > 0 {
+        let (p, q) = open[open.len() - 1]
+        i = w.next_content(i, p)
+        j = w.next_content(j, q)
+        if i >= p || j >= q {
+            if i < p || j < q { return false }
+            open.truncate(open.len() - 1)
+            continue
+        }
+        let x = w.nodes[i]
+        let y = w.nodes[j]
+        if x.kind is .Elem {
+            if !w.same_start(i, j, coll) { return false }
+            open.push((x.end, y.end))
+            i += 1
+            j += 1
+        } else {
+            if x.kind != y.kind || !w.same_text(x, y, coll) { return false }
+            i = x.end
+            j = y.end
+        }
+    }
+    true
+}
+
+/// Do two nodes have the same kind, name and attributes? The attributes can be in any order.
+fn World.same_start(w: World, a: u32, b: u32, coll: u32) -> bool {
     let x = w.nodes[a]
     let y = w.nodes[b]
     if x.kind != y.kind || x.name != y.name { return false }
-    if !(x.kind is .Elem | .Doc) { return w.same_text(x, y, coll) }
-    // Attributes in any order.
-    let na: u64 = 0
-    let nb: u64 = 0
     let i = a + 1
-    while i < x.end && w.nodes[i].kind is .Attr {
-        na += 1
-        let found = false
-        let j = b + 1
-        while j < y.end && w.nodes[j].kind is .Attr {
-            if w.nodes[j].name == w.nodes[i].name && w.same_text(w.nodes[i], w.nodes[j], coll) { found = true }
-            j += 1
-        }
-        if !found { return false }
-        i += 1
-    }
     let j = b + 1
-    while j < y.end && w.nodes[j].kind is .Attr {
-        nb += 1
-        j += 1
+    while i < x.end && w.nodes[i].kind is .Attr { i += 1 }
+    while j < y.end && w.nodes[j].kind is .Attr { j += 1 }
+    if i - a != j - b { return false }
+    if i - a < 32 {
+        for p in a + 1..i {
+            let found = false
+            for q in b + 1..j { if w.nodes[q].name == w.nodes[p].name && w.same_text(w.nodes[p], w.nodes[q], coll) { found = true } }
+            if !found { return false }
+        }
+        return true
     }
-    if na != nb { return false }
-    i = w.next_content(i, x.end)
-    j = w.next_content(j, y.end)
-    while i < x.end && j < y.end {
-        if !w.deep_equal_nodes(i, j, coll) { return false }
-        i = w.next_content(w.nodes[i].end, x.end)
-        j = w.next_content(w.nodes[j].end, y.end)
+    let by: Map<u32, u32> = Map.new()
+    for q in b + 1..j { by.insert(w.nodes[q].name, q) }
+    for p in a + 1..i {
+        if by.get_view(w.nodes[p].name) is .Some(q) { if !w.same_text(w.nodes[p], w.nodes[q], coll) { return false } } else { return false }
     }
-    i >= x.end && j >= y.end
+    true
 }

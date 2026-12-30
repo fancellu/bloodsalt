@@ -8,7 +8,7 @@ case "$(uname -s)" in MINGW* | MSYS* | CYGWIN*) suite=build/suite.exe ;; esac
 t0=$(date +%s)
 { blood test > suite/out/unit.log 2>&1; echo "unit tests: $(($(date +%s) - t0)) s" >> suite/out/unit.log; } &
 { sh tools/build.sh > suite/out/cli.log 2>&1 || echo failed >> suite/out/cli.log; } &
-if ! { blood build suite.main --lto thin -o "$suite" && { [ "$suite" = build/suite ] || blood run stack.main -- "$suite" 1024; }; } > suite/out/build.log 2>&1; then
+if ! blood build suite.main --lto thin -o "$suite" > suite/out/build.log 2>&1; then
   head -60 suite/out/build.log
   wait
   exit 1

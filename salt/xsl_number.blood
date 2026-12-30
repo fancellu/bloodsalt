@@ -34,6 +34,7 @@ fn read_num_format(s: str) -> NumFormat {
     f
 }
 
+@inline(never)
 fn World.number_op(mut w: World, x: u32) needs { Outside } fails { Err } {
     let s = w.numbers[x]
     let format = w.avt_str(s.format, "1")?
@@ -71,7 +72,8 @@ fn World.number_op(mut w: World, x: u32) needs { Outside } fails { Err } {
             if f > 9.0e18 {
                 let r = w.round_num(d, 0, .HalfUp)
                 let add: i64 = if starts_.len() == 0 { 1 } else { starts_[std.num.min(nums.len(), starts_.len() - 1)] }
-                nums.push(.Err(add_digits(w.num_str(if num_kind(r) is .Dbl | .Flt { w.f_to_int(w.to_dbl(r)) } else { r }), add - 1)))
+                let more = add.checked_sub(1) ?? { fail err("XTDE0030", "start-at is too small") }
+                nums.push(.Err(add_digits(w.num_str(if num_kind(r) is .Dbl | .Flt { w.f_to_int(w.to_dbl(r)) } else { r }), more)))
                 continue
             }
             let r = w.round_num(d, 0, .HalfUp)

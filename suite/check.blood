@@ -60,7 +60,7 @@ pub fn same_xml_spaced(got: str, want: str) -> bool needs { salt.Outside } { sam
 pub fn same_xml(got: str, want: str) -> bool needs { salt.Outside } { same_xml_how(got, want, false) }
 
 fn same_xml_how(got: str, want: str, skip: bool) -> bool needs { salt.Outside } {
-    let w = salt.World.new()
+    let w = engine()
     let a = read_xml(mut w, wrapped(got)) ?? { return false }
     let b = read_xml(mut w, wrapped(want)) ?? { return false }
     same_tree(w, a, b, skip)

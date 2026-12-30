@@ -1,0 +1,212 @@
+/// Tries to break Bloodsalt: `torture [WORDS]` runs what is in `cases.txt`, or only what has these words in it. Everything has
+/// to come to an end, with a result or with an error. A crash, a hang, or something else than what was wanted fails.
+///
+/// Each case is a process of its own, as in real life. Start it in the root of the repository, after `tools/build.sh`.
+namespace torture
+
+const SECOND: u64 = 1_000_000_000
+/// How long one case may take. The slowest needs about a second.
+const LIMIT: u64 = 20
+/// How many at the same time: some take a gigabyte.
+const JOBS: u64 = 6
+/// How often things are in themselves: once so that it has to work, and once so that hardly anything could.
+const FEW: u64 = 300
+const MANY: u64 = 200_000
+
+const HEAD: str = "<xsl:package name=\"p\" version=\"3.0\" xmlns:xsl=\"http://www.w3.org/1999/XSL/Transform\" xmlns:f=\"f\" xmlns:xs=\"http://www.w3.org/2001/XMLSchema\" xmlns:map=\"http://www.w3.org/2005/xpath-functions/map\" xmlns:array=\"http://www.w3.org/2005/xpath-functions/array\" expand-text=\"yes\" declared-modes=\"no\">"
+const START: str = "<xsl:template name=\"xsl:initial-template\" visibility=\"public\"><xsl:sequence select=\"f:g(1)\"/></xsl:template>"
+
+/// What the instructions in `[do]` call, all of which comes back to `f:g`.
+const HELP: str = """
+<xsl:template name="t"><xsl:param name="p"/><xsl:sequence select="f:g(1)"/><a/></xsl:template>
+<xsl:template match="." mode="m"><xsl:param name="p" tunnel="yes"/><b><xsl:sequence select="f:g(1)"/></b></xsl:template>
+<xsl:template match="." mode="n" priority="2"><b><xsl:next-match/></b></xsl:template>
+<xsl:template match="." mode="n" priority="1"><b><xsl:sequence select="f:g(1)"/></b></xsl:template>
+<xsl:template match=".[f:g(.)]" mode="o">a</xsl:template>
+<xsl:template match="/" mode="up"><c><xsl:apply-templates mode="up"/></c></xsl:template>
+<xsl:template match="a" mode="up"><c><xsl:apply-templates select="/" mode="up"/></c></xsl:template>
+<xsl:attribute-set name="s"><xsl:attribute name="b" select="f:g(1)"/></xsl:attribute-set>
+"""
+
+/// What only some of them use, because it goes wrong for all.
+const MORE: [(str, str); 3] = [
+    ("key('k'", "<xsl:key name=\"k\" match=\"a\" use=\"f:g(1)\"/>"),
+    ("$$gl", "<xsl:variable name=\"gl\" select=\"f:g(1)\"/>"),
+    ("mode=\"acc\"", "<xsl:accumulator name=\"ac\" initial-value=\"0\"><xsl:accumulator-rule match=\"a\" select=\"f:g(1)\"/></xsl:accumulator><xsl:mode name=\"acc\" use-accumulators=\"ac\"/><xsl:template match=\"/\" mode=\"acc\"><xsl:sequence select=\"accumulator-after('ac')\"/></xsl:template>"),
+]
+
+/// What is wanted, when that is not said: an error for endless recursion, or anything that is no accident.
+const ENDLESS: str = "XPDY0130"
+const ANYTHING: str = ""
+
+struct Case {
+    /// The section and line, for people.
+    name: str
+    sheet: str
+    want: str
+    /// It gets the deep document.
+    tree: bool = false
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let words = std.os.args()
+        try {
+            let text = std.sys.Fs.read_text("tools/torture/cases.txt")?
+            let cases: Vec<Case> = [c.clone() for c in read(text) if words.len() == 0 || words.all { w => c.name.contains(w) }]
+            std.sys.Fs.make_dir_all("build/torture")?
+            std.sys.write_text("build/torture/deep.xml", "${times("<a>", MANY)}${times("</a>", MANY)}")?
+            let from = std.sys.Clock.wall().ns
+            let said: Vec<str> = std.tasks.for_n_bounded(cases.len(), JOBS) { i => attempt(cases[i], i) }
+            let bad: u64 = 0
+            for i in 0..cases.len() {
+                if said[i] == "" { continue }
+                bad += 1
+                std.sys.Stdio.write_out("${cases[i].name}\n    ${said[i]}\n    build/torture/$i.xsl\n")?
+            }
+            std.sys.Stdio.write_out("${cases.len()} cases, $bad bad, ${(std.sys.Clock.wall().ns - from) / 1_000_000_000} s\n")?
+            if bad > 0 || cases.len() == 0 { 1 } else { 0 }
+        } catch {
+            std.sys.IoError { path, .. } => {
+                std.sys.Stdio.eprintln("cannot use $path")
+                2
+            },
+            Malformed { .. } => 2,
+        }
+    }
+}
+
+/// Runs one case. The answer is what is wrong with it, or nothing.
+fn attempt(c: Case, i: u64) -> str needs { std.sys.Fs, std.sys.Process } {
+    let file = "build/torture/$i.xsl"
+    let r: Result<std.sys.Output, std.sys.IoError> = try {
+        std.sys.write_text(file, c.sheet)?
+        let cmd = std.sys.command(if std.os.target() is .Windows { "build/bloodsalt.exe" } else { "build/bloodsalt" })
+        std.sys.arg(mut cmd, "-xsl:$file")
+        std.sys.arg(mut cmd, if c.tree { "-s:build/torture/deep.xml" } else { "-it" })
+        std.sys.arg(mut cmd, "-o:build/torture/$i.out")
+        std.sys.timeout(mut cmd, LIMIT * SECOND)
+        std.sys.Process.run(cmd) catch {
+            std.sys.Nonzero { output } => output,
+            _ => ?,
+        }
+    }
+    match r {
+        .Ok(o) => judge(c.want, o.status is .Code { code: 0 }, o.status is .Code { code: 1 }, o.stderr),
+        .Err(e) => if e.kind is .TimedOut { "HANG: more than $LIMIT s" } else { "$e" },
+    }
+}
+
+/// What is wrong with an answer, or nothing. `ok` and `failed` are the two proper ways to end.
+fn judge(want: str, ok: bool, failed: bool, said: str) -> str {
+    let first: str = if said.lines().len() > 0 { said.lines()[0].clone() } else { "" }
+    if !ok && !(failed && first.starts_with("Error ")) { return "CRASH: $first" }
+    // `Error CODE at line ...`
+    let got: str = if ok { "ok" } else { own(first[6..(try first.find_from(" ", 6)).ok() ?? first.len()]) }
+    if want == ANYTHING || want == got { "" } else { "wanted $want, got $got" }
+}
+
+fn times(s: str, n: u64) -> str {
+    let out = std.bytes.Bytes.new()
+    for _ in 0..n { out.push_str(s) }
+    out.to_str() ?? ""
+}
+
+/// An expression as it stands in an attribute.
+fn quoted(s: str) -> str { s.replace("&", "&amp;").replace("<", "&lt;").replace("\"", "&quot;") }
+
+/// A function that does this and nothing else, and the call of it.
+fn calling(body: str) -> str {
+    let more: str = HELP
+    for m in MORE { if body.contains(m.0) { more.push(m.1) } }
+    "$HEAD<xsl:function name=\"f:g\" visibility=\"public\"><xsl:param name=\"n\"/>$body</xsl:function>$START$more</xsl:package>"
+}
+
+fn showing(e: str) -> str { "$HEAD<xsl:template name=\"xsl:initial-template\" visibility=\"public\"><xsl:value-of select=\"${quoted(e)}\"/></xsl:template></xsl:package>" }
+
+/// What a line asks for: `XTDE0640: text`, `ok: text`, or only the text.
+fn wanted(line: str, other: str) -> (str, str) {
+    if (try line.find(": ")).ok() is .Some(i) {
+        let b: [u8] = line
+        let code = line.starts_with("ok: ") || i == 8
+        if code { for k in 0..i { if i == 8 && !(b[k] >= 'A' && b[k] <= 'Z' || b[k] >= '0' && b[k] <= '9') { code = false } } }
+        if code { return (line[..i].clone(), line[i + 2..].clone()) }
+    }
+    (own(other), own(line))
+}
+
+fn own(s: str) -> str {
+    let out: str = ""
+    out.push(s)
+    out
+}
+
+/// Reads the cases.
+fn read(text: str) -> Vec<Case> {
+    let out: Vec<Case> = []
+    let part: str = ""
+    for line in text.lines() {
+        if line == "" || line.starts_with("#") { continue }
+        if std.text.join(["[call]", "[do]", "[call in 90]", "[do in 90]", "[nest]", "[repeat]", "[value]", "[deep tree]", "[quick]"], "\n").lines().contains(line) {
+            part = own(line)
+            continue
+        }
+        let name = "$part $line"
+        let call = part.starts_with("[call")
+        if call || part.starts_with("[do") {
+            let (want, s) = wanted(line, ENDLESS)
+            if part.contains("90") {
+                // The call must not come last, or it takes the place of its caller and goes on for ever, as it should.
+                let k = s.split("~")
+                s = "${times(k[0], 90)}${if call { "1 + f:g(1)" } else { "<xsl:sequence select=\"f:g(1)\"/><z/>" }}${times(k[1], 90)}"
+            }
+            out.push(Case { name, sheet: calling(if call { "<xsl:sequence select=\"${quoted(s)}\"/>" } else { s }), want })
+            continue
+        }
+        if part == "[deep tree]" {
+            let (want, s) = wanted(line, "ok")
+            out.push(Case { name, sheet: "$HEAD$s</xsl:package>", want, tree: true })
+            continue
+        }
+        if part == "[quick]" {
+            let (want, s) = wanted(line, "ok")
+            out.push(Case { name, sheet: showing(s), want })
+            continue
+        }
+        for n in [FEW, MANY] {
+            let (want, line) = wanted(line, "ok")
+            let k = line.split("~")
+            let e: str = if part == "[value]" { line.replace("1 to N", "1 to $n") } else if part == "[nest]" { "${times(k[0], n)}1${times(k[1], n)}" } else { "${k[0]}${times(k[1], n)}${k[2]}" }
+            out.push(Case { name: "$name ($n)", sheet: showing(e), want: if n == FEW { want } else { ANYTHING } })
+        }
+    }
+    out
+}
+
+test "what a line asks for" {
+    assert wanted("ok: 1 + 1", ENDLESS) == ("ok", "1 + 1")
+    assert wanted("XTDE0640: key('k', 1)", ENDLESS) == ("XTDE0640", "key('k', 1)")
+    assert wanted("map { 'a' : 1 }", ENDLESS) == (ENDLESS, "map { 'a' : 1 }")
+    assert wanted("(:~:)1", ANYTHING) == (ANYTHING, "(:~:)1")
+}
+
+test "judging an answer" {
+    assert judge("ok", true, false, "") == ""
+    assert judge(ENDLESS, false, true, "Error XPDY0130 at line 1 of x\n  too deep") == ""
+    assert judge(ENDLESS, false, true, "Error XPTY0004\n  bad") == "wanted XPDY0130, got XPTY0004"
+    assert judge(ANYTHING, false, true, "Error XPST0003\n  bad") == ""
+    assert judge(ANYTHING, false, false, "blood crash: exception") == "CRASH: blood crash: exception"
+    // A trap can end with the same status as an error.
+    assert judge(ANYTHING, false, true, "blood trap: bounds_check") == "CRASH: blood trap: bounds_check"
+    assert judge(ANYTHING, false, false, "") == "CRASH: "
+}
+
+test "reading the cases" {
+    let c = read("# a remark\n[call]\nf:g(1) + 1\nXTDE0640: $$gl\n\n[call in 90]\n[~]\n[nest]\n(~)\n[value]\ncount(1 to N, 1)\n")
+    assert c.len() == 7
+    assert c[0].want == ENDLESS && c[0].sheet.contains("select=\"f:g(1) + 1\"")
+    assert c[1].want == "XTDE0640" && c[1].sheet.contains("<xsl:variable name=\"gl\"")
+    assert c[2].sheet.contains("[[[1 + f:g(1)]]]")
+    assert c[3].sheet.contains("\"${times("(", FEW)}1)") && c[4].sheet.contains(times("(", MANY))
+    assert c[5].sheet.contains("1 to 300,") && c[6].name == "[value] count(1 to N, 1) (200000)"
+}

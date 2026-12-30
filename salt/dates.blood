@@ -223,8 +223,11 @@ pub fn parse_dur(t: T, s: str) -> Result<Item, DtBad> {
             stage = 3
             continue
         }
-        while c.digits() > 1 && c.peek() == '0' { c.i += 1 }
         let n = c.digits()
+        while n > 1 && c.peek() == '0' {
+            c.i += 1
+            n -= 1
+        }
         if n == 0 { return .Err(.Lexical) }
         if n > 18 { return .Err(.TooBig) }
         let v = c.num(n)

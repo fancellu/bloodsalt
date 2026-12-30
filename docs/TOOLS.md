@@ -8,6 +8,7 @@ of them can be started from anywhere.
 | `sh tools/build.sh` | builds the [command line program](CLI.md): `build/bloodsalt` | 5 s |
 | `sh tools/dev.sh` | builds everything, then runs both [W3C suites](SUITE.md) and the unit tests | 15 s |
 | `python tools/differential.py` | runs the same transformations with Bloodsalt and Saxon | 15 s |
+| `blood run torture.main` | tries to break the program: endless recursion, deep nesting, explosions | 10 s |
 | `python tools/ranges.py` | looks for functions and instructions that forget compressed ranges | 4 s |
 | `python tools/benchmark.py` | times Bloodsalt and Saxon on the stylesheets in `benchmark/` | 150 s |
 | `python tools/show.py NAME` | shows a test of the XSLT suite with its stylesheets | 1 s |
@@ -21,12 +22,16 @@ of them can be started from anywhere.
 It runs what does not depend on each other at the same time. What it is given goes to both suites, so
 `sh tools/dev.sh --save` raises the floor. The logs are in `suite/out/`.
 
-## A bigger stack: `stack/`
+## Trying to break it: `torture/`
 
-A small Blood program that `build.sh` and `dev.sh` use on Windows: `blood run stack.main -- PROGRAM MEGABYTES`. Deep
-recursion in a stylesheet is deep recursion in the engine, and Blood links programs with a stack of 8 MB. This changes the
-size in the header of the finished program to 1 GB. That is address space, not memory. On other systems it does nothing:
-use `ulimit -s` there.
+A Blood program that runs `build/bloodsalt` on about 260 things that nobody in their right mind would write: functions that
+call themselves without end through every instruction and every function that takes a function, 200,000 parentheses,
+documents 200,000 elements deep, regular expressions that explode. Each has to come to an end within 20 seconds, with a result or
+with an error. A crash or a hang fails, and so does another error than the one that was wanted.
+
+`blood run torture.main -- WORDS` runs only the cases with these words in them. They are in
+[`tools/torture/cases.txt`](../tools/torture/cases.txt), one in a line, so a new one is quickly added. What it runs stays in
+`build/torture/`. It takes up to 6 GB of memory for a moment.
 
 ## Comparing with Saxon: `differential.py`
 

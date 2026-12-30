@@ -47,7 +47,7 @@ struct Options {
     params: Vec<(u8, str, str)> = []
 }
 
-pub fn main() -> u8 {
+pub fn main() -> u8 needs { std.sys.Threads } {
     provide { std.sys.Host } {
         let args = std.os.args()
         if args.len() == 0 || args[0] == "-?" || args[0] == "-help" || args[0] == "--help" {
@@ -64,18 +64,36 @@ pub fn main() -> u8 {
                 return 2
             },
         }
-        let shares = provide { std.sys.FsSys } { o.net || on_share(o) }
-        provide { Disk(o.net, shares), std.sys.FsSys } {
-            let from = std.sys.Clock.wall().ns
-            run(o) catch {
-                e => {
-                    tell(e)
-                    return 1
-                },
+        let vars = provide { std.sys.ProcSys } { std.sys.inherited_env() }
+        provide { std.sys.FsSys } {
+            // Deep recursion in a stylesheet is deep recursion in the engine, and no system gives much room for that to begin with.
+            for size in [1024 * MB, 256 * MB, 64 * MB] {
+                match std.sys.Thread.spawn((o.clone(), vars.clone(), size), std.sys.Thread.Options { stack_bytes: .Some(size) }, { move a => perform(a.0, a.1, a.2) }) {
+                    .Ok(t) => { return std.sys.Thread.join(move t) },
+                    // There is no room for that much.
+                    .Err(_) => {},
+                }
             }
-            if o.timing { std.sys.Stdio.eprintln("${(std.sys.Clock.wall().ns - from) / 1_000_000} ms") }
-            0
+            perform(o, vars, 8 * MB)
         }
+    }
+}
+
+const MB: u64 = 1024 * 1024
+
+/// Does what the options say, on a stack of `stack` bytes. The answer is the exit status.
+fn perform(o: Options, vars: Vec<str>, stack: u64) -> u8 needs { std.sys.Fs, std.sys.FsSys, std.sys.Process, std.sys.Clock, std.sys.Stdio } {
+    let shares = o.net || on_share(o)
+    provide { Disk(o.net, shares, vars.clone()) } {
+        let from = std.sys.Clock.wall().ns
+        run(o, stack) catch {
+            e => {
+                tell(e)
+                return 1
+            },
+        }
+        if o.timing { std.sys.Stdio.eprintln("${(std.sys.Clock.wall().ns - from) / 1_000_000} ms") }
+        0
     }
 }
 
@@ -225,8 +243,9 @@ test "variables that the shell took away" {
     assert !lost_names("\"for  in \" +")
 }
 
-fn run(o: Options) needs { salt.Outside, std.sys.Fs, std.sys.FsSys, std.sys.Clock, std.sys.Stdio } fails { salt.Err } {
+fn run(o: Options, stack: u64) needs { salt.Outside, std.sys.Fs, std.sys.FsSys, std.sys.Clock, std.sys.Stdio } fails { salt.Err } {
     let w = salt.World.new()
+    w.on_stack(stack)
     w.external = o.external
     w.xinclude = o.xinclude
     w.assertions = o.assertions

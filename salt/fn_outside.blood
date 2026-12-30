@@ -65,6 +65,7 @@ fn World.read_text(mut w: World, a: Args, sc: u32) -> str needs { Outside } fail
     s
 }
 
+@inline(never)
 fn World.fn_outside(mut w: World, g: Builtin, sc: u32, a: Args) needs { Outside } fails { Err } {
     match g.f {
         .Doc => {

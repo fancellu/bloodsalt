@@ -84,6 +84,7 @@ pub fn World.doc_for(mut w: World, a: Args, i: u64, code: str) -> u32 fails { Er
     r
 }
 
+@inline(never)
 fn World.fn_node(mut w: World, g: Builtin, sc: u32, a: Args) fails { Err } {
     match g.f {
         .IdFn | .ElementWithId => {

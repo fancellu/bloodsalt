@@ -12,6 +12,7 @@ build/suite xslt --fails             # what fails, with the reason (also in suit
 build/suite qt3 'fn-*' -t '*round*'  # some sets, some tests; build/suite alone lists the options
 python tools/show.py match-266       # a W3C test with its stylesheet
 python tools/differential.py -v      # the command line program against Saxon: about 12 s
+blood run torture.main               # tries to break the program: about 10 s
 build/bloodsalt -xpath:'1 + 1'       # try something; in double quotes the shell takes $names away
 ```
 
@@ -20,7 +21,7 @@ build/bloodsalt -xpath:'1 + 1'       # try something; in double quotes the shell
    specification alone. Where they differ, Saxon wins, because Saxon is the measure.
 3. Fix it, run `tools/dev.sh`, and look at the lines that start with `LOST`: those tests passed before. Never save a
    lower floor to get rid of them.
-4. At the end: `blood check`, `blood lint`, `python tools/differential.py`, `python tools/ranges.py`.
+4. At the end: `blood check`, `blood lint`, `python tools/differential.py`, `python tools/ranges.py`, `blood run torture.main`.
 
 What is next to this folder: `saxon-he` (sources, jar and its results in `work/`), `xslt30-test`, `qt3tests`,
 `saxonc-resources`, `blood-src`. `suite/golden/*.tsv` has Saxon's result for each test, made by `tools/make_golden.py`.
@@ -55,6 +56,13 @@ every file.
   after a bad declaration or body. Code that fails may leave the compiler anywhere, and `Xc.return_to` puts it back. A new
   field in `Comp` that changes while compiling belongs in `Place`. Report an error that comes from a used package with
   `report_last`, as the package may have reported it already.
+* **Depth.** Everything that can nest without end calls `w.deeper()?` and takes 1 from `w.depth` when it is done, or is a loop with a
+  list of what is open (`copy_inside`, `serialize_node`). `World.eval` counts for all operations. One step may take at most
+  `STEP_BYTES` of the stack, together with all functions up to the next step: a big function that is inlined into
+  `eval_do_more` makes every rare instruction pay for it, so those have `@inline(never)`. Chains of operators are trees that
+  lean to the left: a loop that builds one calls `w.link`. Add new instructions and functions to `tools/torture/cases.txt`. To see how
+  much room is left, build with `perform(a.0, a.1, a.2 * 2)` in `cli/main.blood`, which gives it half of the stack that it
+  believes to have. No case may crash even then.
 * **Ranges.** `Item.Range` stands for more than 100,000 integers, alone on the stack. Call `w.expand(b)` before you count
   or index items, or handle it. The same goes for a result that is kept as a member or key, or stands next to others, as in a
   loop: `w.eval_part(e)`. A loop over a range asks `steps_from` or `few_steps` first. This was forgotten in a dozen places, so run
@@ -102,8 +110,8 @@ every file.
 * **Closures that capture cannot be stored**, so an evaluator made of closures is out. A `Copy` enum of operations in one
   `Vec` is what works, at about 5 ns for each.
 * **Tail calls are not promised.** We have our own: a pending call that the caller's loop makes.
-* **The main stack is 8 MB on Windows** and nothing in the language changes that. `tools/stack` changes the header of
-  the finished program. The limit `MAX_DEPTH` is set for the 1 GB that it gives. Unit tests run with the small stack, so
+* **The main stack is 8 MB** on Windows and mostly elsewhere. `std.sys.Thread.spawn` takes `stack_bytes`, so both programs work
+  on a thread with 1 GB. What runs there cannot ask for the environment. Unit tests run with the small stack, so
   recursion in them must stay shallow.
 * **`std.sys.argv_command` throws standard output away.** `std.sys.command` with `std.sys.arg` captures it.
 * **A program cannot be a dependency**, so what two programs share is a library of its own.

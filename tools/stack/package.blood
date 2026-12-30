@@ -1,5 +1,0 @@
-Package {
-    name: "stack"
-    src: "."
-    entry: "stack.main"
-}

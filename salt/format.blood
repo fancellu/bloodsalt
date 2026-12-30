@@ -627,6 +627,7 @@ fn widths(s: str) -> (i64, i64) fails { Err } {
     let a: i64 = if lo == "*" { 1 } else { std.num.parse_i64(lo) ?? { fail date_err("the width $lo") } }
     let b: i64 = if hi == "*" { std.i32.MAX.to_i64() } else { std.num.parse_i64(hi) ?? { fail date_err("the width $hi") } }
     if a < 1 || b < a { fail date_err("the widths $body") }
+    if a > 1_000_000 { fail date_err("the width $lo is too big") }
     (a, b)
 }
 

@@ -166,7 +166,10 @@ fn World.add_comp(mut w: World, p: u32, c: Component, over: Map<CKey, u32>, code
 fn World.bind_comp(mut w: World, p: u32, k: CKey, at: u32) {
     match k.kind {
         .Function => w.pr.pkgs[p].fn_ix.insert(FnKey { name: k.name, n: k.n }, at),
-        .Variable => w.pr.pkgs[p].vars.insert(k.name, at),
+        .Variable => {
+            w.pr.pkgs[p].vars.insert(k.name, at)
+            w.pr.pkgs[p].declared += 1
+        },
         .Mode => w.pr.pkgs[p].modes.insert(k.name, at),
         _ => {},
     }

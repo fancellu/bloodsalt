@@ -1,0 +1,5 @@
+Package {
+    name: "torture"
+    src: "."
+    entry: "torture.main"
+}

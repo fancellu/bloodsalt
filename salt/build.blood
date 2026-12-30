@@ -12,6 +12,7 @@ pub fn World.begin(mut w: World, base: u32) {
 pub fn World.finish(mut w: World) -> u32 {
     w.settle()
     let k = w.bs.len() - 1
+    w.end_text()
     let off = w.nodes.len().to_u32()
     let count = w.bs[k].nodes.len()
     w.nodes.reserve(count)
@@ -40,6 +41,8 @@ pub fn World.finish(mut w: World) -> u32 {
     b.atom = false
     b.starting = false
     b.doc = false
+    b.tail = ""
+    b.named_of = NONE
     w.spare.push(b)
     if count == 0 { NONE } else { off }
 }
@@ -52,6 +55,7 @@ pub fn World.abandon(mut w: World, height: u64) {
 /// Adds a node to the open element. Its `end` is itself.
 priv fn put(mut w: World, n: Node) -> u32 {
     let k = w.bs.len() - 1
+    if w.bs[k].tail.len() > 0 { w.end_text() }
     let id = w.bs[k].nodes.len().to_u32()
     let depth = w.bs[k].open.len()
     let n = n
@@ -116,6 +120,7 @@ pub fn World.start_elem(mut w: World, name: u32, pfx: u32, nsm: u32, inherit: bo
 pub fn World.end_node(mut w: World) {
     w.settle()
     let k = w.bs.len() - 1
+    if w.bs[k].tail.len() > 0 { w.end_text() }
     let depth = w.bs[k].open.len()
     let id = w.bs[k].open[depth - 1].node
     let count = w.bs[k].nodes.len().to_u32()
@@ -131,20 +136,40 @@ pub fn World.add_attr(mut w: World, name: u32, pfx: u32, at: u64, n: u32, flags:
     let k = w.bs.len() - 1
     let depth = w.bs[k].open.len()
     if depth > 0 {
-        let el = w.bs[k].open[depth - 1].node
-        let i = el.to_u64() + 1
-        while i < w.bs[k].nodes.len() {
-            if w.bs[k].nodes[i].name == name {
-                w.bs[k].nodes[i].at = at
-                w.bs[k].nodes[i].n = n
-                w.bs[k].nodes[i].pfx = pfx
-                w.bs[k].nodes[i].flags = flags
-                return
-            }
-            i += 1
+        let i = w.att_named(k, w.bs[k].open[depth - 1].node, name)
+        if i != NONE {
+            w.bs[k].nodes[i].at = at
+            w.bs[k].nodes[i].n = n
+            w.bs[k].nodes[i].pfx = pfx
+            w.bs[k].nodes[i].flags = flags
+            return
         }
     }
-    let _ = put(mut w, Node { kind: .Attr, name, pfx, at, n, flags })
+    w.new_attr(name, pfx, at, n, flags)
+}
+
+/// Adds an attribute that the element does not have yet.
+pub fn World.new_attr(mut w: World, name: u32, pfx: u32, at: u64, n: u32, flags: u8) { let _ = put(mut w, Node { kind: .Attr, name, pfx, at, n, flags }) }
+
+/// The attribute with this name of the element `el`, which is being built and has nothing but attributes. Few are looked at
+/// one by one; when there are many a map knows them.
+fn World.att_named(mut w: World, k: u64, el: u32, name: u32) -> u32 {
+    let from = el.to_u64() + 1
+    let end = w.bs[k].nodes.len()
+    if end - from < 32 {
+        for i in from..end { if w.bs[k].nodes[i].name == name { return i.to_u32() } }
+        return NONE
+    }
+    if w.bs[k].named_of != el {
+        w.bs[k].named_of = el
+        w.bs[k].named = Map.new()
+    }
+    // Those that came since the last time.
+    for i in from + w.bs[k].named.len()..end {
+        let q = w.bs[k].nodes[i].name
+        w.bs[k].named.insert(q, i.to_u32())
+    }
+    if w.bs[k].named.get_view(name) is .Some(i) { i } else { NONE }
 }
 
 /// Adds text that is already in the buffer. Text next to text becomes one node.
@@ -157,25 +182,36 @@ pub fn World.add_text(mut w: World, at: u64, n: u32, flags: u8) {
         let last = w.bs[k].open[depth - 1].last
         let old = w.bs[k].nodes[last]
         if old.kind is .Text && old.flags & RAW == flags & RAW {
-            if old.at + old.n.to_u64() == at {
+            if w.bs[k].tail.len() > 0 {
+                let s = own(w.view(at, n))
+                w.bs[k].tail.push(s)
+                w.bs[k].nodes[last].n = old.n + n
+            } else if old.at + old.n.to_u64() == at {
                 w.bs[k].nodes[last].n = old.n + n
             } else {
-                let start = w.text.len()
-                if old.at + old.n.to_u64() == start {
-                    copy_text(mut w, at, n)
-                    w.bs[k].nodes[last].n = old.n + n
-                } else {
-                    copy_text(mut w, old.at, old.n)
-                    copy_text(mut w, at, n)
-                    w.bs[k].nodes[last].at = start
-                    w.bs[k].nodes[last].n = old.n + n
+                if old.at + old.n.to_u64() == w.text.len() { copy_text(mut w, at, n) } else {
+                    // It is put together on its own: moving it to the end of the buffer each time would copy it all again.
+                    let s = own(w.view(old.at, old.n))
+                    s.push(w.view(at, n))
+                    w.bs[k].tail = s
                 }
+                w.bs[k].nodes[last].n = old.n + n
             }
             w.bs[k].nodes[last].flags = old.flags & flags
             return
         }
     }
     let _ = put(mut w, Node { kind: .Text, at, n, flags })
+}
+
+/// Moves a text node that grew in pieces to the buffer.
+fn World.end_text(mut w: World) {
+    let k = w.bs.len() - 1
+    if w.bs[k].tail.len() == 0 { return }
+    let s = std.mem.replace(mut w.bs[k].tail, "")
+    let last = w.bs[k].open[w.bs[k].open.len() - 1].last
+    w.bs[k].nodes[last].at = w.text.len()
+    w.text.push(s)
 }
 
 /// Appends a range of the text buffer to its own end.

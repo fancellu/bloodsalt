@@ -2,6 +2,7 @@ namespace salt
 
 // Result documents, xsl:evaluate, keys, accumulators, and the functions that only XSLT has.
 
+@inline(never)
 fn World.result_op(mut w: World, at: u32, n: u32, x: u32) needs { Outside } fails { Err } {
     if w.xc.temp { fail err("XTDE1480", "xsl:result-document cannot be used while a variable or function is worked out") }
     let href = own(trim_ws(w.avt_str(w.kids[at + 1], "")?))
@@ -29,7 +30,8 @@ fn World.result_op(mut w: World, at: u32, n: u32, x: u32) needs { Outside } fail
             for q in words(v) {
                 let m = w.eq_or_qname(q, sc.nsm, false)?
                 let seen: Vec<u32> = []
-                for z in w.flat_map(sc.pkg, m, mut seen)? { put_char(mut p.chars, z.0, z.1) }
+                let flat: Map<u32, Vec<(u32, str)>> = Map.new()
+                for z in w.flat_map(sc.pkg, m, mut seen, mut flat)? { put_char(mut p.chars, z.0, z.1) }
             }
             continue
         }
@@ -70,6 +72,7 @@ fn World.result_op(mut w: World, at: u32, n: u32, x: u32) needs { Outside } fail
 }
 
 /// Evaluates content into the tree that is open, with an item separator if there is one.
+@inline(never)
 fn World.separated(mut w: World, body: u32, p: OutProps) needs { Outside } fails { Err } {
     let .Some(sep) = p.separator else { return w.eval(body)? }
     w.tree = false
@@ -96,6 +99,7 @@ fn World.separated(mut w: World, body: u32, p: OutProps) needs { Outside } fails
 
 // ---- xsl:evaluate ---------------------------------------------------------------------------------------------------
 
+@inline(never)
 fn World.evaluate_op(mut w: World, at: u32, x: u32) needs { Outside } fails { Err } {
     let b = w.st.len()
     let tree = w.tree
@@ -154,7 +158,7 @@ fn World.evaluate_op(mut w: World, at: u32, x: u32) needs { Outside } fails { Er
         w.st.truncate(b)
     }
     for v in vals { let _ = c.declare(v.0) }
-    let e = w.compile(mut c, text) catch { Err { code, msg, .. } => { fail if code == "XPST0008" { err(code, msg) } else { err("XTDE3160", "$code: $msg") } } }
+    let e = w.compile(mut c, text) catch { Err { code, msg, .. } => { fail if code == "XPST0008" || code == "XPDY0130" { err(code, msg) } else { err("XTDE3160", "$code: $msg") } } }
     let old = (w.fp, w.cx, w.xc)
     let lb = w.loc.len()
     for _ in 0..c.frames[0].slots { w.loc.push(Val {}) }
@@ -187,6 +191,7 @@ fn World.hash_key(w: World, x: Item, coll: u32) -> u64 {
 }
 
 /// The table of a key for one tree, made when it is first needed.
+@inline(never)
 fn World.key_table(mut w: World, k: u32, root: u32) -> u32 needs { Outside } fails { Err } {
     if w.pr.key_ix.get_cloned((root, k)) is .Some(t) { return t }
     if w.pr.keys[k].busy { fail err("XTDE0640", "the key ${w.eqname(w.pr.keys[k].name)} depends on itself") }
@@ -202,6 +207,7 @@ fn World.key_table(mut w: World, k: u32, root: u32) -> u32 needs { Outside } fai
     t
 }
 
+@inline(never)
 fn World.make_key_table(mut w: World, k: u32, root: u32) -> Map<u64, Vec<KeyHit>> needs { Outside } fails { Err } {
     let tab: Map<u64, Vec<KeyHit>> = Map.new()
     let coll = w.pr.keys[k].coll
@@ -403,6 +409,7 @@ const PROPERTIES: [(str, str); 12] = [
     ("supports-streaming", "no"), ("supports-dynamic-evaluation", "yes"), ("supports-higher-order-functions", "yes"),
 ]
 
+@inline(never)
 fn World.fn_xslt(mut w: World, g: Builtin, sc: u32, a: Args) needs { Outside } fails { Err } {
     match g.f {
         .CurrentGroup => {

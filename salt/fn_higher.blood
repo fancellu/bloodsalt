@@ -24,6 +24,7 @@ fn World.call_test(mut w: World, f: Item, vals: Vec<Val>) -> bool needs { Outsid
     r
 }
 
+@inline(never)
 fn World.fn_higher(mut w: World, g: Builtin, sc: u32, a: Args) needs { Outside } fails { Err } {
     let mark = w.vs.len()
     match g.f {

@@ -2,6 +2,14 @@ namespace salt
 
 // Functions on strings.
 
+/// The collation, the third argument, of a function that looks for one string in another.
+fn World.part_coll(mut w: World, a: Args, sc: u32) -> u32 fails { Err } {
+    let coll = w.arg_coll(a, 2, sc)?
+    if coll != 0 && w.colls[coll - 1].numeric { fail err("FOCH0004", "a collation with numeric=yes cannot look for a part of a string") }
+    coll
+}
+
+@inline(never)
 fn World.fn_string(mut w: World, g: Builtin, sc: u32, a: Args) fails { Err } {
     match g.f {
         .StringLength => {
@@ -21,14 +29,14 @@ fn World.fn_string(mut w: World, g: Builtin, sc: u32, a: Args) fails { Err } {
             if g.f == .Compare { w.push_int(match o { .Less => -1, .Equal => 0, .Greater => 1 }) } else { w.push_bool(o is .Equal) }
         },
         .Contains | .StartsWith | .EndsWith => {
-            let coll = w.arg_coll(a, 2, sc)?
+            let coll = w.part_coll(a, sc)?
             let s = w.arg_str(a, 0)
             let t = w.arg_str(a, 1)
             let r = t == "" || (w.coll_find(coll, s, t, g.f == .StartsWith, g.f == .EndsWith) is .Some(_))
             w.push_bool(r)
         },
         .SubstringBefore | .SubstringAfter => {
-            let coll = w.arg_coll(a, 2, sc)?
+            let coll = w.part_coll(a, sc)?
             let s = w.arg_str(a, 0)
             let t = w.arg_str(a, 1)
             if t == "" {
@@ -144,7 +152,7 @@ fn World.fn_string(mut w: World, g: Builtin, sc: u32, a: Args) fails { Err } {
             let r = w.regex(w.arg_str(a, 1), w.arg_str(a, 2))?
             let m = Matcher {}
             let s = w.arg_str(a, 0)
-            let ok = w.regexes[r].find(mut m, s, 0)
+            let ok = w.regexes[r].find(mut m, s, 0)?
             w.push_bool(ok)
         },
         .Tokenize => {
@@ -153,11 +161,11 @@ fn World.fn_string(mut w: World, g: Builtin, sc: u32, a: Args) fails { Err } {
                 return
             }
             let r = w.regex(w.arg_str(a, 1), w.arg_str(a, 2))?
-            if w.regexes[r].matches_empty() { fail err("FORX0003", "the pattern of tokenize() matches an empty string") }
+            if w.regexes[r].matches_empty()? { fail err("FORX0003", "the pattern of tokenize() matches an empty string") }
             if a.len(0) == 0 || w.arg_str(a, 0) == "" { return }
             let .Str { at, .. } = w.st[a.b[0]] else { return }
             let s = w.arg_str(a, 0)
-            let all = w.regexes[r].find_all(s)
+            let all = w.regexes[r].find_all(s)?
             let k = (w.regexes[r].groups.to_u64() + 1) * 2
             let from: u64 = 0
             for i in 0..all.len() / k {
@@ -169,10 +177,10 @@ fn World.fn_string(mut w: World, g: Builtin, sc: u32, a: Args) fails { Err } {
         .Replace => {
             let flags = w.arg_str(a, 3)
             let r = w.regex(w.arg_str(a, 1), flags)?
-            if w.regexes[r].matches_empty() { fail err("FORX0003", "the pattern of replace() matches an empty string") }
+            if w.regexes[r].matches_empty()? { fail err("FORX0003", "the pattern of replace() matches an empty string") }
             let s = w.arg_str(a, 0)
             let by = w.arg_str(a, 2)
-            let all = w.regexes[r].find_all(s)
+            let all = w.regexes[r].find_all(s)?
             let groups = w.regexes[r].groups
             let out = std.bytes.Bytes.new()
             let k = (groups.to_u64() + 1) * 2
@@ -197,9 +205,9 @@ fn World.fn_string(mut w: World, g: Builtin, sc: u32, a: Args) fails { Err } {
         },
         .AnalyzeString => {
             let r = w.regex(w.arg_str(a, 1), w.arg_str(a, 2))?
-            if w.regexes[r].matches_empty() { fail err("FORX0003", "the pattern of analyze-string() matches an empty string") }
+            if w.regexes[r].matches_empty()? { fail err("FORX0003", "the pattern of analyze-string() matches an empty string") }
             let s = w.arg_str(a, 0)
-            let n = w.analyze_string(r, s)
+            let n = w.analyze_string(r, s)?
             w.push(.Node(n))
         },
         .CollationKey => {
@@ -349,7 +357,7 @@ fn replacement(s: str, groups: u32, literal: bool) -> Vec<Part> fails { Err } {
 }
 
 /// Builds the result of `fn:analyze-string`.
-fn World.analyze_string(mut w: World, r: u32, s: str) -> u32 {
+fn World.analyze_string(mut w: World, r: u32, s: str) -> u32 fails { Err } {
     let ns = w.sym(NS_FN)
     let nsm = { let p = w.sym("fn"); w.ns_with(0, p, ns) }
     let pfx = w.sym("fn")
@@ -358,7 +366,7 @@ fn World.analyze_string(mut w: World, r: u32, s: str) -> u32 {
     let miss = w.name_of(NS_FN, "non-match")
     let group = w.name_of(NS_FN, "group")
     let nr = w.name_of("", "nr")
-    let all = w.regexes[r].find_all(s)
+    let all = w.regexes[r].find_all(s)?
     let groups = w.regexes[r].groups
     let inside = w.regexes[r].inside.clone()
     let k = (groups.to_u64() + 1) * 2

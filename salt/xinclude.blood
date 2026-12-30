@@ -34,12 +34,14 @@ pub fn World.xincluded(mut w: World, d: u32, open: Vec<str>) -> u32 needs { Outs
 
 /// Copies what is in a node, attributes and all.
 fn World.xi_children(mut w: World, n: u32, open: Vec<str>) needs { Outside } fails { Err } {
+    w.deeper()?
     let i = n + 1
     let end = w.nodes[n].end
     while i < end {
         w.xi_node(i, open, "")?
         i = w.nodes[i].end
     }
+    w.depth -= 1
 }
 
 /// Copies one node. `href` is for a node at the top of an included document: it becomes the `xml:base` of an element, so

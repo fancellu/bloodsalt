@@ -210,8 +210,8 @@ pub fn World.coll_find(w: World, coll: u32, s: str, needle: str, at_start: bool,
     let weight = false
     for x in want { if x != 0 { weight = true } }
     if !weight { return .Some((0, 0)) }
-    // The letters alone decide where a match can be, and each stands for itself, except in numbers.
-    let letters = Collation { strength: 1, uri: c.uri, blanked: c.blanked, numeric: c.numeric }
+    // The letters alone decide where a match can be, and each stands for itself.
+    let letters = Collation { strength: 1, uri: c.uri, blanked: c.blanked }
     let target = coll_key(letters, needle)
     let edges: Vec<u64> = []
     let i: u64 = 0
@@ -221,22 +221,19 @@ pub fn World.coll_find(w: World, coll: u32, s: str, needle: str, at_start: bool,
     }
     edges.push(s.len())
     let each: Vec<Vec<u32>> = []
-    if !c.numeric { for i in 1..edges.len() { each.push(coll_key(letters, s[edges[i - 1]..edges[i]])) } }
+    for i in 1..edges.len() { each.push(coll_key(letters, s[edges[i - 1]..edges[i]])) }
     for a in 0..edges.len() {
         if at_start && a > 0 { break }
         // How many letters of the needle there are between `a` and `b`.
         let got: u64 = 0
         for b in a..edges.len() {
             if b > a {
-                if c.numeric { got = coll_key(letters, s[edges[a]..edges[b]]).len() } else {
-                    let fits = true
-                    for x in each[b - 1] {
-                        if got >= target.len() || target[got] != x { fits = false } else { got += 1 }
-                        if !fits { break }
-                    }
+                let fits = true
+                for x in each[b - 1] {
+                    if got >= target.len() || target[got] != x { fits = false } else { got += 1 }
                     if !fits { break }
                 }
-                if got > target.len() { break }
+                if !fits { break }
             }
             if got < target.len() || at_end && b + 1 != edges.len() { continue }
             // Do not cut a letter off from its marks.

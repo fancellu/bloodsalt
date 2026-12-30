@@ -20,6 +20,7 @@ pub fn World.option(mut w: World, m: u32, name: str) -> Option<Val> {
     if e == NONE { .None } else { .Some(w.entries[e].val) }
 }
 
+@inline(never)
 fn World.fn_maps(mut w: World, g: Builtin, a: Args) fails { Err } {
     match g.f {
         .MapSize => w.push_int(w.maps[w.arg_map(a, 0)].n.to_i64()),
@@ -212,31 +213,39 @@ fn World.fn_maps(mut w: World, g: Builtin, a: Args) fails { Err } {
     }
 }
 
+/// Pushes what is in an array, and in the arrays in it.
 fn World.push_flat(mut w: World, x: Item) {
-    let .Arr(a) = x else {
-        w.push(x)
-        return
+    let todo: Vec<Item> = [x]
+    while (try todo.pop()).ok() is .Some(y) {
+        if y is .Arr(a) { for z in w.in_array(a) { todo.push(z) } } else { w.push(y) }
     }
-    for m in w.arr_members(a) {
-        for i in 0..m.n {
-            let y = w.val_at(m, i)
-            w.push_flat(y)
+}
+
+/// All that is in the members of an array, the last item first.
+fn World.in_array(w: World, a: u32) -> Vec<Item> {
+    let out: Vec<Item> = []
+    for m in w.arr_members(a) { for i in 0..m.n { out.push(w.val_at(m, i)) } }
+    out.reverse()
+    out
+}
+
+/// Every entry with the key `k` in a map or array, and in all that is in it.
+fn World.find_deep(w: World, x: Item, k: Item, mut found: Vec<Val>) {
+    let todo: Vec<Item> = [x]
+    while (try todo.pop()).ok() is .Some(y) {
+        match y {
+            .Map(m) => {
+                let e = w.map_find(m, k)
+                if e != NONE { found.push(w.entries[e].val) }
+                let list = w.map_entries(m)
+                list.reverse()
+                for i in list {
+                    let v = w.entries[i].val
+                    for j in 0..v.n { todo.push(w.val_at(v, v.n - 1 - j)) }
+                }
+            },
+            .Arr(a) => { for z in w.in_array(a) { todo.push(z) } },
+            _ => {},
         }
     }
-}
-
-fn World.find_deep(w: World, x: Item, k: Item, mut found: Vec<Val>) {
-    match x {
-        .Map(m) => {
-            let e = w.map_find(m, k)
-            if e != NONE { found.push(w.entries[e].val) }
-            for i in w.map_entries(m) { w.find_in(w.entries[i].val, k, mut found) }
-        },
-        .Arr(a) => { for m in w.arr_members(a) { w.find_in(m, k, mut found) } },
-        _ => {},
-    }
-}
-
-fn World.find_in(w: World, v: Val, k: Item, mut found: Vec<Val>) {
-    for i in 0..v.n { w.find_deep(w.val_at(v, i), k, mut found) }
 }

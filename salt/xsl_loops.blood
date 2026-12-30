@@ -8,6 +8,7 @@ namespace salt
 struct SortHow { down: bool, coll: u32, number: bool, text: bool, lang: u32 }
 
 /// Works out the attributes of sort keys, which are the same for all items.
+@inline(never)
 fn World.sort_hows(mut w: World, at: u32, n: u32) -> Vec<SortHow> needs { Outside } fails { Err } {
     let out: Vec<SortHow> = []
     for i in at..at + n {
@@ -113,6 +114,7 @@ fn World.order_rows(w: World, rows: Vec<Vec<Val>>, hows: Vec<SortHow>, code: str
 }
 
 /// Sorts what is above `base` by `n` sort keys from `at`.
+@inline(never)
 fn World.sort_items(mut w: World, base: u64, at: u32, n: u32) needs { Outside } fails { Err } {
     let hows = w.sort_hows(at, n)?
     let count = w.st.len() - base
@@ -148,6 +150,7 @@ fn World.key_eq(w: World, a: Val, b: Val, coll: u32) -> bool {
     true
 }
 
+@inline(never)
 fn World.group_op(mut w: World, at: u32, x: u32) needs { Outside } fails { Err } {
     let how = x & 3
     let composite = x & 4 != 0
@@ -267,6 +270,7 @@ fn World.enter_group(mut w: World, items: Val, key: Val, how: u32) {
 
 // ---- Iterating ------------------------------------------------------------------------------------------------------
 
+@inline(never)
 fn World.iterate_op(mut w: World, at: u32) needs { Outside } fails { Err } {
     let b = w.st.len()
     let sel = w.kids[at]
@@ -341,6 +345,7 @@ struct MRow { it: Item, keys: Vec<Val>, src: u32 }
 /// What `current-merge-group()` gives: items with the source they came from.
 pub struct MergeGroup { pub items: Vec<(u32, Item)>, pub names: Vec<u32> }
 
+@inline(never)
 fn World.merge_op(mut w: World, x: u32, sc: u32) needs { Outside } fails { Err } {
     let spec = w.merges[x].clone()
     let old = w.cx
@@ -451,6 +456,7 @@ fn World.merge_op(mut w: World, x: u32, sc: u32) needs { Outside } fails { Err }
 
 // ---- xsl:analyze-string ---------------------------------------------------------------------------------------------
 
+@inline(never)
 fn World.analyze_op(mut w: World, at: u32) needs { Outside } fails { Err } {
     let b = w.st.len()
     let e = w.kids[at]
@@ -466,7 +472,7 @@ fn World.analyze_op(mut w: World, at: u32) needs { Outside } fails { Err } {
     let flags = w.avt_str(w.kids[at + 2], "")?
     let r = w.regex(pattern, flags) catch { Err { code, msg, .. } => { fail err(if code == "FORX0001" { "XTDE1145" } else { "XTDE1140" }, msg) } }
     // An empty string has no pieces, unless the pattern matches it.
-    let all = w.regexes[r].find_all(s)
+    let all = w.regexes[r].find_all(s)?
     let k = (w.regexes[r].groups.to_u64() + 1) * 2
     // Pieces: where they start and end, and which match they are.
     let pieces: Vec<(u64, u64, Option<u64>)> = []
@@ -503,8 +509,11 @@ fn World.analyze_op(mut w: World, at: u32) needs { Outside } fails { Err } {
 
 // ---- xsl:try --------------------------------------------------------------------------------------------------------
 
+@inline(never)
 fn World.try_run(mut w: World, at: u32, x: u32) needs { Outside } fails { Err } {
     let m = w.save()
+    // This takes the stack of two steps.
+    w.deeper()?
     let tree = w.tree
     let nres = w.pr.results.len()
     let body = w.kids[at]
@@ -516,6 +525,7 @@ fn World.try_run(mut w: World, at: u32, x: u32) needs { Outside } fails { Err } 
         w.expand(b)?
     }
     if r is .Ok(_) {
+        w.depth -= 1
         w.tree = tree
         w.emit(b)?
         return

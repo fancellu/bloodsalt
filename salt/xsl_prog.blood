@@ -41,6 +41,8 @@ pub struct Pkg {
     pub fn_ix: Map<FnKey, u32> = Map.new()
     /// Global variables by name.
     pub vars: Map<u32, u32> = Map.new()
+    /// How many times one was declared.
+    pub declared: u64 = 0
     pub keys: Map<u32, u32> = Map.new()
     pub accs: Map<u32, u32> = Map.new()
     /// The unnamed mode is [[NONE]].

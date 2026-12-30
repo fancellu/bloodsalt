@@ -125,9 +125,10 @@ enum In {
     Note(u32)
     Moved(u32)
     /// A counted loop: `Zero` starts it, `Count` goes round between `min` and `max` times, `More` counts.
+    /// The register after `r` has the position where the turn started.
     Zero(u32)
     Count { r: u32, min: u32, max: u32, exit: u32, greedy: bool }
-    More(u32)
+    More { r: u32, min: u32 }
     Done
 }
 
@@ -180,7 +181,7 @@ fn RxParser.set(mut p: RxParser, move s: CharSet) -> u32 {
 
 fn RxParser.alternatives(mut p: RxParser) -> u32 fails { Err } {
     p.depth += 1
-    if p.depth > 200 { fail rx_err("nested too deeply") }
+    if p.depth > 1000 { fail rx_err("nested too deeply") }
     let a = p.branch()?
     while p.peek() == '|' {
         p.i += 1
@@ -404,7 +405,10 @@ fn RxParser.class(mut p: RxParser) -> CharSet fails { Err } {
         } else if c == '-' {
             if p.at(1) == '[' {
                 p.i += 1
+                p.depth += 1
+                if p.depth > 1000 { fail rx_err("nested too deeply") }
                 minus = .Some(p.class()?)
+                p.depth -= 1
                 if p.peek() != ']' { fail rx_err("something after a subtraction") }
                 continue
             } else if p.at(1) == ']' {
@@ -449,13 +453,36 @@ fn RxParser.class(mut p: RxParser) -> CharSet fails { Err } {
 
 struct RxGen { prog: Vec<In> = [], regs: u32 = 0, counted: bool = false }
 
+/// The parts of a chain of `.Cat` or `.Alt`, which lean to the left, from left to right.
+fn chain(nodes: Vec<Rx>, n: u32) -> Vec<u32> {
+    let out: Vec<u32> = []
+    let n = n
+    let alt = nodes[n] is .Alt { .. }
+    while true {
+        match nodes[n] {
+            .Cat { a, b } if !alt => {
+                out.push(b)
+                n = a
+            },
+            .Alt { a, b } if alt => {
+                out.push(b)
+                n = a
+            },
+            _ => break,
+        }
+    }
+    out.push(n)
+    out.reverse()
+    out
+}
+
 fn RxGen.put(mut g: RxGen, i: In) -> u64 {
     g.prog.push(i)
     g.prog.len() - 1
 }
 
 fn RxGen.emit(mut g: RxGen, nodes: Vec<Rx>, n: u32) fails { Err } {
-    if g.prog.len() > 500_000 { fail rx_err("the expression is too big") }
+    if g.prog.len() > 3_000_000 { fail rx_err("the expression is too big") }
     match nodes[n] {
         .Empty => {},
         .Char(c) => { let _ = g.put(.Char(c)) },
@@ -463,18 +490,18 @@ fn RxGen.emit(mut g: RxGen, nodes: Vec<Rx>, n: u32) fails { Err } {
         .Start => { let _ = g.put(.Start) },
         .End => { let _ = g.put(.End) },
         .Back(k) => { let _ = g.put(.Back(k)) },
-        .Cat { a, b } => {
-            g.emit(nodes, a)?
-            g.emit(nodes, b)?
-        },
-        .Alt { a, b } => {
-            let s = g.put(.Jump(0))
-            g.emit(nodes, a)?
-            let j = g.put(.Jump(0))
-            let second = g.prog.len().to_u32()
-            g.prog[s] = .Split { first: s.to_u32() + 1, second }
-            g.emit(nodes, b)?
-            g.prog[j] = .Jump(g.prog.len().to_u32())
+        .Cat { .. } => { for x in chain(nodes, n) { g.emit(nodes, x)? } },
+        .Alt { .. } => {
+            let parts = chain(nodes, n)
+            let ends: Vec<u64> = []
+            for i in 0..parts.len() - 1 {
+                let s = g.put(.Jump(0))
+                g.emit(nodes, parts[i])?
+                ends.push(g.put(.Jump(0)))
+                g.prog[s] = .Split { first: s.to_u32() + 1, second: g.prog.len().to_u32() }
+            }
+            g.emit(nodes, parts[parts.len() - 1])?
+            for j in ends { g.prog[j] = .Jump(g.prog.len().to_u32()) }
         },
         .Group { a, k } => {
             let _ = g.put(.Save(k * 2))
@@ -485,12 +512,13 @@ fn RxGen.emit(mut g: RxGen, nodes: Vec<Rx>, n: u32) fails { Err } {
             if min > 1000 || max != NONE && max - min > 1000 {
                 // Too many copies: count instead.
                 let r = g.regs
-                g.regs += 1
+                g.regs += 2
                 g.counted = true
                 let _ = g.put(.Zero(r))
                 let s = g.put(.Jump(0))
+                let _ = g.put(.Note(r + 1))
                 g.emit(nodes, a)?
-                let _ = g.put(.More(r))
+                let _ = g.put(.More { r, min })
                 let _ = g.put(.Jump(s.to_u32()))
                 g.prog[s] = .Count { r, min, max, exit: g.prog.len().to_u32(), greedy }
                 return
@@ -599,8 +627,15 @@ pub struct Matcher {
     /// Where each group starts and ends, in bytes; `NOWHERE` when it took no part.
     pub caps: Vec<u64> = []
     regs: Vec<u64> = []
+    /// Places that failed: an instruction and a position, counted from `base`. They stay the same for every start of one search.
     seen: Vec<u64> = []
+    memo: bool = false
+    base: u64 = 0
+    steps: u64 = 0
 }
+
+/// How many steps a search may take that cannot remember where it failed. Saxon has such a limit too.
+const MAX_RX_STEPS: u64 = 100_000_000
 
 fn step_char(b: [u8], i: u64) -> (u32, u64) {
     let c = b[i].to_u32()
@@ -611,7 +646,7 @@ fn step_char(b: [u8], i: u64) -> (u32, u64) {
 }
 
 /// Tries to match from exactly `at`. With `whole`, the match must reach the end.
-fn Regex.run(r: Regex, mut m: Matcher, s: str, at: u64, whole: bool) -> bool {
+fn Regex.run(r: Regex, mut m: Matcher, s: str, at: u64, whole: bool) -> bool fails { Err } {
     let b: [u8] = s
     m.todo.clear()
     m.caps.clear()
@@ -619,9 +654,11 @@ fn Regex.run(r: Regex, mut m: Matcher, s: str, at: u64, whole: bool) -> bool {
     m.regs.clear()
     for _ in 0..r.regs { m.regs.push(NOWHERE) }
     m.todo.push(.Go { pc: 0, at })
-    let steps: u64 = 0
     let size = r.prog.len()
-    let memo = false
+    let bits = size * (b.len() - m.base + 1)
+    let can_memo = !r.backs && bits < 1_000_000_000
+    // Remembering costs time to set up, so only when there is that much to do.
+    let turn = if can_memo { std.num.max(20_000, bits / 64) } else { MAX_RX_STEPS + 100 * b.len() }
     while (try m.todo.pop()).ok() is .Some(u) {
         let pc: u32 = 0
         let i: u64 = 0
@@ -640,18 +677,16 @@ fn Regex.run(r: Regex, mut m: Matcher, s: str, at: u64, whole: bool) -> bool {
             },
         }
         while true {
-            steps += 1
-            if steps == 20_000 && !r.backs {
-                // Too many steps: from now on remember every place that failed.
-                let bits = size * (b.len() - at + 1)
-                if bits < 1_000_000_000 {
-                    memo = true
-                    m.seen.clear()
-                    for _ in 0..bits / 64 + 1 { m.seen.push(0) }
-                }
+            m.steps += 1
+            if m.steps == turn {
+                if !can_memo { fail err("XPDY0130", "the regular expression has too many ways to match: make it simpler") }
+                // From now on remember every place that failed.
+                m.memo = true
+                m.seen.clear()
+                for _ in 0..bits / 64 + 1 { m.seen.push(0) }
             }
-            if memo {
-                let k = pc.to_u64() + size * (i - at)
+            if m.memo {
+                let k = pc.to_u64() + size * (i - m.base)
                 let bit: u64 = 1 << (k % 64)
                 if m.seen[k / 64] & bit != 0 { break }
                 m.seen[k / 64] |= bit
@@ -703,9 +738,13 @@ fn Regex.run(r: Regex, mut m: Matcher, s: str, at: u64, whole: bool) -> bool {
                     m.regs[k] = 0
                     pc += 1
                 },
-                .More(k) => {
-                    m.todo.push(.Reg { i: k, old: m.regs[k] })
-                    m.regs[k] += 1
+                .More { r: k, min } => {
+                    let c = m.regs[k]
+                    // A turn that takes nothing can stand for all that are still needed, and more of them add nothing.
+                    let stuck = m.regs[k + 1] == i
+                    if stuck && c >= min { break }
+                    m.todo.push(.Reg { i: k, old: c })
+                    m.regs[k] = if stuck { min.to_u64() } else { c + 1 }
                     pc += 1
                 },
                 .Count { r: k, min, max, exit, greedy } => {
@@ -762,8 +801,11 @@ fn Regex.run(r: Regex, mut m: Matcher, s: str, at: u64, whole: bool) -> bool {
 }
 
 /// The first match at or after `from`.
-pub fn Regex.find(r: Regex, mut m: Matcher, s: str, from: u64) -> bool {
+pub fn Regex.find(r: Regex, mut m: Matcher, s: str, from: u64) -> bool fails { Err } {
     let b: [u8] = s
+    m.base = from
+    m.steps = 0
+    m.memo = false
     let i = from
     // Most patterns start with a plain character or set: skip what cannot start a match.
     let first: In = if r.prog.len() > 1 { r.prog[1] } else { .Done }
@@ -774,7 +816,7 @@ pub fn Regex.find(r: Regex, mut m: Matcher, s: str, from: u64) -> bool {
             .Start => i == 0 || r.multi,
             _ => true,
         }
-        if go && r.run(mut m, s, i, false) { return true }
+        if go && r.run(mut m, s, i, false)? { return true }
         if first is .Start && !r.multi { return false }
         i += 1
         while i < b.len() && b[i] & 0xC0 == 0x80 { i += 1 }
@@ -782,19 +824,19 @@ pub fn Regex.find(r: Regex, mut m: Matcher, s: str, from: u64) -> bool {
     false
 }
 
-pub fn Regex.matches_empty(r: Regex) -> bool {
+pub fn Regex.matches_empty(r: Regex) -> bool fails { Err } {
     let m = Matcher {}
-    r.run(mut m, "", 0, true)
+    r.run(mut m, "", 0, true)?
 }
 
 /// Every match from left to right, as the captures of each one after another. After an empty match the search moves on
 /// by one character.
-pub fn Regex.find_all(r: Regex, s: str) -> Vec<u64> {
+pub fn Regex.find_all(r: Regex, s: str) -> Vec<u64> fails { Err } {
     let out: Vec<u64> = []
     let m = Matcher {}
     let at: u64 = 0
     let b: [u8] = s
-    while at <= b.len() && r.find(mut m, s, at) {
+    while at <= b.len() && r.find(mut m, s, at)? {
         for c in m.caps { out.push(c) }
         let e = m.caps[1]
         if e == m.caps[0] {

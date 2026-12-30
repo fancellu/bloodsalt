@@ -101,8 +101,25 @@ failed, `w.reported` has all static errors that were found, the first one first.
 ### Untrusted input
 
 A stylesheet can read what your layer gives it and nothing else, so refuse what it should not see in `fetch`. There are
-limits against input that grows without end: the size of entities and includes, the depth of recursion, and the length of
-sequences. There is no limit on time or on memory as a whole.
+limits against input that grows without end: the size of entities and includes, the depth of recursion, the length of
+sequences, and the steps of a regular expression. There is no limit on time or on memory as a whole.
+
+### The stack
+
+Deep recursion in a stylesheet is deep recursion in the engine. It counts how deep it is, and stops with `XPDY0130` before the
+stack is full. For that it has to know how big the stack is: `World.new()` takes it to be 8 MB, the usual size, which is enough for
+about 200 calls of a function in one another. For more, run it on a thread with a bigger stack and say so:
+
+```blood
+let t = std.sys.Thread.spawn(job, std.sys.Thread.Options { stack_bytes: .Some(1024 * 1024 * 1024) }, { move job => run(job) })
+
+let w = salt.World.new()       // in `run`
+w.on_stack(1024 * 1024 * 1024)
+```
+
+That is address space, not memory: it is only used when it is needed. The command line program does this, and gets to about 25,000
+calls. `main` in [cli/main.blood](../cli/main.blood) shows how. With less than that, and in programs that are built without
+optimizing, give a smaller number than the stack really has.
 
 ## Where things are
 

@@ -277,6 +277,10 @@ fn World.opt_params(mut w: World, m: u32, name: str) -> Vec<(u32, Val)> fails { 
     out
 }
 
+/// How many calls of `fn:transform` can be in one another.
+const MAX_TRANSFORMS: u32 = 50
+
+@inline(never)
 fn World.fn_transform(mut w: World, sc: u32, a: Args) needs { Outside } fails { Err } {
     let m = w.arg_map(a, 0)
     let base = own(w.symv(w.scs[sc].base))
@@ -298,6 +302,9 @@ fn World.fn_transform(mut w: World, sc: u32, a: Args) needs { Outside } fails { 
         }
     }
     for o in ["static-params", "stylesheet-params", "template-params", "tunnel-params"] { let _ = w.opt_params(m, o)? }
+    // Each one keeps a stylesheet, and takes a lot of the stack.
+    if w.transforms >= MAX_TRANSFORMS { fail err("FOXT0003", "transform() is called from itself without end") }
+    w.transforms += 1
     // Everything that belongs to the running stylesheet is put aside.
     let old_pr = std.mem.replace(mut w.pr, Prog {})
     let mark = w.save()
@@ -312,6 +319,7 @@ fn World.fn_transform(mut w: World, sc: u32, a: Args) needs { Outside } fails { 
     if ns > 0 && w.now is .Dt { tz, .. } { w.now = .Dt { t: .DateTime, tz, ns: floor_mod(ns, 1_000_000_000).to_u32(), s: ns / 1_000_000_000 + tz.to_i64() * 60 } }
     w.tree = false
     let r: Result<Vec<(str, Val)>, Err> = try { w.transform_with(m, base)? }
+    w.transforms -= 1
     w.pr = old_pr
     w.restore(mark)
     w.gcx = gcx
@@ -366,6 +374,7 @@ fn World.transform_with(mut w: World, m: u32, base: str) -> Vec<(str, Val)> need
             if v.n != 1 || !(w.val_at(v, 0) is .Node(_)) { fail err("FOXT0002", "the option $o of transform() must be one node") }
             if w.val_at(v, 0) is .Node(n) {
                 uri = w.base_uri(n)
+                if !(w.nodes[n].kind is .Doc | .Elem) { fail err("FOXT0002", "the option $o of transform() must be a document or an element") }
                 top = if w.nodes[n].kind is .Doc { w.sheet_root(n, "")? } else { n }
                 if top == NONE { fail err("XTSE0150", "the node has no stylesheet") }
             }

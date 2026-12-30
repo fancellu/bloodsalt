@@ -508,7 +508,9 @@ fn World.xml_to_json_at(mut w: World, n: u32, j: JNames, mut out: std.bytes.Byte
                 out.push_str("\"$e\":")
                 if indent { out.push_str(" ") }
             }
+            w.deeper()?
             w.xml_to_json_at(i, j, mut out, indent, depth + 1, map)?
+            w.depth -= 1
             i = y.end
         }
         if indent && !first { json_newline(mut out, depth) }

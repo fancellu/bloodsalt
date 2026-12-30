@@ -312,7 +312,7 @@ pub fn check(cat: salt.World, n: u32, dir: str, mut w: salt.World, mut c: salt.C
                 let got = result_text(mut w, o)?
                 let r = salt.compile_regex(text, attr(cat, n, "flags") ?? "", false)?
                 let m = salt.Matcher {}
-                if r.find(mut m, got, 0) { "" } else { "${salt.show_short(got)} does not match ${salt.show_short(text)}" }
+                if (r.find(mut m, got, 0) ?? false) { "" } else { "${salt.show_short(got)} does not match ${salt.show_short(text)}" }
             },
             _ => "unknown assertion $what",
         }
@@ -360,7 +360,7 @@ fn w_parent(w: salt.World, n: u32) -> u32 { w.nodes[n].parent }
 fn run_case(cat: salt.World, t: u32, env: u32, env_dir: str, dir: str, set_file: str) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
     let places = places_of(cat, env, env_dir)
     provide { Disk(move places) } {
-        let w = salt.World.new()
+        let w = engine()
         set_clock(mut w)
         let c = salt.Comp {}
         c.sc.base = w.sym(files.to_uri(set_file))
@@ -402,11 +402,11 @@ pub fn set_clock(mut w: salt.World) needs { std.sys.Clock } {
 
 /// Runs the test cases of one set that are wanted, and prints a line for each.
 pub fn run_qt3(root: str, set: str, wanted: Set<str>) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio } fails { salt.Err, std.sys.IoError } {
-    let top = salt.World.new()
+    let top = engine()
     let main = std.path.join(root, "catalog.xml")
     let d = read_catalog(mut top, main)?
     let croot = root_elem(top, d)
-    let cat = salt.World.new()
+    let cat = engine()
     for s in elems(top, croot, "test-set") {
         if (attr(top, s, "name") ?? "") != set { continue }
         let file = std.path.join(root, attr(top, s, "file") ?? "")
@@ -445,7 +445,7 @@ pub fn run_qt3(root: str, set: str, wanted: Set<str>) needs { std.sys.Fs, std.sy
 fn run_shared(top: salt.World, env: u32, root: str, cat: salt.World, t: u32, dir: str, file: str) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
     let places = places_of(top, env, root)
     provide { Disk(move places) } {
-        let w = salt.World.new()
+        let w = engine()
         set_clock(mut w)
         let c = salt.Comp {}
         c.sc.base = w.sym(files.to_uri(file))

@@ -1,0 +1,243 @@
+# What tools/torture does to Bloodsalt. A line in brackets says what the lines after it are.
+#
+# A line can start with what has to come out: `ok`, or the code of an error, and a colon. Otherwise it is XPDY0130 where
+# something calls itself without end. What is only nested or repeated has to work 300 times, and with 200,000 anything will do
+# but a crash or a hang.
+
+# Expressions that are the body of a function f:g(n), which they call.
+[call]
+1 + f:g($n)
+f:g($n) = 1
+f:g($n) eq 1
+f:g($n) and true()
+some $a in f:g($n) satisfies $a
+every $a in 1 satisfies f:g($a)
+for $a in 1 to 2 return f:g($a)
+let $a := f:g(1) return ($a, 1)
+if (f:g(1)) then 1 else 2
+(1 to 2)[f:g(.)]
+(1 to 2) ! f:g(.)
+parse-xml('<a/>')/f:g(.)
+(1, f:g(1))
+'a' || f:g(1)
+1 to f:g(1)
+f:g(1) | f:g(2)
+f:g(1) is f:g(2)
+f:g(1) cast as xs:string
+f:g(1) castable as xs:string
+f:g(1) instance of xs:string
+f:g(1) treat as xs:string
+-f:g(1)
+[f:g(1)]
+array { f:g(1) }
+map { 'a' : f:g(1) }
+map { f:g(1) : 1 }
+f:g(1)?a
+map{}?(f:g(1))
+f:g#1(1) + 1
+(let $h := f:g#1 return 1 + $h(1))
+1 + f:g(?)(1)
+1 + function($a) { f:g($a) }(1)
+for-each(1 to 2, f:g#1)
+filter(1 to 2, f:g#1)
+fold-left(1 to 2, 1, function($a, $b) { f:g($b) })
+fold-right(1 to 2, 1, function($a, $b) { f:g($b) })
+for-each-pair(1 to 2, 1 to 2, function($a, $b) { f:g($b) })
+sort((2, 1), (), f:g#1)
+1 + apply(f:g#1, [1])
+map:for-each(map{1:1}, function($a, $b) { f:g($b) })
+array:for-each([1, 2], f:g#1)
+array:filter([1, 2], f:g#1)
+array:fold-left([1, 2], 1, function($a, $b) { f:g($b) })
+array:fold-right([1, 2], 1, function($a, $b) { f:g($b) })
+array:for-each-pair([1], [1], function($a, $b) { f:g($b) })
+array:sort([2, 1], (), f:g#1)
+concat(f:g(1), f:g(2), 'a')
+string(f:g(1))
+string-join((1 to 2) ! string(f:g(.)), ',')
+format-number(f:g(1), '0')
+replace(f:g(1), 'a', 'b')
+deep-equal(f:g(1), f:g(1))
+parse-json('["\u0000"]', map { 'fallback' : function($s) { f:g($s) } })
+random-number-generator(f:g(1))?number
+count(f:g(1)) + 1
+max((f:g(1), 1))
+error((), f:g(1))
+trace(f:g(1), 'a')
+
+# Instructions in such a function. What they use is at the start of main.blood.
+[do]
+<xsl:value-of select="f:g(1)"/>
+<xsl:value-of><xsl:sequence select="f:g(1)"/></xsl:value-of>
+<xsl:text>{f:g(1)}</xsl:text>
+<xsl:variable name="a" select="f:g(1)"/><xsl:sequence select="$a, $a"/>
+<xsl:variable name="a"><xsl:sequence select="f:g(1)"/></xsl:variable><xsl:sequence select="$a, $a"/>
+<xsl:variable name="a" as="xs:integer"><xsl:sequence select="f:g(1)"/></xsl:variable><xsl:sequence select="$a, $a"/>
+<a><xsl:sequence select="f:g(1)"/></a>
+<a b="{f:g(1)}"/>
+<xsl:element name="{f:g(1)}"/>
+<xsl:element name="a"><xsl:sequence select="f:g(1)"/></xsl:element>
+<a><xsl:attribute name="b" select="f:g(1)"/></a>
+<a><xsl:attribute name="b"><xsl:sequence select="f:g(1)"/></xsl:attribute></a>
+<xsl:comment><xsl:sequence select="f:g(1)"/></xsl:comment>
+<xsl:processing-instruction name="a"><xsl:sequence select="f:g(1)"/></xsl:processing-instruction>
+<a><xsl:namespace name="b" select="f:g(1)"/></a>
+<xsl:document><xsl:sequence select="f:g(1)"/></xsl:document>
+<xsl:copy-of select="f:g(1)"/>
+ok: <xsl:copy select="1"><xsl:sequence select="f:g(1)"/></xsl:copy><a/>
+<xsl:variable name="d"><a/></xsl:variable><xsl:copy select="$d/a"><xsl:sequence select="f:g(1)"/></xsl:copy>
+<xsl:if test="f:g(1)">a</xsl:if>
+<xsl:choose><xsl:when test="f:g(1)">a</xsl:when><xsl:otherwise>b</xsl:otherwise></xsl:choose>
+<xsl:choose><xsl:when test="$n"><xsl:sequence select="f:g(1)"/><a/></xsl:when></xsl:choose>
+<xsl:for-each select="1 to 2"><xsl:sequence select="f:g(1)"/></xsl:for-each>
+<xsl:for-each select="1 to 2"><xsl:sort select="f:g(.)"/>a</xsl:for-each>
+<xsl:for-each-group select="1 to 2" group-by="f:g(.)">a</xsl:for-each-group>
+<xsl:for-each-group select="1 to 2" group-by="."><xsl:sequence select="f:g(1)"/></xsl:for-each-group>
+<xsl:for-each-group select="1 to 2" group-adjacent="f:g(.)">a</xsl:for-each-group>
+<xsl:for-each-group select="1 to 2" group-starting-with=".[f:g(.)]">a</xsl:for-each-group>
+<xsl:iterate select="1 to 2"><xsl:param name="p" select="f:g(1)"/>a</xsl:iterate>
+<xsl:iterate select="1 to 2"><xsl:param name="p" select="1"/><xsl:sequence select="f:g(1)"/><xsl:next-iteration><xsl:with-param name="p" select="2"/></xsl:next-iteration></xsl:iterate>
+<xsl:iterate select="1 to 2"><xsl:on-completion><xsl:sequence select="f:g(1)"/></xsl:on-completion>a</xsl:iterate>
+<xsl:iterate select="1 to 2"><xsl:break select="f:g(1)"/></xsl:iterate>
+<xsl:merge><xsl:merge-source select="1 to 2"><xsl:merge-key select="f:g(.)"/></xsl:merge-source><xsl:merge-action>a</xsl:merge-action></xsl:merge>
+<xsl:merge><xsl:merge-source select="1 to 2"><xsl:merge-key select="."/></xsl:merge-source><xsl:merge-action><xsl:sequence select="f:g(1)"/></xsl:merge-action></xsl:merge>
+<xsl:analyze-string select="'ab'" regex="a"><xsl:matching-substring><xsl:sequence select="f:g(1)"/></xsl:matching-substring></xsl:analyze-string>
+<xsl:analyze-string select="f:g(1)" regex="a"><xsl:matching-substring>a</xsl:matching-substring></xsl:analyze-string>
+ok: <xsl:try><xsl:sequence select="f:g(1)"/><xsl:catch>a</xsl:catch></xsl:try>
+ok: <xsl:try select="1 + f:g(1)"><xsl:catch select="1"/></xsl:try>
+FOER0000: <xsl:try><xsl:sequence select="1 + f:g(1)"/><xsl:catch><xsl:sequence select="error()"/></xsl:catch></xsl:try>
+<xsl:try select="error()"><xsl:catch><xsl:sequence select="f:g(1)"/></xsl:catch></xsl:try>
+ok: <xsl:message select="f:g(1)"/>
+ok: <xsl:message><xsl:sequence select="f:g(1)"/></xsl:message>
+<xsl:number value="f:g(1)"/>
+<xsl:number value="1" start-at="{f:g(1)}"/>
+<xsl:perform-sort select="1 to 2"><xsl:sort select="f:g(.)"/></xsl:perform-sort>
+<xsl:perform-sort><xsl:sort select="."/><xsl:sequence select="f:g(1)"/></xsl:perform-sort>
+<xsl:map><xsl:map-entry key="1" select="f:g(1)"/></xsl:map>
+<xsl:map><xsl:map-entry key="1"><xsl:sequence select="f:g(1)"/></xsl:map-entry></xsl:map>
+<xsl:where-populated><xsl:sequence select="f:g(1)"/></xsl:where-populated>
+<a><xsl:sequence select="()"/><xsl:on-empty><xsl:sequence select="f:g(1)"/></xsl:on-empty></a>
+<a>x<xsl:on-non-empty><xsl:sequence select="f:g(1)"/></xsl:on-non-empty></a>
+<xsl:evaluate xpath="'f:g(1) + 1'"/>
+<xsl:evaluate xpath="f:g(1)"/>
+<xsl:evaluate xpath="'$a'"><xsl:with-param name="a" select="f:g(1)"/></xsl:evaluate>
+<xsl:source-document href="{f:g(1)}">a</xsl:source-document>
+<xsl:fork><xsl:sequence><xsl:sequence select="f:g(1)"/><a/></xsl:sequence></xsl:fork>
+XTDE1480: <xsl:variable name="q"><xsl:result-document href="{f:g(1)}">a</xsl:result-document></xsl:variable><xsl:sequence select="$q"/>
+<xsl:call-template name="t"/><a/>
+<xsl:call-template name="t"><xsl:with-param name="p" select="f:g(1)"/></xsl:call-template>
+<xsl:apply-templates select="1 to 2" mode="m"/>
+<xsl:apply-templates select="1 to 2" mode="m"><xsl:sort select="f:g(.)"/></xsl:apply-templates>
+<xsl:apply-templates select="1 to 2" mode="m"><xsl:with-param name="p" select="f:g(1)" tunnel="yes"/></xsl:apply-templates>
+<xsl:apply-templates select="1" mode="n"/>
+<xsl:apply-templates select="1" mode="o"/>
+XTDE0640: <xsl:variable name="d"><a/></xsl:variable><xsl:sequence select="key('k', 1, $d)"/>
+<a xsl:use-attribute-sets="s"/>
+XTDE0640: <xsl:sequence select="$gl, 1"/>
+XTDE3400: <xsl:variable name="d"><a/></xsl:variable><xsl:apply-templates select="$d" mode="acc"/>
+<xsl:variable name="d"><a/></xsl:variable><xsl:apply-templates select="$d" mode="up"/>
+<xsl:for-each select="1 to 2"><xsl:sort select="." order="{f:g(1)}"/>a</xsl:for-each>
+
+# The same, inside 90 others: `~` is where the inner one goes.
+[call in 90]
+(1, ~)
+string(~)
+[~]
+function() {~}()
+let $a := ~ return $a
+(1)[~]
+filter(1, function($a) {~})
+if (1) then ~ else 2
+some $a in ~ satisfies $a
+[do in 90]
+<a>~</a>
+<xsl:if test="$n">~</xsl:if>
+<xsl:for-each select="1">~</xsl:for-each>
+ok: <xsl:try>~<xsl:catch/></xsl:try>
+<xsl:variable name="v">~</xsl:variable><xsl:sequence select="$v"/>
+
+# Expressions around themselves, 300 and 200,000 times.
+[nest]
+(~)
+-~
+(1)[~]
+if (1) then ~ else 2
+string(~)
+count([~])
+count(array{~})
+count(map{1:~})
+(:~:)1
+count(function(){~})
+let $a := 1 return ~
+for $a in 1 return ~
+some $a in 1 satisfies ~
+count((~, 1))
+
+# What is repeated between a start and an end, 300 and 200,000 times.
+[repeat]
+1~+1~
+1~*1~
+'a'~||'a'~
+false()~ or false()~
+true()~ and true()~
+parse-xml('<a/>')~/a~
+parse-xml('<a/>')~//a~
+1~!1~
+1~=>string()~
+parse-xml('<a/>')~|()~
+parse-xml('<a/>')~ intersect ()~
+1~,1~
+(1)~[1]~
+map{}~?a~
+XPTY0004: abs#1~(1)~
+if (0) then 1 else ~if (0) then 1 else ~1
+matches('a','~b|~a')
+matches('a','~b?~a')
+FORX0002: matches('a','~(~a')
+
+# Values in themselves: N is 300 and 200,000.
+[value]
+matches('a', string-join((1 to N) ! '(') || 'a' || string-join((1 to N) ! ')'))
+deep-equal(fold-left(1 to N, [], function($a, $i) { [$a] }), fold-left(1 to N, [], function($a, $i) { [$a] }))
+count(data(fold-left(1 to N, [], function($a, $i) { [$a] })))
+string-length(serialize(fold-left(1 to N, [], function($a, $i) { [$a] }), map{'method':'json'}))
+string-length(serialize(fold-left(1 to N, [], function($a, $i) { [$a] }), map{'method':'adaptive'}))
+count(array:flatten(fold-left(1 to N, [], function($a, $i) { [$a] })))
+string-join(fold-left(1 to N, [], function($a, $i) { [$a] }))
+count(sort((fold-left(1 to N, [], function($a, $i) { [$a] }), fold-left(1 to N, [], function($a, $i) { [$a] }))))
+fold-left(1 to N, [], function($a, $i) { [$a] }) = 1
+count(map:find(fold-left(1 to N, [], function($a, $i) { [$a] }), 1))
+fold-left(1 to N, [], function($a, $i) { [$a] }) instance of array(array(*))
+string-length(serialize(fold-left(1 to N, map{}, function($a, $i) { map{'a':$a} }), map{'method':'json'}))
+fold-left(1 to N, abs#1, function($f, $i) { $f(?) })(1)
+fold-left(1 to N, function() { 1 }, function($f, $i) { function() { $f() + 1 } })()
+let $c := function($f as function(xs:integer) as xs:integer) as function(xs:integer) as xs:integer { $f } return fold-left(1 to N, function($x as xs:integer) as xs:integer { $x }, function($f, $i) { $c($f) })(1)
+
+# Stylesheets for a document with 200,000 elements in one another.
+[deep tree]
+<xsl:template match="/"><xsl:copy-of select="."/></xsl:template>
+<xsl:template match="/"><xsl:copy-of select="." copy-namespaces="no"/></xsl:template>
+XPDY0130: <xsl:mode on-no-match="shallow-copy"/>
+<xsl:mode on-no-match="deep-copy"/>
+XPDY0130: <xsl:template match="zzz"/>
+<xsl:output method="html"/><xsl:template match="/"><xsl:sequence select="."/></xsl:template>
+<xsl:strip-space elements="*"/><xsl:template match="/">{count(//a)}</xsl:template>
+<xsl:template match="/">{deep-equal(., copy-of(.))}</xsl:template>
+<xsl:template match="/">{string-length(path((//a)[last()]))}</xsl:template>
+<xsl:template match="/"><xsl:for-each select="(//a)[last()]"><xsl:number level="multiple"/></xsl:for-each></xsl:template>
+<xsl:template match="/">{count(snapshot((//a)[last()]))}</xsl:template>
+<xsl:template match="/"><xsl:apply-templates select="(//a)[last()]"/></xsl:template><xsl:template match="a//a//a//a//b"/>
+
+# Expressions that took far too long or too much memory once.
+[quick]
+matches('', '(?:){0,4000000000}b')
+matches('x', '(a?){0,1000000000}b')
+XPDY0130: matches('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa!', '(a+)+b|x{1001}')
+XPDY0130: matches('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa!', '(a+)+b|(x)\1')
+ok: matches(string-join((1 to 1000000) ! 'a'), '(a+)+b')
+FOFD1340: format-date(xs:date('2020-01-01'), '[Y,999999999-999999999]')
+ok: deep-equal(1 to 10000000000, 1 to 10000000000)
+XPDY0130: every $x in 1 to 10000000000 satisfies $x > 0
+ok: xs:dayTimeDuration('P' || string-join((1 to 1000000) ! '0') || '1D')
+ok: string-length(normalize-unicode(string-join(((1 to 100000) ! codepoints-to-string(768), (1 to 100000) ! codepoints-to-string(790))), 'NFD'))
+FOCH0004: contains(string-join((1 to 100000) ! '0'), '1', 'http://www.w3.org/2013/collation/UCA?numeric=yes')

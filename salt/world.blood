@@ -41,7 +41,7 @@ pub struct Err {
 pub fn err(code: str, msg: str) -> Err { Err { code: code.clone(), msg: msg.clone() } }
 
 /// What `system-property('xsl:product-version')` and `bloodsalt -version` say. The same as in every `package.blood`.
-pub const VERSION: str = "0.2.1"
+pub const VERSION: str = "0.3.0"
 
 /// Everything outside the engine.
 pub service Outside {
@@ -243,6 +243,11 @@ pub struct Builder {
     /// itself when it passes on nothing of its own.
     pub pass: Vec<u32> = []
     pub base: u32 = 0
+    /// The text node that was written last, while it grows in pieces that are not next to each other in the buffer.
+    pub tail: str = ""
+    /// The attributes of the element `named_of` by name, once it has many.
+    pub named: Map<u32, u32> = Map.new()
+    pub named_of: u32 = NONE
     /// Declared on the element on top by `xsl:namespace` or a copy.
     pub decls: Vec<Ns> = []
     /// The element on top is standing in for a document node, which has had nothing written into it yet.
@@ -394,9 +399,15 @@ pub struct World {
     pub cmp_nsm: u32 = 0
     /// Nodes that pass the predicates of a pattern that count: by pattern and the node that they count from.
     pub counted: Map<(u32, u32), Vec<u32>> = Map.new()
+    /// The same for a pattern with variables, only while one node is matched.
+    pub counted_now: Map<(u32, u32), Vec<u32>> = Map.new()
     /// The last node that xsl:number counted, by instruction, name and parent, and its number.
     pub num_memo: Map<(u32, u32, u32), (u32, i64)> = Map.new()
+    /// How deep the evaluation is nested, and how deep it may be: see [[World.on_stack]].
     pub depth: u32 = 0
+    pub max_depth: u32 = 1_048
+    /// Calls of `fn:transform` in one another.
+    pub transforms: u32 = 0
     /// The focus for global variables.
     pub gcx: Focus = Focus {}
     /// `fn:current-dateTime`.

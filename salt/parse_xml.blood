@@ -26,6 +26,9 @@ priv struct Entity {
     busy: bool = false
 }
 
+/// The most namespaces that can be in scope.
+const MAX_NS: u64 = 5_000
+
 @derive(Copy, Eq)
 priv enum AttType { Cdata, Id, Idref, Token }
 
@@ -299,6 +302,8 @@ priv fn start_tag(mut w: World, mut x: Xml, s: str, i: u64) -> u64 needs { Outsi
     let up: u32 = if x.spaces.len() > 0 { x.spaces[x.spaces.len() - 1] } else { 0 }
     let nsm = up
     let atts: Vec<RawAtt> = []
+    // Their names, once there are many.
+    let known: Set<str> = Set.new()
     let j = e
     let empty = false
     while true {
@@ -333,9 +338,12 @@ priv fn start_tag(mut w: World, mut x: Xml, s: str, i: u64) -> u64 needs { Outsi
             z += 1
         }
         if z >= b.len() { fail bad(x, s, k, "the value of $name has no end") }
-        for a in atts {
-            if a.name == name { fail bad(x, s, k, "attribute $name twice") }
+        let twice = false
+        if atts.len() < 32 { for a in atts { if a.name == name { twice = true } } } else {
+            if known.len() == 0 { for a in atts { let _ = known.insert(a.name.clone()) } }
+            twice = !known.insert(name.clone())
         }
+        if twice { fail bad(x, s, k, "attribute $name twice") }
         let at = w.text.len()
         if plain {
             w.text.push(s[q + 1..z])
@@ -388,6 +396,8 @@ priv fn start_tag(mut w: World, mut x: Xml, s: str, i: u64) -> u64 needs { Outsi
             nsm = w.ns_with(nsm, ps, u)
         }
     }
+    // Each element knows all of them, so thousands in thousands of elements would fill the memory.
+    if w.nsmaps[nsm].len() > MAX_NS { fail bad(x, s, i, "more than $MAX_NS namespaces") }
     let (name, pfx) = resolve(mut w, x, s, i, nsm, tag, true)?
     w.start_elem(name, pfx, nsm, true)
     let k = w.bs.len() - 1

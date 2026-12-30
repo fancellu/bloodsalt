@@ -113,7 +113,7 @@ Each is test-first: turn on test sets, watch them fail, make them pass, never lo
 | Risk | Answer |
 | --- | --- |
 | A trap (overflow, bounds) kills the process | checked arithmetic in value code; the runner isolates crashes and counts them as failures |
-| Deep recursion: Blood fixes the main stack at 8 MB on Windows (a prototype with tiny frames overflowed between 20,000 and 60,000 levels; ours will be bigger) | a depth counter that raises an error; tail calls for functions and templates; the build script raises the stack reserve in the `.exe` header, as `editbin /STACK` does |
+| Deep recursion: Blood fixes the main stack at 8 MB on Windows (a prototype with tiny frames overflowed between 20,000 and 60,000 levels; ours will be bigger) | everything that nests counts against a limit that comes from the size of the stack, and raises an error; tail calls for functions and templates; the programs run on a thread with 1 GB; trees are copied and written by loops |
 | Memory only grows | measured per milestone; mark-and-truncate if needed |
 | Collation (UCA) needs large tables | approximate through decomposition, note what is missing |
 | We grade our own homework, since the driver uses our XPath | error codes must match exactly unless the test says `*`; `assert-xml` has its own comparator; `tools/differential.py` runs passing tests through the CLI and the Saxon jar and compares the outputs |

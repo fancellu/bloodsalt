@@ -1142,13 +1142,22 @@ fn World.acc_list(mut w: World, mut x: Xc, n: u32, t: str) -> u32 fails { Err } 
 
 // ---- Components -----------------------------------------------------------------------------------------------------
 
+/// Makes the global variables of a package visible. Most of the time they are already.
+fn World.see_globals(w: World, mut x: Xc, p: u32) {
+    let at = w.pr.pkgs[p].declared
+    if x.c.globals_pkg != p || x.c.globals_at != at { x.c.globals = w.pr.pkgs[p].vars.clone() }
+    x.c.globals_pkg = p
+    x.c.globals_at = at
+    x.c.hidden = NONE
+}
+
 /// Compiles the body of one declaration.
 fn World.compile_body_of(mut w: World, mut x: Xc, t: Todo) needs { Outside } fails { Err } {
     let n = t.node
     w.static_at(mut x, n)?
-    x.c.globals = w.pr.pkgs[t.pkg].vars.clone()
+    w.see_globals(mut x, t.pkg)
     // The scope of a variable does not include its own declaration.
-    if t.kind == .Variable { let _ = x.c.globals.remove(w.globals[t.at].name) }
+    if t.kind == .Variable { x.c.hidden = w.globals[t.at].name }
     if (t.kind == .Function || t.kind == .Variable) && w.in_xsl(n) && w.xa(x, n, "visibility") is .Some(v) && trim_ws(v) == "abstract" {
         let e = w.raise(w.at_node("XTDE3052", n, "${w.eqname(t.key.name)} is abstract"))
         if t.kind == .Function {
@@ -1387,7 +1396,7 @@ fn World.finish_modes(mut w: World, mut x: Xc, p: u32, alls: Vec<Todo>) needs { 
         let pats: Vec<(u32, f64)> = []
         if cache.get_cloned(r.node) is .Some(q) { pats = q } else {
             w.static_at(mut x, r.node)?
-            x.c.globals = w.pr.pkgs[r.pkg].vars.clone()
+            w.see_globals(mut x, r.pkg)
             x.c.xslt = true
             let k = w.compile_pattern(mut x.c, w.xa(x, r.node, "match") ?? "", true) catch { e => { fail w.with_place(e, r.node) } }
             let alts: Vec<(u32, f64)> = []
@@ -1428,30 +1437,35 @@ fn World.finish_modes(mut w: World, mut x: Xc, p: u32, alls: Vec<Todo>) needs { 
     for u in x.map_uses {
         if u.2 == p && w.pr.pkgs[p].charmaps.get_view(u.0) is .None { fail w.at_node("XTSE1590", u.1, "there is no character map ${w.eqname(u.0)}") }
     }
+    let flat: Map<u32, Vec<(u32, str)>> = Map.new()
     for k in w.pr.pkgs[p].charmaps.keys() {
         let seen: Vec<u32> = []
-        let _ = w.flat_map(p, k, mut seen)?
+        let _ = w.flat_map(p, k, mut seen, mut flat)?
     }
     w.check_formats(x)?
     for k in w.pr.pkgs[p].outputs.keys() {
         let o: OutProps = w.pr.pkgs[p].outputs.get_cloned(k) ?? continue
         for m in o.map_names {
             let seen: Vec<u32> = []
-            for z in w.flat_map(p, m, mut seen)? { put_char(mut o.chars, z.0, z.1) }
+            for z in w.flat_map(p, m, mut seen, mut flat)? { put_char(mut o.chars, z.0, z.1) }
         }
         w.pr.pkgs[p].outputs.insert(k, o)
     }
 }
 
-/// A character map with those it uses; later entries win.
-fn World.flat_map(mut w: World, p: u32, name: u32, mut seen: Vec<u32>) -> Vec<(u32, str)> fails { Err } {
+/// A character map with those it uses; later entries win. `flat` has those that are known: two can use the same one.
+fn World.flat_map(mut w: World, p: u32, name: u32, mut seen: Vec<u32>, mut flat: Map<u32, Vec<(u32, str)>>) -> Vec<(u32, str)> fails { Err } {
     if seen.contains(name) { fail err("XTSE1600", "the character map ${w.eqname(name)} uses itself") }
+    if flat.get_cloned(name) is .Some(q) { return q }
+    w.deeper()?
     seen.push(name)
     let out: Vec<(u32, str)> = []
     let list: Vec<(u32, str)> = w.pr.pkgs[p].charmaps.get_cloned(name) ?? { fail err("XTSE1590", "there is no character map ${w.eqname(name)}") }
     for q in list {
-        if q.0 >= TOP { for z in w.flat_map(p, q.0 - TOP, mut seen)? { put_char(mut out, z.0, z.1) } } else { put_char(mut out, q.0, q.1) }
+        if q.0 >= TOP { for z in w.flat_map(p, q.0 - TOP, mut seen, mut flat)? { put_char(mut out, z.0, z.1) } } else { put_char(mut out, q.0, q.1) }
     }
+    w.depth -= 1
+    flat.insert(name, out.clone())
     seen.truncate(seen.len() - 1)
     out
 }

@@ -225,7 +225,7 @@ fn passed_param(cat: salt.World, p: u32, base: str, mut w: salt.World, cx: salt.
 
 /// The name and version that a package gives itself.
 fn package_id(uri: str) -> (str, str) needs { salt.Outside } {
-    let w = salt.World.new()
+    let w = engine()
     let d = w.load_sheet(uri) catch { salt.Err { .. } => { return ("", "1") } }
     let r = root_elem(w, d)
     (attr(w, r, "name") ?? "", attr(w, r, "package-version") ?? "1")
@@ -313,7 +313,7 @@ fn check_xslt(cat: salt.World, n: u32, dir: str, set_uri: str, mut w: salt.World
             let flags = attr(cat, n, "flags") ?? ""
             let r = salt.compile_regex(text_of(cat, n), flags, false) catch { salt.Err { msg, .. } => { return msg } }
             let m = salt.Matcher {}
-            return if r.find(mut m, got, 0) { "" } else { "${salt.show_short(got)} does not match ${salt.show_short(text_of(cat, n))}" }
+            return if (r.find(mut m, got, 0) ?? false) { "" } else { "${salt.show_short(got)} does not match ${salt.show_short(text_of(cat, n))}" }
         },
         "assert-string-value" => {
             let got: str = ""
@@ -340,7 +340,7 @@ fn check_xslt(cat: salt.World, n: u32, dir: str, set_uri: str, mut w: salt.World
 }
 
 pub fn run_xslt(root: str, set: str, wanted: Set<str>) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio } fails { salt.Err, std.sys.IoError } {
-    let top = salt.World.new()
+    let top = engine()
     let main = std.path.join(root, "catalog.xml")
     let d = read_catalog(mut top, main)?
     let croot = root_elem(top, d)
@@ -348,7 +348,7 @@ pub fn run_xslt(root: str, set: str, wanted: Set<str>) needs { std.sys.Fs, std.s
         if (attr(top, s, "name") ?? "") != set { continue }
         let file = std.path.join(root, attr(top, s, "file") ?? "")
         let dir = dir_of(file)
-        let cat = salt.World.new()
+        let cat = engine()
         let doc = read_catalog(mut cat, file)?
         let r = root_elem(cat, doc)
         for t in elems(cat, r, "test-case") {
@@ -371,7 +371,7 @@ fn run_sheet_case(cat: salt.World, t: u32, env: u32, dir: str, set_uri: str) -> 
     let q = elem(cat, t, "test")
     let places = xslt_places(cat, q, env, dir)
     provide { Disk(move places) } {
-        let w = salt.World.new()
+        let w = engine()
         for d in elems(cat, elem(cat, t, "dependencies"), "feature") {
             if (attr(cat, d, "value") ?? "") == "XSD_1.1" && (attr(cat, d, "satisfied") ?? "true") == "false" { w.xsd10 = true }
             if (attr(cat, d, "value") ?? "") == "XML_1.1" && (attr(cat, d, "satisfied") ?? "true") == "true" { w.xml11 = true }

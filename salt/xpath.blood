@@ -41,7 +41,14 @@ pub struct Comp {
     pub orig_var: u32 = NONE
     /// Global variables by name.
     pub globals: Map<u32, u32> = Map.new()
+    /// The package that they are from, and how often a variable was declared there before they were copied.
+    globals_pkg: u32 = NONE
+    globals_at: u64 = 0
+    /// The one that is being declared, which its own value does not see.
+    hidden: u32 = NONE
     pub depth: u32 = 0
+    /// How many operators are on the left of one another here: `1 + 1 + 1` is a tree that leans to the left.
+    links: u32 = 0
 }
 
 fn Comp.bad(c: Comp, msg: str) -> Err {
@@ -299,8 +306,11 @@ pub fn World.expr(mut w: World, mut c: Comp) -> u32 fails { Err } {
 
 fn World.single(mut w: World, mut c: Comp) -> u32 fails { Err } {
     c.depth += 1
-    if c.depth > 400 { fail err("XPST0003", "the expression is nested too deeply") }
+    if w.too_nested(c) { fail err("XPDY0130", "the expression is nested too deeply") }
+    let links = c.links
+    c.links = 0
     let r = w.single_inner(mut c)?
+    c.links = std.num.max(links, c.links + 1)
     c.depth -= 1
     r
 }
@@ -345,7 +355,7 @@ fn World.single_inner(mut w: World, mut c: Comp) -> u32 fails { Err } {
 /// `for`, `let`, `some` and `every`, from the first `$` on.
 fn World.binding(mut w: World, mut c: Comp, what: u32) -> u32 fails { Err } {
     c.depth += 1
-    if c.depth > 1000 { fail err("XPST0003", "too many variables in one expression") }
+    if w.too_nested(c) { fail err("XPDY0130", "too many variables in one expression") }
     c.need("$")?
     let raw = c.need_name()?
     let name = w.resolve_raw(c, raw, 0)?
@@ -374,10 +384,21 @@ fn World.binding(mut w: World, mut c: Comp, what: u32) -> u32 fails { Err } {
     })
 }
 
+/// Is there no room on the stack to go on parsing? Each level of nesting goes through all levels of precedence, which takes as
+/// much as two steps of the evaluator, and counts for four. That may be deep down already, when `xsl:evaluate` compiles.
+fn World.too_nested(w: World, c: Comp) -> bool { w.depth + 4 * c.depth > w.max_depth }
+
+/// One operator more in a chain. Each makes the tree one step deeper.
+fn World.link(w: World, mut c: Comp) fails { Err } {
+    c.links += 1
+    if c.links > w.max_depth / 2 { fail err("XPDY0130", "too many operators in one expression") }
+}
+
 fn World.or_expr(mut w: World, mut c: Comp) -> u32 fails { Err } {
     let a = w.and_expr(mut c)?
     while c.word("or")? {
         let b = w.and_expr(mut c)?
+        w.link(mut c)?
         a = w.op(.Or { a, b })
     }
     a
@@ -387,6 +408,7 @@ fn World.and_expr(mut w: World, mut c: Comp) -> u32 fails { Err } {
     let a = w.comparison(mut c)?
     while c.word("and")? {
         let b = w.comparison(mut c)?
+        w.link(mut c)?
         a = w.op(.And { a, b })
     }
     a
@@ -480,6 +502,7 @@ fn World.additive(mut w: World, mut c: Comp) -> u32 fails { Err } {
         c.i += 1
         let b = w.multiplicative(mut c)?
         let v1 = c.sc.v1
+        w.link(mut c)?
         a = w.op(.Arith { op, a, b, v1 })
     }
     a
@@ -503,6 +526,7 @@ fn World.multiplicative(mut w: World, mut c: Comp) -> u32 fails { Err } {
         }
         let b = w.union_expr(mut c)?
         let v1 = c.sc.v1
+        w.link(mut c)?
         a = w.op(.Arith { op, a, b, v1 })
     }
     a
@@ -518,6 +542,7 @@ fn World.union_expr(mut w: World, mut c: Comp) -> u32 fails { Err } {
             break
         }
         let b = w.intersect(mut c)?
+        w.link(mut c)?
         a = w.op(.Union { a, b })
     }
     a
@@ -528,9 +553,11 @@ fn World.intersect(mut w: World, mut c: Comp) -> u32 fails { Err } {
     while true {
         if c.word("intersect")? {
             let b = w.instance(mut c)?
+            w.link(mut c)?
             a = w.op(.Inter { a, b })
         } else if c.word("except")? {
             let b = w.instance(mut c)?
+            w.link(mut c)?
             a = w.op(.Except { a, b })
         } else {
             break
@@ -580,6 +607,7 @@ fn World.cast_expr(mut w: World, mut c: Comp) -> u32 fails { Err } {
 fn World.arrow(mut w: World, mut c: Comp) -> u32 fails { Err } {
     let a = w.unary(mut c)?
     while c.eat("=>")? {
+        w.link(mut c)?
         c.ws()?
         if c.at(0) == '$' || c.at(0) == '(' {
             let f = if c.at(0) == '$' { w.var_ref(mut c)? } else { w.paren(mut c)? }
@@ -620,6 +648,7 @@ fn World.simple_map(mut w: World, mut c: Comp) -> u32 fails { Err } {
         if c.at(0) != '!' || c.at(1) == '=' { break }
         c.i += 1
         let b = w.path(mut c)?
+        w.link(mut c)?
         a = w.op(.Bang { a, b })
     }
     a
@@ -670,6 +699,7 @@ fn World.steps(mut w: World, mut c: Comp, from: u32) -> u32 fails { Err } {
         c.i += 1
         let deep = c.at(0) == '/'
         if deep { c.i += 1 }
+        w.link(mut c)?
         a = w.relative_one(mut c, a, deep)?
     }
     a
@@ -941,6 +971,7 @@ fn World.predicates(mut w: World, mut c: Comp, e: u32) -> u32 fails { Err } {
     while true {
         c.ws()?
         if c.at(0) != '[' { break }
+        w.link(mut c)?
         e = w.predicate(mut c, e)?
     }
     e
@@ -977,6 +1008,7 @@ fn World.postfix(mut w: World, mut c: Comp, e: u32) -> u32 fails { Err } {
             },
             _ => break,
         }
+        w.link(mut c)?
     }
     e
 }
@@ -1019,7 +1051,7 @@ fn World.var_ref(mut w: World, mut c: Comp) -> u32 fails { Err } {
     let name = w.resolve_raw(c, raw, 0)?
     if c.find_local(c.frames.len() - 1, name) is .Some(slot) { return w.op(.Local(slot)) }
     if c.orig_var != NONE && w.is_name(name, NS_XSL, "original") { return w.op(.Global(c.orig_var)) }
-    if c.globals.get_cloned(name) is .Some(g) { return w.op(.Global(g)) }
+    if name != c.hidden && c.globals.get_cloned(name) is .Some(g) { return w.op(.Global(g)) }
     fail err("XPST0008", "the variable $$${w.eqname(name)} is not declared")
 }
 
@@ -1501,7 +1533,7 @@ fn World.seq_type(mut w: World, mut c: Comp) -> u32 fails { Err } {
 
 fn World.item_type(mut w: World, mut c: Comp) -> u32 fails { Err } {
     c.depth += 1
-    if c.depth > 400 { fail err("XPST0003", "the type is nested too deeply") }
+    if w.too_nested(c) { fail err("XPDY0130", "the type is nested too deeply") }
     let r = w.item_type_inner(mut c)?
     c.depth -= 1
     r

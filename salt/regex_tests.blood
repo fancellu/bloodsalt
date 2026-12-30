@@ -2,7 +2,7 @@ namespace salt
 
 fn hits(p: str, flags: str, s: str) -> str fails { Err } {
     let r = compile_regex(p, flags, false)?
-    let all = r.find_all(s)
+    let all = r.find_all(s)?
     let k = (r.groups.to_u64() + 1) * 2
     std.text.join([s[all[i * k]..all[i * k + 1]].clone() for i in 0..all.len() / k], "|")
 }
@@ -46,4 +46,29 @@ test "what is not a regular expression" {
     assert bad_regex("[b-a]")
     assert bad_regex("\\p{Foo}")
     assert bad_regex("(?=a)")
+}
+
+test "a loop that counts turns that take nothing" {
+    assert hits("(?:){0,4000000000}b", "", "b")? == "b"
+    assert hits("(a?){0,1000000000}b", "", "aab")? == "aab"
+    assert hits("(a?){1500}b", "", "aab")? == "aab"
+    assert hits("^(a|b?){2000,}c", "", "abac")? == "abac"
+    assert hits("^a{1001}$", "", "a")? == ""
+}
+
+test "a search that cannot remember gives up" {
+    for p in ["(a+)+b|x{1001}", "(a+)+b|(x)\\1"] {
+        let r = compile_regex(p, "", false)?
+        let m = Matcher {}
+        assert (try r.find(mut m, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa!", 0)) is .Err(e) && e.code == "XPDY0130"
+    }
+}
+
+test "long chains in a pattern" {
+    let s: str = "x"
+    for _ in 0..50_000 { s.push("|b") }
+    assert hits(s, "", "axb")? == "x|b"
+    let p: str = ""
+    for _ in 0..50_000 { p.push("b?") }
+    assert hits("^${p}a", "", "bba")? == "bba"
 }

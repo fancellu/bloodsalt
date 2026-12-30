@@ -111,12 +111,15 @@ fn World.put_item(mut w: World, x: Item, ns: bool) fails { Err } {
             for m in w.arr_members(a) {
                 for i in 0..m.n {
                     let y = w.val_at(m, i)
+                    w.deeper()?
                     w.put_item(y, ns)?
+                    w.depth -= 1
                 }
             }
         },
         .Map(_) | .Fun(_) => { fail err(if w.bs[k].open.len() == 1 && w.bs[k].nodes[0].kind is .Doc && !w.xc.temp { "SENR0001" } else { "XTDE0450" }, "${w.show_kind(x)} cannot be put into a tree") },
         .Range { a, b } => {
+            if span(a, b) > MAX_ITEMS { fail err("XPDY0130", "a sequence of ${span(a, b)} items is too long to write out") }
             let v = a
             while true {
                 w.put_item(int(v), ns)?
@@ -161,6 +164,26 @@ fn World.copy_bare(mut w: World, n: u32) {
 }
 
 fn World.bare_elem(mut w: World, n: u32, extra: u32) {
+    // The elements that are open: where each ends, and what goes to those in it.
+    let open: Vec<(u32, u32)> = [w.bare_start(n, extra)]
+    let i = n + 1
+    while true {
+        let (end, below) = open[open.len() - 1]
+        if i >= end {
+            w.end_node()
+            open.truncate(open.len() - 1)
+            if open.len() == 0 { return }
+        } else if w.nodes[i].kind is .Elem {
+            open.push(w.bare_start(i, below))
+            i += 1
+        } else {
+            w.copy_node(i, false)
+            i = w.nodes[i].end
+        }
+    }
+}
+
+fn World.bare_start(mut w: World, n: u32, extra: u32) -> (u32, u32) {
     let x = w.nodes[n]
     let own = w.bare_ns(n)
     let m = w.ns_merge(extra, own)
@@ -168,13 +191,7 @@ fn World.bare_elem(mut w: World, n: u32, extra: u32) {
     w.start_elem(x.name, x.pfx, m, false)
     let k = w.bs.len() - 1
     w.bs[k].starting = false
-    let below = w.passed_on(n, extra)
-    let i = n + 1
-    while i < x.end {
-        if w.nodes[i].kind is .Elem { w.bare_elem(i, below) } else { w.copy_node(i, false) }
-        i = w.nodes[i].end
-    }
-    w.end_node()
+    (x.end, w.passed_on(n, extra))
 }
 
 fn World.bare_ns(mut w: World, n: u32) -> u32 {
@@ -297,8 +314,7 @@ fn World.use_sets(mut w: World, s: ElemSpec) needs { Outside } fails { Err } {
 
 fn World.run_set(mut w: World, k: u32) needs { Outside } fails { Err } {
     if w.pr.attsets[k].abst { fail err("XTDE3052", "the attribute set ${w.eqname(w.pr.attsets[k].name)} is abstract") }
-    w.depth += 1
-    if w.depth > MAX_DEPTH { fail err("XTDE0640", "the attribute set ${w.eqname(w.pr.attsets[k].name)} uses itself") }
+    w.deeper()?
     let fp = w.fp
     let lb = w.loc.len()
     for _ in 0..w.pr.attsets[k].slots { w.loc.push(Val {}) }
@@ -408,6 +424,78 @@ pub fn World.eval_do(mut w: World, k: I, at: u32, n: u32, x: u32) needs { Outsid
     }
 }
 
+/// `xsl:message`.
+@inline(never)
+fn World.message_op(mut w: World, at: u32, x: u32) needs { Outside } fails { Err } {
+    let b = w.st.len()
+    let e = w.kids[at]
+    let m = w.save()
+    let tree = w.tree
+    // A mistake in what a message says does not stop the transformation.
+    let r: Result<(), Err> = try { w.eval(e)? }
+    if r is .Err(bad) {
+        w.restore(m)
+        w.tree = tree
+        w.begin(0)
+        w.start_doc(NONE)
+        w.write_text("the message could not be worked out: ${bad.code} ${bad.msg}")
+        w.end_node()
+        let d = w.finish()
+        w.st.push(.Node(d))
+    }
+    let d = w.st[b]
+    let v = w.keep(b)
+    w.pr.messages.push(v)
+    let s = w.show_node(d)
+    Outside.message(s)
+    let t = own(trim_ws(w.avt_str(w.kids[at + 1], "no")?))
+    if !in_list(t, ["yes", "no", "true", "false", "1", "0"]) { fail err("XTDE0030", "terminate must be yes or no, not ${show_short(t)}") }
+    let c = w.avt_str(w.kids[at + 2], "")?
+    if t == "yes" || t == "true" || t == "1" { fail w.user_error(c, "XTMM9000", s, v, x) }
+}
+
+/// `xsl:assert`.
+@inline(never)
+fn World.assert_op(mut w: World, at: u32, x: u32) needs { Outside } fails { Err } {
+    let q = w.kids[at]
+    if w.assertions && !w.holds(q)? {
+        let b = w.st.len()
+        let e = w.kids[at + 1]
+        w.eval(e)?
+        let parts: Vec<str> = []
+        for i in b..w.st.len() {
+            let y = w.st[i]
+            parts.push(if is_atomic(y) || is_node(y) { w.text_of(y) } else { w.show_kind(y) })
+        }
+        let v = w.keep(b)
+        let c = w.avt_str(w.kids[at + 2], "")?
+        let s = std.text.join(parts, " ")
+        fail w.user_error(c, "XTMM9001", if s == "" { "an assertion does not hold" } else { s }, v, x)
+    }
+}
+
+/// `xsl:map`.
+@inline(never)
+fn World.map_op(mut w: World, at: u32) needs { Outside } fails { Err } {
+    let b = w.st.len()
+    let e = w.kids[at]
+    w.eval(e)?
+    let r = w.new_map()
+    let list: Vec<Item> = [w.st[i] for i in b..w.st.len()]
+    w.st.truncate(b)
+    let fresh = w.fresh()
+    for y in list {
+        let .Map(m) = y else { fail err("XTTE3375", "xsl:map holds ${w.show_kind(y)}, not a map") }
+        for q in w.map_entries(m) {
+            let z = w.entries[q]
+            if w.map_find(r, z.key) != NONE { fail err("XTDE3365", "the key ${show_short(w.atom_str(z.key))} is in the map twice") }
+            let _ = w.map_set(r, z.key, z.val, fresh)
+        }
+    }
+    w.st.push(.Map(r))
+    w.emit(b)?
+}
+
 @inline(never)
 fn World.eval_do_more(mut w: World, k: I, at: u32, n: u32, x: u32) needs { Outside } fails { Err } {
     match k {
@@ -513,50 +601,8 @@ fn World.eval_do_more(mut w: World, k: I, at: u32, n: u32, x: u32) needs { Outsi
         .Merge => w.merge_op(x, w.kids[at])?,
         .Analyze => w.analyze_op(at)?,
         .Try => w.try_run(at, x)?,
-        .Message => {
-            let b = w.st.len()
-            let e = w.kids[at]
-            let m = w.save()
-            let tree = w.tree
-            // A mistake in what a message says does not stop the transformation.
-            let r: Result<(), Err> = try { w.eval(e)? }
-            if r is .Err(bad) {
-                w.restore(m)
-                w.tree = tree
-                w.begin(0)
-                w.start_doc(NONE)
-                w.write_text("the message could not be worked out: ${bad.code} ${bad.msg}")
-                w.end_node()
-                let d = w.finish()
-                w.st.push(.Node(d))
-            }
-            let d = w.st[b]
-            let v = w.keep(b)
-            w.pr.messages.push(v)
-            let s = w.show_node(d)
-            Outside.message(s)
-            let t = own(trim_ws(w.avt_str(w.kids[at + 1], "no")?))
-            if !in_list(t, ["yes", "no", "true", "false", "1", "0"]) { fail err("XTDE0030", "terminate must be yes or no, not ${show_short(t)}") }
-            let c = w.avt_str(w.kids[at + 2], "")?
-            if t == "yes" || t == "true" || t == "1" { fail w.user_error(c, "XTMM9000", s, v, x) }
-        },
-        .Assert => {
-            let q = w.kids[at]
-            if w.assertions && !w.holds(q)? {
-                let b = w.st.len()
-                let e = w.kids[at + 1]
-                w.eval(e)?
-                let parts: Vec<str> = []
-                for i in b..w.st.len() {
-                    let y = w.st[i]
-                    parts.push(if is_atomic(y) || is_node(y) { w.text_of(y) } else { w.show_kind(y) })
-                }
-                let v = w.keep(b)
-                let c = w.avt_str(w.kids[at + 2], "")?
-                let s = std.text.join(parts, " ")
-                fail w.user_error(c, "XTMM9001", if s == "" { "an assertion does not hold" } else { s }, v, x)
-            }
-        },
+        .Message => w.message_op(at, x)?,
+        .Assert => w.assert_op(at, x)?,
         .Result => w.result_op(at, n, x)?,
         .Source => {
             let href = w.avt_str(w.kids[at], "")?
@@ -584,25 +630,7 @@ fn World.eval_do_more(mut w: World, k: I, at: u32, n: u32, x: u32) needs { Outsi
             w.sort_items(b, w.kids[at + 1], w.kids[at + 2])?
             w.emit(b)?
         },
-        .MapI => {
-            let b = w.st.len()
-            let e = w.kids[at]
-            w.eval(e)?
-            let r = w.new_map()
-            let list: Vec<Item> = [w.st[i] for i in b..w.st.len()]
-            w.st.truncate(b)
-            let fresh = w.fresh()
-            for y in list {
-                let .Map(m) = y else { fail err("XTTE3375", "xsl:map holds ${w.show_kind(y)}, not a map") }
-                for q in w.map_entries(m) {
-                    let z = w.entries[q]
-                    if w.map_find(r, z.key) != NONE { fail err("XTDE3365", "the key ${show_short(w.atom_str(z.key))} is in the map twice") }
-                    let _ = w.map_set(r, z.key, z.val, fresh)
-                }
-            }
-            w.st.push(.Map(r))
-            w.emit(b)?
-        },
+        .MapI => w.map_op(at)?,
         .EntryI => {
             let b = w.st.len()
             let key = w.operand(w.kids[at])? ?? { fail err("XPTY0004", "the key of a map entry is empty") }
@@ -952,8 +980,7 @@ pub fn World.run_template(mut w: World, t: u32, passed: Vec<Passed>) needs { Out
     let lb = w.loc.len()
     // A template does not see the merge group of its caller.
     w.xc.merge = NONE
-    w.depth += 1
-    if w.depth > MAX_DEPTH { fail err("XTDE0560", "templates are nested too deeply") }
+    w.deeper()?
     while true {
         if w.pr.tpls[t].abst { fail err("XTDE3052", "the template ${w.eqname(w.pr.tpls[t].name)} is abstract") }
         for _ in 0..w.pr.tpls[t].slots { w.loc.push(Val {}) }
@@ -1059,8 +1086,7 @@ pub fn World.apply_all(mut w: World, base: u64, m: u32, passed: Vec<Passed>) nee
     let end = w.st.len()
     let n = end - base
     let old = w.cx
-    w.depth += 1
-    if w.depth > MAX_DEPTH { fail err("XTDE0560", "templates are nested too deeply") }
+    w.deeper()?
     for i in base..end {
         w.cx = Focus { it: w.st[i], has: true, pos: i - base + 1, last: n }
         let from = w.st.len()

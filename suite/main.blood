@@ -3,40 +3,68 @@
 /// `+`, or `- why`.
 namespace suite
 
-pub fn main() -> u8 {
+pub fn main() -> u8 needs { std.sys.Threads } {
     provide { std.sys.Host } {
         let args = std.os.args()
-        if args.len() > 1 && args[0] == "xpath" { return show_xpath(args[1]) }
         let one = args.len() == 4 && args[0] == "set"
-        let plan: Option<Plan> = if !one && args.len() > 0 && (args[0] == "qt3" || args[0] == "xslt") { read_plan(args) } else { .None }
-        if !one && plan is .None {
+        if one || args.len() > 1 && args[0] == "xpath" {
+            // The engine needs a big stack: see `perform` of the command line program.
+            return match std.sys.Thread.spawn(args.clone(), std.sys.Thread.Options { stack_bytes: .Some(STACK) }, { move a => run_here(a) }) {
+                .Ok(t) => std.sys.Thread.join(move t),
+                .Err(_) => 2,
+            }
+        }
+        let plan: Option<Plan> = if args.len() > 0 && (args[0] == "qt3" || args[0] == "xslt") { read_plan(args) } else { .None }
+        let .Some(p) = plan else {
             std.sys.Stdio.eprintln(salt.trim_ws(RUN_USAGE))
             return 2
         }
-        try {
-            if plan is .Some(p) { return provide { std.tasks.PoolTasks, std.sys.FsSys } { run_suite(p)? } }
-            let wanted: Set<str> = Set.new()
-            for x in std.sys.Stdio.read_all_bytes(std.u64.MAX)?.to_str()?.lines() { if x != "" { let _ = wanted.insert(x.clone()) } }
-            if args[1] == "qt3" { run_qt3(args[2], args[3], wanted)? } else { run_xslt(args[2], args[3], wanted)? }
-            0
-        } catch {
-            salt.Err { code, msg, .. } => {
-                std.sys.Stdio.eprintln("$code $msg")
-                1
-            },
-            std.sys.IoError { path, .. } => {
-                std.sys.Stdio.eprintln("cannot use $path")
-                1
-            },
-            Malformed { .. } => 1,
+        provide { std.tasks.PoolTasks, std.sys.FsSys } {
+            run_suite(p) catch {
+                std.sys.IoError { path, .. } => {
+                    std.sys.Stdio.eprintln("cannot use $path")
+                    1
+                },
+                Malformed { .. } => 1,
+            }
         }
+    }
+}
+
+pub const STACK: u64 = 1024 * 1024 * 1024
+
+/// An engine that knows how big its stack is.
+pub fn engine() -> salt.World {
+    let w = salt.World.new()
+    w.on_stack(STACK)
+    w
+}
+
+/// What a process of [[run_suite]] does: some tests of one set. Or one expression, by hand.
+fn run_here(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio } {
+    if args[0] == "xpath" { return show_xpath(args[1]) }
+    try {
+        let wanted: Set<str> = Set.new()
+        for x in std.sys.Stdio.read_all_bytes(std.u64.MAX)?.to_str()?.lines() { if x != "" { let _ = wanted.insert(x.clone()) } }
+        if args[1] == "qt3" { run_qt3(args[2], args[3], wanted)? } else { run_xslt(args[2], args[3], wanted)? }
+        0
+    } catch {
+        salt.Err { code, msg, .. } => {
+            std.sys.Stdio.eprintln("$code $msg")
+            1
+        },
+        std.sys.IoError { path, .. } => {
+            std.sys.Stdio.eprintln("cannot use $path")
+            1
+        },
+        Malformed { .. } => 1,
     }
 }
 
 /// `suite xpath EXPR`: evaluates an expression, for finding out what went wrong.
 fn show_xpath(text: str) -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio } {
     provide { Disk(Places {}) } {
-        let w = salt.World.new()
+        let w = engine()
         set_clock(mut w)
         let c = salt.Comp {}
         let r: Result<str, salt.Err> = try {

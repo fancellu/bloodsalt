@@ -55,16 +55,16 @@ namespace declarations. Where both fail, 14 of 107 errors have another code.
 
 ### Java against Blood
 
-<img src="docs/speed.png" width="100%" alt="Seconds for Bloodsalt, for Saxon-HE as a command, and for Saxon-HE in a warm JVM. xsl:number: 0.09 s, 1.31 s, 0.61 s. path() of nodes: 0.09 s, 0.80 s, 0.18 s. group and add up: 0.12 s, 0.84 s, 0.13 s. recursive function: 0.14 s, 0.95 s, 0.15 s. accumulator: 0.13 s, 0.86 s, 0.18 s. xsl:iterate and maps: 0.16 s, 1.11 s, 0.22 s. regular expressions: 0.13 s, 0.86 s, 0.18 s. keys: 0.13 s, 0.82 s, 0.13 s. xsl:merge: 0.15 s, 0.92 s, 0.16 s. copy and indent: 0.15 s, 0.77 s, 0.16 s. copy with templates: 0.16 s, 0.76 s, 0.18 s. sort: 0.19 s, 0.90 s, 0.19 s. 18 million comparisons: 1.11 s, 2.09 s, 1.47 s. five lines, no data: 0.011 s, 0.52 s, 0.001 s.">
+<img src="docs/speed.png" width="100%" alt="Seconds for Bloodsalt, for Saxon-HE as a command, and for Saxon-HE in a warm JVM. xsl:number: 0.09 s, 1.31 s, 0.63 s. path() of nodes: 0.09 s, 0.81 s, 0.18 s. group and add up: 0.12 s, 0.84 s, 0.12 s. accumulator: 0.13 s, 0.86 s, 0.17 s. xsl:iterate and maps: 0.17 s, 1.10 s, 0.23 s. regular expressions: 0.14 s, 0.87 s, 0.19 s. recursive function: 0.15 s, 0.95 s, 0.14 s. keys: 0.13 s, 0.80 s, 0.12 s. xsl:merge: 0.15 s, 0.90 s, 0.15 s. copy and indent: 0.16 s, 0.78 s, 0.16 s. copy with templates: 0.17 s, 0.77 s, 0.19 s. sort: 0.20 s, 0.90 s, 0.17 s. 18 million comparisons: 0.98 s, 2.00 s, 1.39 s. five lines, no data: 0.012 s, 0.51 s, 0.001 s.">
 
 Each time is for the whole job: read the files, compile the stylesheet, transform, and write the result. Both write the same.
 
 * **As a command**, Bloodsalt is 2 to 15 times as fast. Most of that is the start of the JVM: with next to nothing to do,
   Saxon takes half a second and Bloodsalt a hundredth.
 * **In a JVM that keeps running**, Saxon is about even. It is ahead where a stylesheet only calculates, as the JVM turns
-  that into machine code (`f:fib(30)` takes 0.16 against 0.28 seconds), and for many tiny jobs, which a new process can never
+  that into machine code (`f:fib(30)` takes about half as long there), and for many tiny jobs, which a new process can never
   beat.
-* **Memory:** 100 to 180 MB against 280 to 1,130 MB. The JVM takes more than it needs when there is plenty.
+* **Memory:** 100 to 180 MB against 270 to 1,100 MB. The JVM takes more than it needs when there is plenty.
 
 Measured on a Ryzen 9 7950X with 64 GB, Windows 11 and Java 25, in December 2026. `python tools/benchmark.py` does it again:
 the stylesheets are in [`tools/benchmark`](tools/benchmark).
@@ -95,15 +95,14 @@ sh tools/build.sh          # build/bloodsalt, or build/bloodsalt.exe
 sh tools/dev.sh            # and all tests, when the W3C suites are next to this folder
 ```
 
-On Windows the script also gives the program a bigger stack, because deep recursion in a stylesheet is deep recursion
-here. On other systems use `ulimit -s` if a stylesheet needs it.
+Windows is where this was made. On Linux (Ubuntu 24.04, x86-64) it builds with the same script and passes the same tests. Nobody
+has tried macOS yet.
 
 ### Build time
 
-<img src="docs/build-time.png" width="100%" alt="Build times of the Windows program. tools/build.sh with nothing cached: 9.0 s. Clean release build: 7.7 s. Clean debug build: 4.7 s. Release after one edit: 1.9 s, 4 times faster than a clean one. Debug after one edit: 0.62 s, 8 times faster. Debug with nothing changed: 0.39 s, 12 times faster.">
+<img src="docs/build-time.png" width="100%" alt="Build times of the Windows program. tools/build.sh with nothing cached: 8.1 s. Clean debug build: 5.0 s. Release after one edit: 2.0 s, 4 times faster than a clean one. Debug after one edit: 0.63 s, 8 times faster. Debug with nothing changed: 0.39 s, 13 times faster.">
 
-That is 28,000 lines of Blood. "Release" is with `--lto thin`, as `tools/build.sh` does it. The script also builds and runs
-the small tool that sets the stack. The "one edit" changes a constant in the engine. Measured on a Ryzen 9 7950X (16 cores)
+That is 28,000 lines of Blood. "Release" is with `--lto thin`, as `tools/build.sh` does it. The "one edit" changes a constant in the engine. Measured on a Ryzen 9 7950X (16 cores)
 in December 2026, with Blood 0.0.28 and the precompiled standard library that comes with it.
 
 Blood keeps compiled code outside this folder, so deleting `build/` does not make the next build a clean one. Give it an
