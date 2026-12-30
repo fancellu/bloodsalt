@@ -32,7 +32,7 @@ What is next to this folder: `saxon-he` (sources, jar and its results in `work/`
 | `files/` | files, URIs and the web, for the two programs below |
 | `cli/` | the command line program |
 | `suite/` | the driver for the W3C suites |
-| `tools/` | scripts around them |
+| `tools/` | scripts around them. `make_unicode.py` and `make_zones.py` write `salt/unicode_data.blood` and `salt/zones_data.blood` |
 
 Within XSLT: `xsl_load` reads modules, `xsl_decl` settles declarations and packages, `xsl_body` compiles instructions,
 `xsl_run`, `xsl_loops`, `xsl_number` and `xsl_dyn` run them, `xsl_api` starts everything.
@@ -68,7 +68,8 @@ Within XSLT: `xsl_load` reads modules, `xsl_decl` settles declarations and packa
 * As Saxon's driver does, `assert-xml` ignores text that is only whitespace, and `as` on a parameter in the catalog
   does not fail a test.
 * **Read the dependencies of a test.** Pairs of tests want opposite results, one for XML Schema 1.0 and one for 1.1, or one
-  with assertions and one without. The driver sets `xsd10`, `xml11`, `assertions` and `xinclude` from the catalog.
+  with assertions and one without. The driver sets `xsd10`, `xml11`, `assertions`, `language` and `xinclude` from the
+  catalog.
 * Any of the static errors that are reported will do, as with Saxon's driver. Look at the first one all the same.
 * `unparsed-text-2002` and `2003` read pages from w3.org. Without a network they show up as `LOST`.
 

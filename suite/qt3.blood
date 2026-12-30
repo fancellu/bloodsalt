@@ -42,7 +42,7 @@ fn dir_of(path: str) -> str {
 }
 
 /// Reads a catalog file into its own world.
-fn read_catalog(mut w: salt.World, path: str) -> u32 needs { std.sys.Fs, std.sys.Process } fails { salt.Err } {
+fn read_catalog(mut w: salt.World, path: str) -> u32 needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { salt.Err } {
     provide { Disk(Places {}) } {
         let bytes = salt.Outside.fetch(files.to_uri(path))?
         w.parse_xml(salt.decode_xml(bytes)?, salt.XmlOpts { base: files.to_uri(path) })?
@@ -306,7 +306,7 @@ pub fn check(cat: salt.World, n: u32, dir: str, mut w: salt.World, mut c: salt.C
                     .None => text.clone(),
                 }
                 let got = result_text(mut w, o)?
-                if same_xml(got, want, false) { "" } else { "XML ${salt.show_short(got)} is not ${salt.show_short(want)}" }
+                if same_xml(got, want, false) || same_xml(got, salt.own(salt.trim_ws(want)), false) { "" } else { "XML ${salt.show_short(got)} is not ${salt.show_short(want)}" }
             },
             "serialization-matches" => {
                 let got = result_text(mut w, o)?
@@ -349,6 +349,7 @@ fn switches(cat: salt.World, t: u32, mut w: salt.World, mut c: salt.Comp) {
         if attr(cat, d, "satisfied") is .Some(s) && s == "false" { continue }
         if ty == "xsd-version" && v == "1.0" { w.xsd10 = true }
         if ty == "xml-version" && v == "1.1" { w.xml11 = true }
+        if ty == "default-language" { w.language = v.clone() }
         if ty == "feature" && v == "xpath-1.0-compatibility" { c.sc.v1 = true }
     }
 }

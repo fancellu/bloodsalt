@@ -1003,8 +1003,46 @@ fn World.to_type_of(mut w: World, x: Item, y: Item) -> Item fails { Err } {
     w.cast(x, t.prim(), 0)?
 }
 
+fn World.is_big(w: World, e: u32) -> bool { w.ops[e] is .Lit(x) && x is .BigInt { .. } }
+
+/// `<` for `>` and so on: the comparison with its sides changed over.
+fn Cmp.flipped(c: Cmp) -> Cmp { match c { .Lt => .Gt, .Le => .Ge, .Gt => .Lt, .Ge => .Le, x => x } }
+
+/// `e op (lo to hi)`, where one member that compares as wanted is enough.
+fn World.in_big_range(mut w: World, op: Cmp, e: u32, lo: u32, hi: u32) -> bool needs { Outside } fails { Err } {
+    let base = w.st.len()
+    let p = w.operand(lo)? ?? { return false }
+    let q = w.operand(hi)? ?? { return false }
+    w.st.truncate(base)
+    let i = w.cast(p, .Int, 0)?
+    let j = w.cast(q, .Int, 0)?
+    if w.num_cmp(i, j) is .Some(.Greater) { return false }
+    w.eval(e)?
+    w.atomize(base)?
+    w.expand(base)?
+    let found = false
+    for k in base..w.st.len() {
+        let x = if type_of(w.st[k]) is .Untyped { w.cast(w.st[k], .Dbl, 0)? } else { w.st[k] }
+        let hit = match op {
+            // A whole number between the ends.
+            .Eq => w.compare(.Ge, x, i, 0)? && w.compare(.Le, x, j, 0)? && w.exact(x).round(0, .Trunc).cmp(w.exact(x)) is .Equal,
+            .Ne => !(w.compare(.Eq, x, i, 0)? && w.compare(.Eq, x, j, 0)?),
+            .Lt | .Le => w.compare(op, x, j, 0)?,
+            .Gt | .Ge => w.compare(op, x, i, 0)?,
+        }
+        if hit { found = true }
+    }
+    w.st.truncate(base)
+    found
+}
+
 fn World.general(mut w: World, op: Cmp, a: u32, b: u32, sc: u32, v1: bool) -> bool needs { Outside } fails { Err } {
     let base = w.st.len()
+    if !v1 {
+        // A range of integers beyond 64 bits is only looked at from its ends.
+        if w.ops[b] is .To { a: lo, b: hi } && (w.is_big(lo) || w.is_big(hi)) { return w.in_big_range(op, a, lo, hi)? }
+        if w.ops[a] is .To { a: lo, b: hi } && (w.is_big(lo) || w.is_big(hi)) { return w.in_big_range(op.flipped(), b, lo, hi)? }
+    }
     w.eval(a)?
     if w.st.len() == base && !v1 { return false }
     let mid = w.st.len()

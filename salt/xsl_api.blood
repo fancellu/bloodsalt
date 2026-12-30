@@ -265,8 +265,8 @@ fn World.opt_name(mut w: World, m: u32, name: str) -> Option<u32> fails { Err } 
 fn World.opt_params(mut w: World, m: u32, name: str) -> Vec<(u32, Val)> fails { Err } {
     let out: Vec<(u32, Val)> = []
     let v = w.option(m, name) ?? { return out }
-    if v.n != 1 { fail err("FOXT0002", "the option $name of transform() must be a map") }
-    let .Map(q) = w.val_at(v, 0) else { fail err("FOXT0002", "the option $name of transform() must be a map") }
+    if v.n != 1 { fail err("XPTY0004", "the option $name of transform() must be a map") }
+    let .Map(q) = w.val_at(v, 0) else { fail err("XPTY0004", "the option $name of transform() must be a map") }
     for e in w.map_entries(q) {
         let z = w.entries[e]
         let .QName { name: k, .. } = z.key else { fail err("FOXT0002", "the keys of $name are QNames") }
@@ -282,6 +282,8 @@ fn World.fn_transform(mut w: World, sc: u32, a: Args) needs { Outside } fails { 
     for o in ["stylesheet-location", "stylesheet-node", "stylesheet-text", "package-name", "package-node", "package-text", "package-location"] { if w.option(m, o) is .Some(_) { ways += 1 } }
     if ways != 1 { fail err("FOXT0002", "transform() needs exactly one stylesheet, not $ways") }
     if w.opt_str(m, "delivery-format")? is .Some(d) && !in_list(d, ["document", "serialized", "raw"]) { fail err("FOXT0002", "unknown delivery-format ${show_short(d)}") }
+    if w.option(m, "xslt-version") is .Some(v) && (v.n != 1 || num_kind(w.val_at(v, 0)) == .Not && !(type_of(w.val_at(v, 0)) is .Untyped)) { fail err("XPTY0004", "the option xslt-version of transform() must be a number") }
+    if w.option(m, "initial-template") is .Some(_) && w.option(m, "initial-mode") is .Some(_) { fail err("FOXT0002", "transform() can start with a template or in a mode, not both") }
     if w.option(m, "xslt-version") is .Some(v) && v.n == 1 && num_kind(w.val_at(v, 0)) != .Not && w.to_dbl(w.val_at(v, 0)) > 3.0 { fail err("FOXT0001", "there is no processor for that version of XSLT") }
     if w.option(m, "requested-properties") is .Some(v) && v.n == 1 && w.val_at(v, 0) is .Map(q) {
         for e in w.map_entries(q) {
@@ -289,10 +291,11 @@ fn World.fn_transform(mut w: World, sc: u32, a: Args) needs { Outside } fails { 
             if z.key is .QName { name, .. } && w.uri(name) == NS_XSL && z.val.n == 1 {
                 let want = w.atom_str(w.val_at(z.val, 0))
                 if want == "true" { want = "yes" } else if want == "false" { want = "no" }
-                for q in PROPERTIES { if q.0 == w.local(name) && q.1 != want && !in_list(q.0, ["vendor", "vendor-url", "product-name", "product-version"]) { fail err("FOXT0001", "no processor has the property ${q.0} = $want") } }
+                for q in PROPERTIES { if q.0 == w.local(name) && q.1 != want && !in_list(q.0, ["vendor", "vendor-url", "product-version"]) { fail err("FOXT0001", "no processor has the property ${q.0} = $want") } }
             }
         }
     }
+    for o in ["static-params", "stylesheet-params", "template-params", "tunnel-params"] { let _ = w.opt_params(m, o)? }
     // Everything that belongs to the running stylesheet is put aside.
     let old_pr = std.mem.replace(mut w.pr, Prog {})
     let mark = w.save()
@@ -301,6 +304,10 @@ fn World.fn_transform(mut w: World, sc: u32, a: Args) needs { Outside } fails { 
     let loaded = std.mem.replace(mut w.loaded, Map.new())
     let formats = std.mem.replace(mut w.formats, [])
     let reported = std.mem.replace(mut w.reported, [])
+    // Each transformation has its own time.
+    let clock = w.now
+    let ns = Outside.now()
+    if ns > 0 && w.now is .Dt { tz, .. } { w.now = .Dt { t: .DateTime, tz, ns: floor_mod(ns, 1_000_000_000).to_u32(), s: ns / 1_000_000_000 + tz.to_i64() * 60 } }
     w.tree = false
     let r: Result<Vec<(str, Val)>, Err> = try { w.transform_with(m, base)? }
     w.pr = old_pr
@@ -310,6 +317,7 @@ fn World.fn_transform(mut w: World, sc: u32, a: Args) needs { Outside } fails { 
     w.loaded = loaded
     w.formats = formats
     w.reported = reported
+    w.now = clock
     let list: Vec<(str, Val)> = match r { .Ok(l) => l, .Err(e) => { fail e } }
     // The function that looks at each result belongs to the stylesheet that called, so it runs when that is back.
     let post: Option<Item> = .None
@@ -363,7 +371,8 @@ fn World.transform_with(mut w: World, m: u32, base: str) -> Vec<(str, Val)> need
     }
     for o in ["stylesheet-text", "package-text"] {
         if w.opt_str(m, o)? is .Some(t) {
-            uri = w.opt_str(m, "stylesheet-base-uri")? ?? base
+            // Without a base URI of its own, the text cannot refer to other modules.
+            uri = match w.opt_str(m, "stylesheet-base-uri")? { .Some(u) => resolve_uri(base, u), .None => "" }
             let d = w.parse_xml(line_ends(t), XmlOpts { base: uri.clone(), drop_ignorable: false, sheet: true, external: w.external })?
             top = w.sheet_root(d, "")?
         }
@@ -405,6 +414,8 @@ fn World.transform_with(mut w: World, m: u32, base: str) -> Vec<(str, Val)> need
     let extra: Option<Val> = w.option(m, "serialization-params")
     let done: Vec<(str, Val)> = []
     let list: Vec<(str, Val, OutProps)> = [(match out_uri { .Some(_) => r.base_out.clone(), .None => "output" }, v, w.main_props())]
+    // An empty principal result does not count when there are others.
+    if w.pr.results.len() > 0 && v.n == 1 && w.val_at(v, 0) is .Node(d) && w.nodes[d].kind is .Doc && w.first_child(d) == NONE { list = [] }
     for z in w.pr.results { list.push((z.uri.clone(), z.val, z.props.clone())) }
     for z in list {
         let val = z.1

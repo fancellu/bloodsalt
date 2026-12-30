@@ -98,7 +98,7 @@ and exact `FORX0002` errors. We write a backtracking matcher.
 
 ## Milestones
 
-*All done in December 2026: 99.8% of QT3, and all of XSLT. What is left is in the README.*
+*All done in December 2026: all of QT3 and all of XSLT. What is left is in the README.*
 
 Each is test-first: turn on test sets, watch them fail, make them pass, never lose one (a ratchet file).
 

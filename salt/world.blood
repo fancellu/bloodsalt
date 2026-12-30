@@ -50,6 +50,8 @@ pub service Outside {
     fn message(text: str) -> ();
     fn env(name: str) -> Option<str>;
     fn env_names() -> Vec<str>;
+    /// Nanoseconds since 1970, or 0 when that is not known.
+    fn now() -> i64 { 0 }
 }
 
 /// Nothing outside: for tests and closed programs.
@@ -375,6 +377,8 @@ pub struct World {
     pub xml11: bool = false
     /// Documents may name external entities and DTDs, which are read.
     pub external: bool = true
+    /// `fn:default-language`.
+    pub language: str = "en"
     /// Expand `xi:include` in documents.
     pub xinclude: bool = false
     /// Check `xsl:assert`.

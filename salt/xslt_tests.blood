@@ -253,3 +253,37 @@ test "where an element starts" {
     assert !starts_as_xml("<!DOCTYPE a [<!ELEMENT a ANY>]>")
     assert !starts_as_xml("text")
 }
+
+// ---- Found with the last of the XPath tests --------------------------------------------------------------------------
+
+test "ranges beyond 64 bits are compared by their ends" {
+    assert xpath("100000000000000000005 = 100000000000000000000 to 900000000000000000000") == "true()"
+    assert xpath("100000000000000000000 to 900000000000000000000 < 5") == "false()"
+    assert xpath("100000000000000000000.5 = 100000000000000000000 to 900000000000000000000") == "false()"
+    assert xpath("(1, 2) = 900000000000000000000 to 100000000000000000000") == "false()"
+}
+
+test "a collation that must be exact is refused" {
+    assert xpath("compare('a', 'B', 'http://www.w3.org/2013/collation/UCA?lang=en')") == "-1"
+    assert xpath("compare('a', 'B', 'http://www.w3.org/2013/collation/UCA?lang=en;fallback=no')") == "FOCH0002"
+}
+
+test "dates at a place" {
+    let at = "format-dateTime(xs:dateTime('2015-08-15T12:00:00"
+    assert xpath("${at}Z'), '[H01]:[m01] [ZN]', 'en', (), 'America/New_York')") == "\"08:00 EDT\""
+    // Without an offset nobody knows which moment it is.
+    assert xpath("${at}'), '[H01]:[m01]', 'en', (), 'America/New_York')") == "\"12:00\""
+    assert xpath("format-date(xs:date('2026-01-01Z'), '[Y]-[M01]-[D01]', 'en', (), 'America/New_York')") == "\"2025-12-31\""
+}
+
+test "what transform() is asked for must make sense" {
+    let sheet = "&lt;xsl:stylesheet version='3.0' xmlns:xsl='http://www.w3.org/1999/XSL/Transform'>&lt;xsl:include href='main.xsl'/>&lt;/xsl:stylesheet>"
+    assert transform_gives(sheet, "") == "XTSE0165"
+    assert transform_gives(sheet, ", 'xslt-version': '3.0'") == "XPTY0004"
+    assert transform_gives(sheet, ", 'stylesheet-params': 1") == "XPTY0004"
+    assert transform_gives(sheet, ", 'initial-mode': QName('', 'm'), 'initial-template': QName('', 't')") == "FOXT0002"
+}
+
+fn transform_gives(sheet: str, options: str) -> str {
+    one("<xsl:template match=\"/\"><xsl:sequence select=\"transform(map{'stylesheet-text': $$s, 'source-node': . $options})\"/></xsl:template><xsl:variable name=\"s\" as=\"xs:string\">$sheet</xsl:variable>", "<a/>")
+}

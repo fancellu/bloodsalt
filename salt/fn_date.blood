@@ -67,7 +67,22 @@ fn World.fn_date(mut w: World, g: Builtin, sc: u32, a: Args) fails { Err } {
         .FormatDate => {
             let .Some(x) = w.arg(a, 0) else { return }
             let .Dt { tz, ns, s, .. } = x else { return }
-            let r = format_dt(s, ns, tz, g.part, w.arg_str(a, 1), w.arg_str(a, 2), w.arg_str(a, 3))?
+            // A place that is a time zone shows the time there, when it is known which moment this is.
+            let place = own(trim_ws(w.arg_str(a, 4)))
+            let abbr: str = ""
+            let s = s
+            let tz = tz
+            if tz != NO_TZ && place.contains("/") {
+                // A time has no day, so it is today.
+                let day: i64 = if type_of(x) is .Time && w.now is .Dt { s: n, .. } { n - floor_mod(n, DAY) } else { 0 }
+                let utc_s = s + day - tz.to_i64() * 60
+                if zone_at(place, utc_s) is .Some(z) {
+                    s = utc_s + z.min * 60 - day
+                    tz = z.min.to_i16()
+                    abbr = z.abbr.clone()
+                }
+            }
+            let r = format_dt(s, ns, tz, g.part, w.arg_str(a, 1), w.arg_str(a, 2), w.arg_str(a, 3), abbr)?
             w.push_str(r)
         },
         .ParseIetf => {
@@ -112,15 +127,11 @@ fn parse_ietf(s: str) -> Option<Item> {
         v.d = c.num(n)
         if !c.spaces() { return .None }
         c.clock(mut v, mut ns)?
-        let zoned = false
         let sp = c.spaces()
         let zone = c.ietf_zone()?
-        if zone != NO_TZ {
-            tz = zone
-            zoned = true
-        }
-        let _ = zoned
-        if !c.spaces() && !sp { return .None }
+        if zone != NO_TZ { tz = zone }
+        // The offset may have eaten the space after it.
+        if !c.spaces() && !sp && !(c.i > 0 && c.b[c.i - 1] == ' ') { return .None }
         v.y = c.year()?
     } else {
         let n = c.digits()
@@ -220,7 +231,10 @@ fn Scan.ietf_zone(mut c: Scan) -> Option<i16> {
     let m: i64 = 0
     if n == 1 || n == 2 {
         h = c.num(n)
-        if c.eat(':') && c.digits() == 2 { m = c.num(2) }
+        if c.eat(':') {
+            // `-02: 02` is an hour alone, and then a year.
+            if c.digits() == 2 { m = c.num(2) }
+        }
     } else if n == 3 {
         h = c.num(1)
         m = c.num(2)
@@ -234,7 +248,7 @@ fn Scan.ietf_zone(mut c: Scan) -> Option<i16> {
     let _ = c.spaces()
     if c.eat('(') {
         let _ = c.spaces()
-        if c.letters() == "" { return .None }
+        if !in_list(c.letters(), ["ut", "utc", "gmt", "est", "edt", "cst", "cdt", "mst", "mdt", "pst", "pdt"]) { return .None }
         let _ = c.spaces()
         if !c.eat(')') { return .None }
     }

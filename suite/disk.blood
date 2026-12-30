@@ -17,7 +17,7 @@ const WEB: [str; 2] = [
 ]
 
 /// The outside world of a test: its environment first, then the disk.
-pub layer Disk(move places: Places): salt.Outside needs { std.sys.Fs, std.sys.Process } {
+pub layer Disk(move places: Places): salt.Outside needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
     fn fetch(uri: str) -> Vec<u8> fails { salt.Err } {
         for p in places.uris {
             if p.0 != uri { continue }
@@ -30,10 +30,12 @@ pub layer Disk(move places: Places): salt.Outside needs { std.sys.Fs, std.sys.Pr
     fn collection(uri: str) -> Vec<str> fails { salt.Err } {
         let out: Vec<str> = [p.1.clone() for p in places.members if p.0 == uri]
         if out.len() > 0 || places.known.contains(uri) { return out }
-        if uri.contains("?select=") { return files.collection(uri)? }
+        // A directory is a collection of its files.
+        if uri.contains("?select=") || uri.ends_with("/") { return files.collection(uri)? }
         fail salt.err("FODC0002", "there is no collection $uri")
     }
     fn message(text: str) -> () { let _ = text }
     fn env(name: str) -> Option<str> { if name == "QTTEST" { .Some("42") } else if name == "QTTEST2" { .Some("other") } else if name == "QTTESTEMPTY" { .Some("") } else { .None } }
+    fn now() -> i64 { std.sys.Clock.wall().ns }
     fn env_names() -> Vec<str> { ["QTTEST", "QTTEST2", "QTTESTEMPTY"] }
 }

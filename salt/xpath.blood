@@ -269,9 +269,11 @@ fn World.resolve_raw(mut w: World, c: Comp, n: RawName, default: u32) -> u32 fai
             let p = w.sym(n.pfx)
             match w.ns_get(c.sc.nsm, p) {
                 .Some(u) => u,
-                .None => match n.pfx {
-                    // Known without a declaration, as in Saxon and in the examples of the specification.
-                    _ => { fail err("XPST0081", "the prefix ${n.pfx} is not declared") },
+                .None => {
+                    // A comment without an end comes first: the text is not even an expression.
+                    let rest = Comp { s: c.s.clone(), i: c.i }
+                    rest.ws()?
+                    fail err("XPST0081", "the prefix ${n.pfx} is not declared")
                 },
             }
         },
@@ -1136,7 +1138,8 @@ fn World.primary(mut w: World, mut c: Comp) -> u32 fails { Err } {
         let from = c.i
         while std.text.is_ascii_digit(c.at(0)) { c.i += 1 }
         if c.i == from { fail c.bad("a number is missing after #") }
-        let n = std.num.parse_u64(c.s[from..c.i]) ?? 100_000
+        let n = std.num.parse_u64(c.s[from..c.i]) ?? std.u64.MAX
+        if n > 2_147_483_647 { fail err("FOAR0002", "the arity ${show_short(c.s[from..c.i])} is too big") }
         if plain && is_reserved_fn(raw.loc) { fail c.bad("${raw.loc} is not a function") }
         let name = w.resolve_raw(c, raw, fun)?
         let f = w.fn_item(mut c, name, std.num.min(n, 1_000_000).to_u32())? ?? {

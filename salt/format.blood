@@ -526,8 +526,10 @@ pub fn World.format_number(w: World, x: Item, pic: str, f: DecFormat) -> str fai
         if neg_pic is .Some(q) { p = q.clone() } else { sign.push_scalar(f.minus) }
     }
     if floaty && d.is_infinite() { return "$sign${p.prefix}${f.infinity}${p.suffix}" }
+    // Doubles are multiplied as doubles, so that the digits are those of the product.
+    let times: f64 = if p.percent { 100.0 } else if p.mille { 1000.0 } else { 1.0 }
     let v: BigDec = match x {
-        .Dbl(y) => short_dec(y),
+        .Dbl(y) => short_dec(if (y * times).is_infinite() { y } else { y * times }),
         .Flt(y) => BigDec.parse(plain_flt(y.abs())) ?? BigDec.of(0, 0),
         _ => {
             let y = w.dec_of(x)
@@ -535,8 +537,10 @@ pub fn World.format_number(w: World, x: Item, pic: str, f: DecFormat) -> str fai
         },
     }
     if floaty && (p.percent || p.mille) && (d * (if p.percent { 100.0 } else { 1000.0 })).is_infinite() { return "$sign${p.prefix}${f.infinity}${p.suffix}" }
-    if p.percent { v = v.mul(BigDec.of(100, 0)) }
-    if p.mille { v = v.mul(BigDec.of(1000, 0)) }
+    if !(x is .Dbl(_)) {
+        if p.percent { v = v.mul(BigDec.of(100, 0)) }
+        if p.mille { v = v.mul(BigDec.of(1000, 0)) }
+    }
     let exp: i64 = 0
     if p.min_exp > 0 && !v.is_zero() {
         // Move the point so that the whole part has as many digits as the picture asks for.
@@ -865,7 +869,7 @@ fn week_in_month(s: i64) -> i64 {
 }
 
 /// `fn:format-dateTime` and the other two. `part` is 0 for date and time, 1 for a date, 2 for a time.
-pub fn format_dt(s: i64, ns: u32, tz: i16, part: u32, pic: str, lang: str, calendar: str) -> str fails { Err } {
+pub fn format_dt(s: i64, ns: u32, tz: i16, part: u32, pic: str, lang: str, calendar: str, abbr: str) -> str fails { Err } {
     let out: str = ""
     if calendar != "" {
         let c = trim_ws(calendar)
@@ -939,7 +943,7 @@ pub fn format_dt(s: i64, ns: u32, tz: i16, part: u32, pic: str, lang: str, calen
             's' => out.push(date_number(comp, c.s, f, defaulted)?),
             'f' => out.push(date_number(comp, (c.ns / 1000).to_i64(), f, defaulted)?),
             'P' => out.push(date_number(comp, c.h * 60 + c.mi, f, defaulted)?),
-            'z' | 'Z' => out.push(zone_text(tz, comp, f)?),
+            'z' | 'Z' => out.push(if abbr != "" && comp == 'Z' && in_list(f, ["N", "n", "Nn"]) { if f == "n" { std.text.ascii_lower_str(abbr) } else { abbr.clone() } } else { zone_text(tz, comp, f)? }),
             'C' => out.push("Gregorian"),
             'E' => out.push(if c.y > 0 { "AD" } else { "BC" }),
             _ => { fail date_err("an unknown component $spec") },

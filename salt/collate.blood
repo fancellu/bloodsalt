@@ -37,43 +37,36 @@ pub fn World.coll_id(mut w: World, uri: str, base: str) -> u32 fails { Err } {
         c.strength = 3
         let fallback = true
         let query: str = if uri.len() > UCA.len() { uri[UCA.len() + 1..].clone() } else { "" }
-        let bad = false
         let parts: Vec<str> = []
         for p in query.split(";") {
             for q in p.split("&") { parts.push(q.clone()) }
         }
         for p in parts {
             if p == "" { continue }
-            let eq = (try p.find("=")).ok() ?? {
-                bad = true
-                break
-            }
+            let eq = (try p.find("=")).ok() ?? continue
             let k: str = p[..eq].clone()
             let v: str = p[eq + 1..].clone()
             match k {
-                "fallback" => { if v == "no" { fallback = false } else if v != "yes" { bad = true } },
+                "fallback" => { if v == "no" { fallback = false } },
                 "strength" => match v {
                     "primary" | "1" => { c.strength = 1 },
                     "secondary" | "2" => { c.strength = 2 },
                     "tertiary" | "3" => { c.strength = 3 },
                     "quaternary" | "4" => { c.strength = 4 },
                     "identical" | "5" => { c.strength = 5 },
-                    _ => { bad = true },
+                    _ => {},
                 },
-                "caseFirst" => { if v == "upper" { c.upper_first = true } else if v != "lower" { bad = true } },
-                "numeric" => { if v == "yes" { c.numeric = true } else if v != "no" { bad = true } },
-                "alternate" => { if v == "blanked" || v == "shifted" { c.blanked = true } else if v != "non-ignorable" { bad = true } },
-                "caseLevel" => { if v == "yes" { c.case_level = true } else if v != "no" { bad = true } },
-                "backwards" => { if v == "yes" { c.backwards = true } else if v != "no" { bad = true } },
-                "normalization" => { if v != "yes" && v != "no" { bad = true } },
-                // There is no table to change the order of, and Unicode 9 is what other processors claim.
-                "reorder" => { bad = true },
-                "version" => { if (BigDec.parse(v) ?? BigDec.of(99, 0)).cmp(BigDec.of(9, 0)) is .Greater { bad = true } },
-                "lang" | "maxVariable" => {},
-                _ => { bad = true },
+                "caseFirst" => { if v == "upper" { c.upper_first = true } },
+                "numeric" => { if v == "yes" { c.numeric = true } },
+                "alternate" => { if v == "blanked" || v == "shifted" { c.blanked = true } },
+                "caseLevel" => { if v == "yes" { c.case_level = true } },
+                "backwards" => { if v == "yes" { c.backwards = true } },
+                // Other parameters change nothing here.
+                _ => {},
             }
         }
-        if bad && !fallback { fail err("FOCH0002", "the collation $uri is not supported") }
+        // Everything here is an approximation, and `fallback=no` asks for the real thing.
+        if !fallback { fail err("FOCH0002", "the collation $uri is only supported approximately, which fallback=no rules out") }
     } else {
         fail err("FOCH0002", "unknown collation $uri")
     }

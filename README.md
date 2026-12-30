@@ -15,7 +15,7 @@ Bloodsalt is scored on the tests that Saxon-HE passes:
 | W3C suite | Saxon-HE 13.1 passes | Bloodsalt passes of those |
 | --- | --- | --- |
 | XSLT 3.0 (`xslt30-test`) | 8,222 | 8,222 (100%) |
-| XPath 3.1 (`qt3tests`) | 22,001 | 21,959 (99.8%) |
+| XPath 3.1 (`qt3tests`) | 22,001 | 22,001 (100%) |
 
 Error codes must match exactly. A stylesheet with several static errors passes when one of those that Bloodsalt reports is
 the expected one, as with Saxon's driver; four tests need that. Two tests read pages from w3.org. `tools/differential.py` also runs both programs on the sample stylesheets of SaxonC and
@@ -40,7 +40,8 @@ Version 1.0 behaviour is there too, with `exsl:node-set`. XInclude works for who
 * Reading from the web without being told to. `-net:on` allows it, with `curl`, because the TLS in Blood's own packages is
   not audited yet.
 * The full Unicode Collation Algorithm. `http://www.w3.org/2013/collation/UCA` compares by base letter, accent and case,
-  without the tailoring for languages.
+  without the tailoring for languages. With `fallback=no`, which asks for the exact algorithm, it is an error, as in
+  Saxon-HE.
 * Local time: the implicit time zone is UTC.
 
 The tests that fail are listed in `suite/out/xslt-fails.tsv` and `qt3-fails.tsv` after a run of the suites.
@@ -128,4 +129,4 @@ These need their test material next to this folder: `xslt30-test`, `qt3tests`, `
 
 [Mozilla Public License 2.0](LICENSE), the licence of Saxon-HE, from which behaviour and some algorithms were taken.
 Saxonica has nothing to do with this project. The W3C test suites are not included, only the names of the tests with
-Saxon's results.
+Saxon's results. The time zones come from the IANA database, which is in the public domain.

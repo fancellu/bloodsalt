@@ -1170,7 +1170,8 @@ pub fn World.serialize_params(mut w: World, a: Args) -> OutProps fails { Err } {
                 let x = w.entries[e]
                 let name: str = match x.key {
                     .Str { .. } => w.atom_str(x.key),
-                    .QName { name, .. } => if w.names[name].ns == 0 { w.local(name).to_owned() } else { continue },
+                    // Names are for parameters of other products. The ones we know are strings.
+                    .QName { .. } => continue,
                     _ => { fail err("XPTY0004", "an output parameter is named by a string or QName") },
                 }
                 if x.val.n == 0 { continue }
@@ -1233,6 +1234,16 @@ fn World.set_map_param(mut w: World, mut p: OutProps, name: str, v: Val) fails {
 }
 
 /// Reads an `output:serialization-parameters` element.
+/// An element for output parameters has no other attributes than these, unless they are in a namespace.
+fn World.only_atts(w: World, n: u32, good: Vec<str>) fails { Err } {
+    let i = n + 1
+    while i < w.nodes[n].end && w.nodes[i].kind is .Attr {
+        let a = w.nodes[i]
+        if w.names[a.name].ns == 0 && !good.contains(w.local(a.name)) { fail err("SEPM0017", "the attribute ${w.local(a.name)} on <${w.local(w.nodes[n].name)}>") }
+        i += 1
+    }
+}
+
 pub fn World.params_from(mut w: World, mut p: OutProps, n: u32) fails { Err } {
     let n = n
     if w.nodes[n].kind is .Doc { n = w.first_child(n) }
@@ -1240,6 +1251,7 @@ pub fn World.params_from(mut w: World, mut p: OutProps, n: u32) fails { Err } {
         fail err("XPTY0004", "output parameters are an output:serialization-parameters element")
     }
     let val = w.name_of("", "value")
+    w.only_atts(n, [])?
     let seen: Vec<u32> = []
     let i = w.first_child(n)
     while i != NONE {
@@ -1250,11 +1262,14 @@ pub fn World.params_from(mut w: World, mut p: OutProps, n: u32) fails { Err } {
             let l: str = w.local(x.name).to_owned()
             if w.uri(x.name) == NS_OUT {
                 if l == "use-character-maps" {
+                    w.only_atts(i, [])?
                     let k = w.name_of("", "character")
                     let ms = w.name_of("", "map-string")
                     let c = w.first_child(i)
                     while c != NONE {
                         if w.nodes[c].kind is .Elem {
+                            if w.uri(w.nodes[c].name) != NS_OUT || w.local(w.nodes[c].name) != "character-map" { fail err("SEPM0017", "<${w.local(w.nodes[c].name)}> among character maps") }
+                            w.only_atts(c, ["character", "map-string"])?
                             let a1 = w.attr_of(c, k) ?? { fail err("SEPM0017", "a character map without a character") }
                             let a2 = w.attr_of(c, ms) ?? { fail err("SEPM0017", "a character map without a string") }
                             let from: str = w.view(w.nodes[a1].at, w.nodes[a1].n).to_owned()
@@ -1267,6 +1282,7 @@ pub fn World.params_from(mut w: World, mut p: OutProps, n: u32) fails { Err } {
                     }
                 } else {
                     let a = w.attr_of(i, val) ?? { fail err("SEPM0017", "the output parameter $l has no value") }
+                    w.only_atts(i, ["value"])?
                     let s: str = w.view(w.nodes[a].at, w.nodes[a].n).to_owned()
                     w.set_param(mut p, l, s, x.nsm, true, "SEPM0017")?
                 }

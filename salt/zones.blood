@@ -1,0 +1,142 @@
+namespace salt
+
+// Time zones by name, such as `Europe/Paris`: how far from UTC they are at a moment, and what they are called then.
+
+/// Minutes east of UTC, and an abbreviation such as `EST`.
+pub struct ZoneTime { pub min: i64, pub abbr: str }
+
+/// What holds in a zone at a moment, in seconds since 1970. [[None]] when there is no zone with this name.
+pub fn zone_at(name: str, t: i64) -> Option<ZoneTime> {
+    let line = zone_line(name)?
+    let parts = line.split("|")
+    let kinds: Vec<ZoneTime> = []
+    for k in parts[1].split(",") {
+        // The sign starts the number, but an abbreviation can be a number as well: `-03-180`.
+        let b: [u8] = k
+        let i = b.len()
+        while i > 1 && b[i - 1] != '+' && b[i - 1] != '-' { i -= 1 }
+        let v = std.num.parse_i64(own(k[i..])) ?? 0
+        kinds.push(ZoneTime { min: if b[i - 1] == '-' { -v } else { v }, abbr: own(k[..i - 1]) })
+    }
+    let b: [u8] = parts[2]
+    let now: i64 = 0
+    let kind: u64 = 0
+    let v: i64 = 0
+    let neg = false
+    let past = false
+    for c in b {
+        if c == '-' { neg = true } else if c >= 'A' && c <= 'Z' {
+            now += if neg { -v } else { v }
+            if now > t {
+                past = true
+                break
+            }
+            kind = (c - 'A').to_u64()
+            v = 0
+            neg = false
+        } else { v = v * 36 + (if c <= '9' { c - '0' } else { c - 'a' + 10 }).to_i64() }
+    }
+    // After the last change that is known, the rule goes on.
+    if !past && parts[3] != "" && by_rule(parts[3], t) is .Some(z) { return .Some(z) }
+    .Some(ZoneTime { min: kinds[kind].min, abbr: kinds[kind].abbr.clone() })
+}
+
+fn zone_line(name: str) -> Option<str> {
+    let want = own(name)
+    // A name can stand for another one, which has the data.
+    for _ in 0..2 {
+        let next: str = ""
+        for z in ZONES {
+            if !z.starts_with(want) || z.len() <= want.len() { continue }
+            if z.byte(want.len()) == '|' { return .Some(own(z)) }
+            if z.byte(want.len()) == '>' { next = own(z[want.len() + 1..]) }
+        }
+        if next == "" { return .None }
+        want = next
+    }
+    .None
+}
+
+/// Reads a rule such as `EST5EDT,M3.2.0,M11.1.0`.
+struct RuleScan { b: str, i: u64 = 0 }
+
+fn RuleScan.peek(c: RuleScan) -> u8 { if c.i < c.b.len() { c.b.byte(c.i) } else { 0 } }
+
+fn RuleScan.eat(mut c: RuleScan, x: u8) -> bool {
+    if c.peek() != x { return false }
+    c.i += 1
+    true
+}
+
+fn RuleScan.abbr(mut c: RuleScan) -> str {
+    if c.eat('<') {
+        let from = c.i
+        while c.peek() != '>' && c.peek() != 0 { c.i += 1 }
+        let s = own(c.b[from..c.i])
+        c.i += 1
+        return s
+    }
+    let from = c.i
+    while std.text.is_ascii_alpha(c.peek()) { c.i += 1 }
+    own(c.b[from..c.i])
+}
+
+fn RuleScan.number(mut c: RuleScan) -> i64 {
+    let v: i64 = 0
+    while std.text.is_ascii_digit(c.peek()) && v < 100_000 {
+        v = v * 10 + (c.peek() - '0').to_i64()
+        c.i += 1
+    }
+    v
+}
+
+/// `[+-]h[:m[:s]]` in seconds.
+fn RuleScan.time(mut c: RuleScan) -> i64 {
+    let neg = c.eat('-')
+    if !neg { let _ = c.eat('+') }
+    let s = c.number() * 3600
+    if c.eat(':') { s += c.number() * 60 }
+    if c.eat(':') { s += c.number() }
+    if neg { -s } else { s }
+}
+
+/// A day of a year with a time, in seconds since 1970 on the clock of the place.
+fn RuleScan.day(mut c: RuleScan, y: i64) -> i64 {
+    let _ = c.eat(',')
+    let day: i64 = if c.eat('M') {
+        let m = c.number()
+        let _ = c.eat('.')
+        let week = c.number()
+        let _ = c.eat('.')
+        let wd = c.number()
+        if m < 1 || m > 12 { return 0 }
+        // The first such weekday, and then as many weeks on as the month has; 5 means the last.
+        let first = days_of(y, m, 1)
+        let d = first + floor_mod(wd - (first + 4), 7) + (week - 1) * 7
+        while d >= first + days_in_month(y, m) { d -= 7 }
+        d
+    } else if c.eat('J') {
+        // February 29 is never counted.
+        let n = c.number()
+        let leap = days_in_month(y, 2) == 29
+        days_of(y, 1, 1) + n - 1 + (if leap && n >= 60 { 1 } else { 0 })
+    } else { days_of(y, 1, 1) + c.number() }
+    day * DAY + (if c.eat('/') { c.time() } else { 7200 })
+}
+
+fn by_rule(rule: str, t: i64) -> Option<ZoneTime> {
+    let c = RuleScan { b: own(rule) }
+    let std_name = c.abbr()
+    // POSIX counts westwards.
+    let std_off = -c.time()
+    if c.peek() == 0 { return .Some(ZoneTime { min: std_off / 60, abbr: std_name }) }
+    let dst_name = c.abbr()
+    let dst_off = if c.peek() == ',' { std_off + 3600 } else { -c.time() }
+    if c.peek() != ',' { return .None }
+    let y = civil(t + std_off, 0).y
+    let start = c.day(y) - std_off
+    let end = c.day(y) - dst_off
+    // In the south, summer goes over the new year.
+    let dst = if start < end { t >= start && t < end } else { t >= start || t < end }
+    .Some(if dst { ZoneTime { min: dst_off / 60, abbr: dst_name } } else { ZoneTime { min: std_off / 60, abbr: std_name } })
+}

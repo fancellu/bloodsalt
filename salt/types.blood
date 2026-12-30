@@ -390,6 +390,8 @@ pub fn World.type_within(w: World, a: u32, b: u32) -> bool {
     if a == b { return true }
     let x = w.stys[a]
     let y = w.stys[b]
+    // Nothing is an xs:error, so `xs:error?` is only the empty sequence.
+    if w.itys[x.it] is .Atom(.Error) && x.occ is .Opt | .Star { return y.occ is .Zero | .Opt | .Star }
     let fits = match y.occ {
         .Star => true,
         .Plus => x.occ is .One | .Plus,

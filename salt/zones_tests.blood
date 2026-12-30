@@ -1,0 +1,22 @@
+namespace salt
+
+fn zone_at_noon(name: str, y: i64, m: i64, d: i64) -> str {
+    match zone_at(name, days_of(y, m, d) * DAY + 43_200) { .Some(z) => "${z.abbr} ${z.min}", .None => "none" }
+}
+
+test "zones" {
+    assert zone_at_noon("America/New_York", 2015, 2, 15) == "EST -300"
+    assert zone_at_noon("America/New_York", 2015, 8, 15) == "EDT -240"
+    assert zone_at_noon("Europe/Paris", 2050, 8, 1) == "CEST 120"
+    // South of the equator, summer is at the new year.
+    assert zone_at_noon("Australia/Sydney", 2030, 1, 1) == "AEDT 660"
+    assert zone_at_noon("Australia/Sydney", 2030, 7, 1) == "AEST 600"
+    assert zone_at_noon("Asia/Kolkata", 2020, 1, 1) == "IST 330"
+    assert zone_at_noon("America/Sao_Paulo", 2030, 1, 1) == "-03 -180"
+    assert zone_at_noon("Europe/London", 1970, 1, 1) == "BST 60"
+    assert zone_at_noon("Europe/Lond", 2020, 1, 1) == "none"
+    // The hour of a change: March 8, 2026 at 7:00 UTC.
+    let change = days_of(2026, 3, 8) * DAY + 25_200
+    assert (zone_at("America/New_York", change - 1) ?? ZoneTime { min: 0, abbr: "" }).min == -300
+    assert (zone_at("America/New_York", change) ?? ZoneTime { min: 0, abbr: "" }).min == -240
+}

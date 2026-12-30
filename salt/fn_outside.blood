@@ -181,7 +181,7 @@ fn World.fn_outside(mut w: World, g: Builtin, sc: u32, a: Args) needs { Outside 
             let c = w.scs[sc].coll
             w.push_str(if c == 0 { CODEPOINT } else { w.symv(w.colls[c - 1].uri).to_owned() })
         },
-        .DefaultLanguage => { let x = w.str_t(.Language, "en"); w.push(x) },
+        .DefaultLanguage => { let l = w.language.clone(); let x = w.str_t(.Language, l); w.push(x) },
         .StaticBaseUri => {
             let s: str = w.symv(w.scs[sc].base).to_owned()
             if s != "" {
