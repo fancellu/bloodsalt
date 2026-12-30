@@ -398,7 +398,7 @@ fn World.acc_step(mut w: World, k: u32, n: u32, v: Val, end: bool) -> Val needs 
 // ---- Functions ------------------------------------------------------------------------------------------------------
 
 const PROPERTIES: [(str, str); 12] = [
-    ("version", "3.0"), ("vendor", "Bloodsalt"), ("vendor-url", "https://blood-lang.org/"), ("product-name", "Bloodsalt"), ("product-version", "0.1.0"),
+    ("version", "3.0"), ("vendor", "Bloodsalt"), ("vendor-url", "https://blood-lang.org/"), ("product-name", "Bloodsalt"), ("product-version", VERSION),
     ("is-schema-aware", "no"), ("supports-serialization", "yes"), ("supports-backwards-compatibility", "yes"), ("supports-namespace-axis", "yes"),
     ("supports-streaming", "no"), ("supports-dynamic-evaluation", "yes"), ("supports-higher-order-functions", "yes"),
 ]

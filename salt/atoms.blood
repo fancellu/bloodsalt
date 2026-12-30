@@ -115,17 +115,24 @@ pub fn World.push_atoms(mut w: World, x: Item) fails { Err } {
     }
 }
 
+/// Puts the values of nodes where the nodes are, for each has exactly one. The answer is false when something else than a
+/// node or value is in the way: arrays can have any number of values.
+fn World.atoms_in_place(mut w: World, from: u64, to: u64) -> bool {
+    for i in from..to {
+        match w.st[i] {
+            .Node(n) => { let a = w.node_atom(n); w.st[i] = a },
+            .Ns { uri, .. } => { let s: str = w.symv(uri).to_owned(); let a = w.str(s); w.st[i] = a },
+            .Map(_) | .Arr(_) | .Fun(_) => { return false },
+            _ => {},
+        }
+    }
+    true
+}
+
 /// Replaces what is on the stack from `from` up by its atomic values.
 pub fn World.atomize(mut w: World, from: u64) fails { Err } {
     let end = w.st.len()
-    let clean = true
-    for i in from..end {
-        if !is_atomic(w.st[i]) {
-            clean = false
-            break
-        }
-    }
-    if clean { return }
+    if w.atoms_in_place(from, end) { return }
     for i in from..end {
         let x = w.st[i]
         w.push_atoms(x)?

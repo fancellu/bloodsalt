@@ -40,6 +40,9 @@ pub struct Err {
 
 pub fn err(code: str, msg: str) -> Err { Err { code: code.clone(), msg: msg.clone() } }
 
+/// What `system-property('xsl:product-version')` and `bloodsalt -version` say. The same as in every `package.blood`.
+pub const VERSION: str = "0.2.0"
+
 /// Everything outside the engine.
 pub service Outside {
     /// The bytes behind an absolute URI.

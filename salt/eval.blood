@@ -883,6 +883,14 @@ fn World.eval_filter(mut w: World, e: u32, p: u32) needs { Outside } fails { Err
         w.cx = old
         return
     }
+    if w.ops[p] is .General { op, a, b, sc, v1 } && !v1 && n > 1 {
+        let right = w.is_steady(b)
+        if right || w.is_steady(a) {
+            let done = if right { w.filter_same(base, op, a, b, sc)? } else { w.filter_same(base, op.flipped(), b, a, sc)? }
+            w.cx = old
+            if done { return }
+        }
+    }
     let k = base
     for i in 0..n {
         let x = w.st[base + i]
@@ -1089,7 +1097,6 @@ fn World.general(mut w: World, op: Cmp, a: u32, b: u32, sc: u32, v1: bool) -> bo
     let mid2 = w.split
     w.atomize(mid2)?
     let end2 = w.st.len()
-    let found = false
     let na = mid2 - base
     let nb = end2 - mid2
     if na == 0 || nb == 0 {
@@ -1101,38 +1108,92 @@ fn World.general(mut w: World, op: Cmp, a: u32, b: u32, sc: u32, v1: bool) -> bo
         w.st.truncate(base)
         return r
     }
-    for i in base..mid2 {
+    let found = w.any_pair(op, base, mid2, mid2, end2, coll)?
+    w.st.truncate(base)
+    found
+}
+
+/// Is there one among the values in `a0..a1` on the stack, and one in `b0..b1`, that compare as wanted?
+fn World.any_pair(mut w: World, op: Cmp, a0: u64, a1: u64, b0: u64, b1: u64, coll: u32) -> bool fails { Err } {
+    for i in a0..a1 {
         let x = w.st[i]
-        for j in mid2..end2 {
+        for j in b0..b1 {
             let y = w.st[j]
             if x is .Str { at: p, n: m, .. } && y is .Str { at: q, n: k, .. } && coll == 0 && op is .Eq | .Ne {
                 let same = m == k && w.view(p, m) == w.view(q, k)
-                if same == (op == .Eq) {
-                    found = true
-                    break
-                }
+                if same == (op == .Eq) { return true }
                 continue
             }
-            if w.compare_loose(op, x, y, coll)? {
-                found = true
-                break
-            }
+            if w.compare_loose(op, x, y, coll)? { return true }
         }
-        if found { break }
     }
-    w.st.truncate(base)
-    found
+    false
+}
+
+/// Does an expression give the same for every item of a filter? Only simple ones that are worth keeping.
+fn World.is_steady(w: World, e: u32) -> bool {
+    match w.ops[e] {
+        .Lit(_) | .Local(_) | .Global(_) | .Current(_) => true,
+        // The right side starts from the left one.
+        .Path { a, b } => w.is_steady(a) && w.is_steps(b),
+        .Sorted(a) => w.is_steady(a),
+        _ => false,
+    }
+}
+
+fn World.is_steps(w: World, e: u32) -> bool {
+    match w.ops[e] { .Step { .. } => true, .Path { a, b } => w.is_steps(a) && w.is_steps(b), .Sorted(a) => w.is_steps(a), _ => false }
+}
+
+/// `[e op same]` for the items above `base`, where `same` does not change from one to the next, so it is worked out only
+/// once: when there is something to compare it with. The answer is false when this way does not suit after all, and then
+/// nothing has happened.
+fn World.filter_same(mut w: World, base: u64, op: Cmp, e: u32, same: u32, sc: u32) -> bool needs { Outside } fails { Err } {
+    let end = w.st.len()
+    let coll = w.scs[sc].coll
+    let known = false
+    // The items that pass move down. Until the values are known nothing has passed.
+    let k = base
+    for i in base..end {
+        let x = w.st[i]
+        let from = w.st.len()
+        if w.ops[e] is .Step { ax, nt } && x is .Node(n) { w.push_axis(n, ax, nt) } else {
+            w.cx = Focus { it: x, has: true, pos: i - base + 1, last: end - base }
+            w.eval(e)?
+        }
+        if w.st.len() == from { continue }
+        if !known {
+            w.st.truncate(end)
+            w.eval(same)?
+            if w.st.len() > end && w.st[end] is .Range { .. } {
+                w.st.truncate(end)
+                return false
+            }
+            w.atomize(end)?
+            known = true
+            // What was just worked out went away with it.
+            from = w.st.len()
+            if w.ops[e] is .Step { ax, nt } && x is .Node(n) { w.push_axis(n, ax, nt) } else { w.eval(e)? }
+        }
+        w.atomize(from)?
+        w.expand(from)?
+        w.cmp_nsm = w.scs[sc].nsm
+        let hit = w.any_pair(op, from, w.st.len(), end, from, coll)?
+        w.st.truncate(from)
+        if hit {
+            w.st[k] = x
+            k += 1
+        }
+    }
+    w.st.truncate(k)
+    true
 }
 
 /// Atomizes only `from..to`, and leaves where that part ends now in `split`.
 fn World.atomize_part(mut w: World, from: u64, to: u64) fails { Err } {
     let end = w.st.len()
-    let clean = true
-    for i in from..to {
-        if !is_atomic(w.st[i]) { clean = false }
-    }
     w.split = to
-    if clean { return }
+    if w.atoms_in_place(from, to) { return }
     // Atomize a copy on top, and put the parts back together.
     let tail: Vec<Item> = [w.st[i] for i in to..end]
     w.st.truncate(to)

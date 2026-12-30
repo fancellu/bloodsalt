@@ -30,8 +30,6 @@ Parameters
 Names can be written as Q{uri}local.
 """
 
-pub const VERSION: str = "Bloodsalt 0.1.0 (XSLT 3.0, XPath 3.1)"
-
 struct Options {
     xsl: str = ""
     source: str = ""
@@ -57,7 +55,7 @@ pub fn main() -> u8 {
             return if args.len() == 0 { 2 } else { 0 }
         }
         if args[0] == "-version" || args[0] == "--version" {
-            std.sys.Stdio.eprintln(VERSION)
+            std.sys.Stdio.eprintln("Bloodsalt ${salt.VERSION} (XSLT 3.0, XPath 3.1)")
             return 0
         }
         let o = read_options(args) catch {
@@ -298,4 +296,12 @@ fn write_to(path: str, text: str, p: salt.OutProps) needs { std.sys.Fs, std.sys.
     }
     if (try std.path.parent(path)).ok() is .Some(dir) && dir != "" { let _ = try std.sys.Fs.make_dir_all(dir) }
     std.sys.Fs.write(path, bytes) catch { std.sys.IoError { .. } => { fail salt.err("SENR0001", "cannot write $path") } }
+}
+
+test "one version everywhere" {
+    provide { std.sys.Host } {
+        for p in ["salt", "files", "cli"] {
+            assert std.sys.Fs.read_text("$p/package.blood")?.contains("version: \"${salt.VERSION}\"")
+        }
+    }
 }

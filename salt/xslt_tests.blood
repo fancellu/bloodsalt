@@ -576,3 +576,27 @@ test "a compiled stylesheet runs once" {
         assert (try w.run_sheet(Run { template: start })).is_err()
     }
 }
+
+// ---- Predicates that compare with something that stays the same -------------------------------------------------------
+
+test "a predicate with one side that stays the same" {
+    // The second way of writing each is not worked out once: count() is in the way.
+    let doc = "<r><o k=\"1\"><q>5</q></o><o k=\"2\"><q>7</q><q>5</q></o><o k=\"3\"/><o k=\"4\"><q>10</q></o></r>"
+    let both: Vec<(str, str)> = [
+        ("q = '5'", "1 2"), ("'5' = q", "1 2"), ("q != '5'", "2 4"), ("q = 5", "1 2"), ("q > 6", "2 4"), ("6 < q", "2 4"), ("6 > q", "1 2"),
+        ("q = $$v", "2 4"), ("$$v = q", "2 4"), ("q = $$none", ""), ("q = $$r", "1 2 4"), ("q < $$r", "1 2 4"), ("q = $$n", "1 2"),
+        ("@k = current()/@k", "2"), ("current()/q = q", "1 2"), ("q = current()/nothing", ""), ("nothing = 'a'", ""), ("q = $$a", "4"),
+    ]
+    for t in both {
+        for p in [t.0.clone(), "(${t.0}) = true()"] {
+            let vars = "<xsl:variable name=\"v\" select=\"7, 10\"/><xsl:variable name=\"none\" select=\"()\"/><xsl:variable name=\"r\" select=\"1 to 200000\"/><xsl:variable name=\"n\" select=\"/r/o[1]/q\"/><xsl:variable name=\"a\" select=\"[10, 11]\"/>"
+            let s = "<xsl:template match=\"/\"><xsl:apply-templates select=\"r/o[2]\"/></xsl:template><xsl:template match=\"o\">$vars<xsl:value-of select=\"/r/o[${p.replace("<", "&lt;")}]/@k\"/></xsl:template>"
+            assert one(s, doc) == t.1
+        }
+    }
+    // It is not looked at when there is nothing to compare it with, and is an error when it is.
+    assert xpath("let $$f := abs#1 return count((1, 2)[() = $$f])") == "0"
+    assert xpath("let $$f := abs#1 return count((1, 2)[. = $$f])") == "FOTY0013"
+    assert xpath("let $$x := 2 return (1 to 5)[position() = $$x]") == "2"
+    assert xpath("let $$x := 2 return (3, 4, 5)[last() - 1 = $$x]") == "3\n4\n5"
+}
