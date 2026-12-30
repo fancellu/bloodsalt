@@ -106,6 +106,14 @@ every file.
   There is no reason to test with a debug build.
 * `blood test` runs only the tests that a change can reach. After a change in `world.blood` that is all of them.
 
+## The look
+
+`docs/banner.png` and `docs/build-time.png` are pictures of the web pages next to them. Edit the `.html`, never the `.png`,
+then run `python tools/draw_docs.py` and look at them. The rules for colours, type, stamps and bars are those of
+[Bloodwarden](https://github.com/fancellu/bloodwarden/blob/main/AGENTS.md#the-look). Ours is one part more: **code as a
+picture**, in letters cut from red hatching (`.code`). It has to be code that runs. Every picture has alt text with all its
+numbers, and when the numbers change, both do.
+
 ## Style
 
 Follow `blood guide style`. Comments say what the reader cannot see: why, a rule of the specification, a trap. Error

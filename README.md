@@ -1,4 +1,26 @@
-# Bloodsalt
+<p align="center">
+  <img src="docs/banner.png" width="100%" alt="Bloodsalt: an XSLT 3.0 and XPath 3.1 processor written in Blood. No JVM, no libxml, one program of 3 MB. Passes 30,223 W3C tests: every one that Saxon-HE passes. Below, in letters cut from red hatching, a template that turns blood into three grains of salt.">
+</p>
+
+<p align="center">
+  <b>Saxon's answers, without the JVM.</b>
+</p>
+
+<p align="center">
+  <a href="https://github.com/anomalyco/blood"><img alt="Written in Blood 0.0.28" src="https://img.shields.io/badge/blood-0.0.28-dc1f3a?style=flat-square&labelColor=161616"></a>
+  <a href="#how-well-does-it-work"><img alt="XSLT 3.0: 8,222 of 8,222 tests" src="https://img.shields.io/badge/XSLT%203.0-8%2C222%20of%208%2C222-dc1f3a?style=flat-square&labelColor=161616"></a>
+  <a href="#how-well-does-it-work"><img alt="XPath 3.1: 22,001 of 22,001 tests" src="https://img.shields.io/badge/XPath%203.1-22%2C001%20of%2022%2C001-dc1f3a?style=flat-square&labelColor=161616"></a>
+  <a href="LICENSE"><img alt="MPL 2.0 licence" src="https://img.shields.io/badge/licence-MPL%202.0-dc1f3a?style=flat-square&labelColor=161616"></a>
+</p>
+
+<p align="center">
+  <a href="#how-well-does-it-work">How well it works</a> ·
+  <a href="#building">Building</a> ·
+  <a href="#build-time">Build time</a> ·
+  <a href="docs/CLI.md">Using it</a> ·
+  <a href="docs/SALT.md">As a library</a> ·
+  <a href="docs/PLAN.md">Design</a>
+</p>
 
 An XSLT 3.0 and XPath 3.1 processor written in [Blood](https://github.com/anomalyco/blood), modelled on
 [Saxon-HE](https://github.com/Saxonica/Saxon-HE) 13.1. It is one program without dependencies: no JVM, no libxml.
@@ -56,6 +78,23 @@ sh tools/dev.sh            # and all tests, when the W3C suites are next to this
 On Windows the script also gives the program a bigger stack, because deep recursion in a stylesheet is deep recursion
 here. On other systems use `ulimit -s` if a stylesheet needs it.
 
+### Build time
+
+<img src="docs/build-time.png" width="100%" alt="Build times of the Windows program. tools/build.sh with nothing cached: 14.7 s. Clean release build: 12.4 s. Clean debug build: 7.8 s. Release after one edit: 3.1 s, 4 times faster than a clean one. Debug after one edit: 0.94 s, 8 times faster. Debug with nothing changed: 0.58 s, 13 times faster.">
+
+That is 28,000 lines of Blood. "Release" is with `--lto thin`, as `tools/build.sh` does it. The script also builds and runs
+the small tool that sets the stack. The "one edit" changes a constant in the engine. Measured on a Ryzen 9 7950X (16 cores)
+in December 2026, with Blood 0.0.28 and the precompiled standard library that comes with it.
+
+Blood keeps compiled code outside this folder, so deleting `build/` does not make the next build a clean one. Give it an
+empty cache instead (`cygpath` is for Windows, leave it out elsewhere):
+
+```sh
+export BLOOD_CACHE_DIR="$(cygpath -w "$(mktemp -d)")"
+time sh tools/build.sh
+rm -r "$BLOOD_CACHE_DIR"; unset BLOOD_CACHE_DIR
+```
+
 ## Using it
 
 The options are Saxon's.
@@ -89,3 +128,7 @@ of the engine, and what we learned about Blood.
 [Mozilla Public License 2.0](LICENSE), the licence of Saxon-HE, from which behaviour and some algorithms were taken.
 Saxonica has nothing to do with this project. The W3C test suites are not included, only the names of the tests with
 Saxon's results. The time zones come from the IANA database, which is in the public domain.
+
+The pictures follow the look of [blood-lang.org](https://blood-lang.org) and use its typefaces,
+[OpenMono](docs/style/fonts/OpenMono-OFL.txt) and [Anton](docs/style/fonts/Anton-OFL.txt), both under the SIL Open Font
+License. The program contains neither.

@@ -1,6 +1,6 @@
 # tools: scripts for working on it
 
-Building and testing need only a shell and Blood. Python 3 is for the scripts that compare with Saxon or write tables. All
+Building and testing need only a shell and Blood. Python 3 is for the scripts that compare with Saxon, write tables or draw pictures. All
 of them can be started from anywhere.
 
 | Script | What it does | Time |
@@ -10,6 +10,7 @@ of them can be started from anywhere.
 | `python tools/differential.py` | runs the same transformations with Bloodsalt and Saxon | 15 s |
 | `python tools/ranges.py` | looks for functions and instructions that forget compressed ranges | 4 s |
 | `python tools/show.py NAME` | shows a test of the XSLT suite with its stylesheets | 1 s |
+| `python tools/draw_docs.py` | draws the pictures of the README from `docs/*.html`, with Chrome and Pillow | 3 s |
 | `python tools/make_golden.py` | takes Saxon's results for the W3C suites from its reports | |
 | `python tools/make_unicode.py` | writes `salt/unicode_data.blood` | |
 | `python tools/make_zones.py` | writes `salt/zones_data.blood` | |
