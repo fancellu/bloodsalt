@@ -29,6 +29,7 @@ What is next to this folder: `saxon-he` (sources, jar and its results in `work/`
 
 | Folder | What |
 | --- | --- |
+| `docs/` | a page for each folder below, and `PLAN.md` with the design. Change the page with the code |
 | `salt/` | the engine. `world` and `build` are the data, `xpath` the compiler, `eval` the evaluator, `fn_*` the functions, `xsl_*` everything about stylesheets |
 | `files/` | files, URIs and the web, for the two programs below |
 | `cli/` | the command line program |
@@ -36,7 +37,8 @@ What is next to this folder: `saxon-he` (sources, jar and its results in `work/`
 | `tools/` | scripts around them. `make_unicode.py` and `make_zones.py` write `salt/unicode_data.blood` and `salt/zones_data.blood` |
 
 Within XSLT: `xsl_load` reads modules, `xsl_decl` settles declarations and packages, `xsl_body` compiles instructions,
-`xsl_run`, `xsl_loops`, `xsl_number` and `xsl_dyn` run them, `xsl_api` starts everything.
+`xsl_run`, `xsl_loops`, `xsl_number` and `xsl_dyn` run them, `xsl_api` starts everything. [docs/SALT.md](docs/SALT.md) lists
+every file.
 
 ## Rules of the engine
 

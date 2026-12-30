@@ -89,15 +89,9 @@ and exact `FORX0002` errors. We write a backtracking matcher.
 
 ## Layout
 
-| Folder | What |
-| --- | --- |
-| `salt/` | the library, namespace `salt`, no capabilities |
-| `files/` | files, URIs and the web, for the programs |
-| `cli/` | `bloodsalt`, with Saxon's `Transform` options (`-s: -xsl: -o: -it: name=value`) |
-| `suite/` | the W3C driver: reads the catalogs with our own parser and checks assertions with our own XPath |
-| `suite/golden/` | Saxon-HE 13.1's result for each test |
-| `suite/run.blood` | runs test sets in parallel processes, survives crashes and hangs, compares with golden |
-| `tools/stack` | a small program that gives the Windows programs a bigger stack |
+Each folder has a page: [salt](SALT.md) is the library without capabilities, [files](FILES.md) is what the programs share,
+[cli](CLI.md) is `bloodsalt`, [suite](SUITE.md) is the W3C driver with Saxon's results in `suite/golden/`, and
+[tools](TOOLS.md) has the scripts.
 
 ## Milestones
 
