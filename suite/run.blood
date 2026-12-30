@@ -1,0 +1,292 @@
+namespace suite
+
+// Runs many test sets at once, each in a process of its own, and compares with what Saxon-HE passes. So a crash or a hang
+// costs one test: the rest of its set goes on in another process.
+
+pub const RUN_USAGE: str = """
+suite qt3|xslt [SETS] [options]    runs test sets; without SETS all of them
+
+  SETS          names, or patterns such as 'op-*'
+  -t TEST       only tests with this name or pattern, with the reason when they fail
+  --fails       show every test that fails; they are always in suite/out/*-fails.tsv
+  --save        keep the results as the new floor, unless that would lower it
+  --force       with --save: lower it all the same
+  --jobs N      how many sets at once; without it one for each processor
+  --limit SECS  how long a test may be silent before it counts as hung: 20
+
+suite xpath EXPR                   evaluates an XPath expression as the QT3 suite does
+
+Only tests that Saxon-HE 13.1 passes are run. Start it in the root of the repository.
+"""
+
+const SECOND: u64 = 1_000_000_000
+
+struct Plan {
+    qt3: bool = false
+    sets: Vec<str> = []
+    only: str = ""
+    fails: bool = false
+    save: bool = false
+    force: bool = false
+    jobs: u64 = 0
+    limit: u64 = 20
+}
+
+/// The tests of a set to run, or how they went: a name, and why it failed or nothing.
+struct Batch { name: str, tests: Vec<(str, str)> = [] }
+
+fn Batch.bad(b: Batch) -> u64 {
+    let n: u64 = 0
+    for t in b.tests { if t.1 != "" { n += 1 } }
+    n
+}
+
+fn read_plan(args: Vec<str>) -> Option<Plan> {
+    let p = Plan { qt3: args[0] == "qt3" }
+    let i: u64 = 1
+    while i < args.len() {
+        let a = args[i].clone()
+        i += 1
+        match a {
+            "--fails" => { p.fails = true },
+            "--save" => { p.save = true },
+            "--force" => { p.force = true },
+            "-t" | "--test" | "--jobs" | "--limit" => {
+                if i >= args.len() { return .None }
+                let v = args[i].clone()
+                i += 1
+                if a.starts_with("-t") || a == "--test" { p.only = v } else {
+                    let n = std.num.parse_u64(v) ?? 0
+                    if n == 0 { return .None }
+                    if a == "--jobs" { p.jobs = n } else { p.limit = n }
+                }
+            },
+            _ => {
+                if a.starts_with("-") { return .None }
+                p.sets.push(a)
+            },
+        }
+    }
+    .Some(p)
+}
+
+/// Runs what the command line asks for. The answer is the exit status: 1 when a test that passed before does not any more.
+fn run_suite(p: Plan) -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.sys.FsSys, std.tasks.Tasks } fails { std.sys.IoError, Malformed } {
+    let kind = if p.qt3 { "qt3" } else { "xslt" }
+    // The suites are next to this repository.
+    let here = std.sys.cwd()?.replace("\\", "/")
+    let root = std.path.join(std.path.parent(here) ?? here, if p.qt3 { "qt3tests" } else { "xslt30-test" }).replace("\\", "/")
+    let todo = wanted(std.sys.Fs.read_text(if p.qt3 { "suite/golden/qt3.tsv" } else { "suite/golden/xslt30.tsv" })?, p)
+    // The big sets first, so that no one waits for them at the end.
+    let order: Vec<u64> = [i for i in 0..todo.len()]
+    order.sort_by { a, b => todo[b].tests.len().cmp(todo[a].tests.len()) }
+    let from = std.sys.Clock.wall().ns
+    let jobs = if p.jobs > 0 { p.jobs } else { std.tasks.Tasks.width() }
+    let limit = p.limit * SECOND
+    let ran: Vec<Batch> = std.tasks.for_n_bounded(order.len(), jobs) { i => run_set(kind, root, todo[order[i]], limit) }
+    let seconds = (std.sys.Clock.wall().ns - from).to_f64() / 1e9
+    // Back in the order of the catalog.
+    let done: Vec<Batch> = todo.clone()
+    for i in 0..ran.len() { done[order[i]] = ran[i].clone() }
+    let floor_file = "suite/golden/$kind-floor.txt"
+    let floor: Vec<str> = if std.sys.Fs.exists(floor_file)? { std.sys.Fs.read_text(floor_file)?.lines() } else { [] }
+    let r = tally(done, floor)
+    std.sys.Fs.make_dir_all("suite/out")?
+    std.sys.write_text("suite/out/$kind-fails.tsv", r.fails)?
+    if p.fails || p.only != "" {
+        for b in done { for t in b.tests { if t.1 != "" { std.sys.Stdio.write_out("${b.name} ${t.0}: ${shortened(t.1, 400)}\n")? } } }
+    }
+    if p.only == "" { std.sys.Stdio.write_out("most failures: ${worst(done)}\n")? }
+    let share = 100.0 * r.passed.to_f64() / std.num.max(r.total, 1).to_f64()
+    std.sys.Stdio.write_out("$kind: ${r.passed} of ${r.total} pass (${fixed(share, 2)}%) in ${fixed(seconds, 1)} s\n")?
+    if r.lost.len() > 0 {
+        let some: Vec<str> = [x.replace("\t", "/") for x in r.lost[..std.num.min(r.lost.len(), 20)]]
+        std.sys.Stdio.write_out("LOST ${r.lost.len()} that passed before: ${std.text.join(some, ", ")}\n")?
+    }
+    if p.save && (r.lost.len() == 0 || p.force) {
+        std.sys.write_text(floor_file, "${std.text.join(r.floor, "\n")}\n")?
+        std.sys.Stdio.write_out("saved\n")?
+    }
+    if r.lost.len() > 0 { 1 } else { 0 }
+}
+
+/// The tests that Saxon passes, of the sets and with the names that are asked for.
+fn wanted(golden: str, p: Plan) -> Vec<Batch> {
+    let out: Vec<Batch> = []
+    let at: Map<str, u64> = Map.new()
+    for line in golden.lines() {
+        let c = line.split("\t")
+        if c.len() != 3 || c[2] != "pass" { continue }
+        if p.sets.len() > 0 && !(p.sets.any { g => salt.glob_fits(c[0], g) }) { continue }
+        if p.only != "" && !salt.glob_fits(c[1], p.only) { continue }
+        if !at.contains(c[0]) {
+            at.insert(c[0].clone(), out.len())
+            out.push(Batch { name: c[0].clone() })
+        }
+        let k = at.lookup(c[0]) ?? 0
+        out[k].tests.push((c[1].clone(), ""))
+    }
+    out
+}
+
+struct Tally { passed: u64 = 0, total: u64 = 0, fails: str = "", lost: Vec<str> = [], floor: Vec<str> = [] }
+
+/// Adds up the results and compares them with the floor: the tests that passed before, as `set TAB test`.
+fn tally(done: Vec<Batch>, old: Vec<str>) -> Tally {
+    let r = Tally {}
+    let failed: Set<str> = Set.new()
+    let floor: Set<str> = Set.new()
+    for b in done {
+        for t in b.tests {
+            let name = "${b.name}\t${t.0}"
+            r.total += 1
+            if t.1 == "" {
+                r.passed += 1
+                let _ = floor.insert(name)
+            } else {
+                r.fails.push("$name\t${t.1}\n")
+                let _ = failed.insert(name)
+            }
+        }
+    }
+    for x in old {
+        if x == "" { continue }
+        if failed.contains(x) { r.lost.push(x.clone()) } else { let _ = floor.insert(x.clone()) }
+    }
+    r.lost.sort()
+    for x in floor.items_view() { r.floor.push(x.clone()) }
+    r.floor.sort()
+    r
+}
+
+/// The sets with the most failures.
+fn worst(done: Vec<Batch>) -> str {
+    let list: Vec<Batch> = [b.clone() for b in done if b.bad() > 0]
+    list.sort_by { a, b => b.bad().cmp(a.bad()) }
+    std.text.join([ "${b.name} ${b.bad()}/${b.tests.len()}" for b in list[..std.num.min(list.len(), 25)]], ", ")
+}
+
+/// What the process that runs a set has said so far. It prints `> name` before each test, then `+`, or `- why`.
+struct Heard { line: std.bytes.Bytes = std.bytes.Bytes.new(), now: str = "", tests: Vec<(str, str)> = [] }
+
+fn Heard.take(mut h: Heard, b: [u8]) {
+    for c in b {
+        if c != '\n' {
+            if c != '\r' { h.line.push_byte(c) }
+            continue
+        }
+        let s = std.sys.decode_utf8_lossy(std.bytes.Bytes.into_vec(std.mem.replace(mut h.line, std.bytes.Bytes.new())))
+        if s.starts_with("> ") { h.now = salt.own(s[2..]) } else if h.now != "" && (s.starts_with("+") || s.starts_with("- ")) {
+            h.tests.push((std.mem.replace(mut h.now, ""), if s.starts_with("+") { "" } else { salt.own(s[2..]) }))
+        }
+    }
+}
+
+/// How a process ended, for the test that it was at.
+enum End { Hung, Exit(str) }
+
+/// Runs a set, starting again after each crash.
+fn run_set(kind: str, root: str, b: Batch, limit: u64) -> Batch needs { std.sys.Process } {
+    let out = Batch { name: b.name.clone() }
+    let left: Vec<str> = [t.0.clone() for t in b.tests]
+    while left.len() > 0 {
+        let h = Heard {}
+        let end: Result<End, std.sys.IoError> = try { one_process(kind, root, b.name, left, limit, mut h)? }
+        for t in h.tests { out.tests.push(t.clone()) }
+        let why: str = match end { .Ok(.Hung) => "HANG", .Ok(.Exit(s)) => s.clone(), .Err(e) => "$e" }
+        let seen: Set<str> = Set.new()
+        for t in out.tests { let _ = seen.insert(t.0.clone()) }
+        if h.now != "" {
+            let _ = seen.insert(h.now.clone())
+            out.tests.push((h.now.clone(), if why == "HANG" { why.clone() } else { "CRASH $why" }))
+        }
+        left = [t.clone() for t in left if !seen.contains(t)]
+        if h.now == "" {
+            // It came to the end. What it did not mention is not there, or it never started.
+            for t in left { out.tests.push((t.clone(), "did not run: ${if why == "exit 0" { "not in the catalog" } else { why }}")) }
+            break
+        }
+    }
+    out
+}
+
+fn one_process(kind: str, root: str, set: str, tests: Vec<str>, limit: u64, mut h: Heard) -> End needs { std.sys.Process } fails { std.sys.IoError } {
+    let cmd = std.sys.command(if std.os.target() is .Windows { "build/suite.exe" } else { "build/suite" })
+    for a in ["set", kind.clone(), root.clone(), set.clone()] { std.sys.arg(mut cmd, a.clone()) }
+    let c = std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped())?
+    let r: Result<bool, std.sys.IoError> = try {
+        let names: [u8] = std.text.join(tests, "\n")
+        c.write_all(names)?
+        c.close_stdin()
+        let buf = std.bytes.Bytes.new()
+        while c.read_stdout_within(mut buf, limit)? > 0 {
+            h.take(buf.view_of())
+            buf.clear()
+        }
+        true
+    }
+    if r is .Err(e) {
+        c.abort()
+        if e.kind is .TimedOut { return .Hung }
+        fail e
+    }
+    let o = c.close()?
+    for line in o.stderr.lines() { if salt.trim_ws(line) != "" { return .Exit(salt.own(line)) } }
+    .Exit(match o.status { .Code { code } => "exit $code", x => "$x" })
+}
+
+fn shortened(s: str, n: u64) -> str { if s.len() <= n { s.clone() } else { salt.own(s[..s.floor_char_boundary(n)]) } }
+
+/// A number that is not negative with this many digits after the point.
+fn fixed(d: f64, digits: u64) -> str {
+    let scale: u64 = 1
+    for _ in 0..digits { scale *= 10 }
+    let n = (d * scale.to_f64() + 0.5).to_u64()
+    let rest = "${n % scale}"
+    while rest.len() < digits { rest = "0$rest" }
+    "${n / scale}.$rest"
+}
+
+test "what a process says" {
+    let h = Heard {}
+    let first: [u8] = "> a\r\n+\r\n> b\n- not "
+    h.take(first)
+    assert h.now == "b"
+    let rest: [u8] = "right\nnoise\n> c\n"
+    h.take(rest)
+    assert h.tests == [("a", ""), ("b", "not right")]
+    // It ended here, in the middle of a test.
+    assert h.now == "c"
+}
+
+test "the tests to run" {
+    let golden = "op-a\tt1\tpass\nop-a\tt2\tfail\nfn-b\tt1\tpass\nop-a\tx3\tpass\n"
+    let all = wanted(golden, Plan {})
+    assert all.len() == 2 && all[0].name == "op-a" && all[0].tests.len() == 2 && all[1].name == "fn-b"
+    let some = wanted(golden, Plan { sets: ["op-*"], only: "t*" })
+    assert some.len() == 1 && some[0].tests == [("t1", "")]
+}
+
+test "the floor" {
+    let done: Vec<Batch> = [Batch { name: "s", tests: [("a", ""), ("b", "bad"), ("c", "")] }]
+    let r = tally(done, ["s\ta", "s\tb", "other\tx", ""])
+    assert r.passed == 2 && r.total == 3
+    assert r.fails == "s\tb\tbad\n"
+    assert r.lost == ["s\tb"]
+    // Tests that were not run stay in it.
+    assert r.floor == ["other\tx", "s\ta", "s\tc"]
+    assert worst(done) == "s 1/3"
+}
+
+test "the command line of the suites" {
+    assert read_plan(["qt3", "fn-*", "--limit", "5", "--save"]) is .Some(p) && p.qt3 && p.limit == 5 && p.save && p.sets == ["fn-*"]
+    assert read_plan(["xslt", "--jobs"]) is .None
+    assert read_plan(["xslt", "--jobs", "none"]) is .None
+    assert read_plan(["xslt", "--what"]) is .None
+}
+
+test "numbers for people" {
+    assert fixed(99.996, 2) == "100.00"
+    assert fixed(7.04, 1) == "7.0"
+    assert fixed(0.05, 2) == "0.05"
+}

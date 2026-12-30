@@ -1,4 +1,4 @@
 Workspace {
-    members: ["salt", "files", "cli", "suite"]
+    members: ["salt", "files", "cli", "suite", "tools/stack"]
     toolchain: "0.0.28"
 }

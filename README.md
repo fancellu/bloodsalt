@@ -48,7 +48,7 @@ The tests that fail are listed in `suite/out/xslt-fails.tsv` and `qt3-fails.tsv`
 
 ## Building
 
-You need Blood 0.0.28 with what it needs itself (Clang 16 or later), and Python 3 for the tools.
+You need Blood 0.0.28 with what it needs itself (Clang 16 or later), and Python 3 for some of the tools.
 
 ```sh
 sh tools/build.sh          # build/bloodsalt, or build/bloodsalt.exe

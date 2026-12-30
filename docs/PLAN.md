@@ -96,7 +96,8 @@ and exact `FORX0002` errors. We write a backtracking matcher.
 | `cli/` | `bloodsalt`, with Saxon's `Transform` options (`-s: -xsl: -o: -it: name=value`) |
 | `suite/` | the W3C driver: reads the catalogs with our own parser and checks assertions with our own XPath |
 | `suite/golden/` | Saxon-HE 13.1's result for each test |
-| `tools/suite.py` | runs `suite` in parallel, survives crashes and hangs, compares with golden |
+| `suite/run.blood` | runs test sets in parallel processes, survives crashes and hangs, compares with golden |
+| `tools/stack` | a small program that gives the Windows programs a bigger stack |
 
 ## Milestones
 

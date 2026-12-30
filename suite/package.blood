@@ -3,4 +3,6 @@ Package {
     src: "."
     entry: "suite.main"
     deps: [Dep { name: "salt" }, Dep { name: "files" }]
+    // Only to ask for the working directory.
+    ffi: Ffi { symbols: ["getcwd"] }
 }

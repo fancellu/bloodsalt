@@ -8,7 +8,8 @@ how it is built and why. This file is about working on it, and what we learned t
 ```sh
 sh tools/dev.sh                      # build, both W3C suites, unit tests, command line program: about 15 s
 sh tools/dev.sh --save               # the same, and raise the floor
-python tools/suite.py xslt --fails   # what fails, with the reason (also in suite/out/xslt-fails.tsv)
+build/suite xslt --fails             # what fails, with the reason (also in suite/out/xslt-fails.tsv)
+build/suite qt3 'fn-*' -t '*round*'  # some sets, some tests; build/suite alone lists the options
 python tools/show.py match-266       # a W3C test with its stylesheet
 python tools/differential.py -v      # the command line program against Saxon: about 12 s
 build/bloodsalt -xpath:'1 + 1'       # try something; in double quotes the shell takes $names away
@@ -92,7 +93,7 @@ Within XSLT: `xsl_load` reads modules, `xsl_decl` settles declarations and packa
 * **Closures that capture cannot be stored**, so an evaluator made of closures is out. A `Copy` enum of operations in one
   `Vec` is what works, at about 5 ns for each.
 * **Tail calls are not promised.** We have our own: a pending call that the caller's loop makes.
-* **The main stack is 8 MB on Windows** and nothing in the language changes that. `tools/stack.py` changes the header of
+* **The main stack is 8 MB on Windows** and nothing in the language changes that. `tools/stack` changes the header of
   the finished program. The limit `MAX_DEPTH` is set for the 1 GB that it gives. Unit tests run with the small stack, so
   recursion in them must stay shallow.
 * **`std.sys.argv_command` throws standard output away.** `std.sys.command` with `std.sys.arg` captures it.
