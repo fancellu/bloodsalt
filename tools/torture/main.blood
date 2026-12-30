@@ -2,6 +2,8 @@
 /// to come to an end, with a result or with an error. A crash, a hang, or something else than what was wanted fails.
 ///
 /// Each case is a process of its own, as in real life. Start it in the root of the repository, after `tools/build.sh`.
+///
+/// `--saxon JAR` does the same to Saxon-HE, to see how it fares. `--java OPTION`, once for each, is for its JVM.
 namespace torture
 
 const SECOND: u64 = 1_000_000_000
@@ -48,23 +50,83 @@ struct Case {
     tree: bool = false
 }
 
+/// What is to be done.
+struct Plan { words: Vec<str> = [], jar: str = "", java: Vec<str> = [] }
+
+fn read_plan(args: Vec<str>) -> Option<Plan> {
+    let p = Plan {}
+    let i: u64 = 0
+    while i < args.len() {
+        let a = args[i].clone()
+        i += 1
+        if a != "--saxon" && a != "--java" {
+            if a.starts_with("--") { return .None }
+            p.words.push(a)
+            continue
+        }
+        if i == args.len() { return .None }
+        if a == "--saxon" { p.jar = args[i].clone() } else { p.java.push(args[i].clone()) }
+        i += 1
+    }
+    if p.jar == "" && p.java.len() > 0 { .None } else { .Some(p) }
+}
+
+/// How to start Saxon: the JVM and what comes before the arguments.
+fn saxon(p: Plan) -> Vec<str> needs { std.sys.Process } fails { std.sys.IoError } {
+    // The `java` in the path of Windows can be a small launcher. A timeout would end that, and the JVM behind it would run on.
+    let ask = std.sys.command("java")
+    for a in ["-XshowSettings:properties", "-version"] { std.sys.arg(mut ask, a.clone()) }
+    let said = std.sys.Process.run(ask) catch {
+        std.sys.Nonzero { output } => output,
+        _ => ?,
+    }
+    let java: str = "java"
+    for l in said.stderr.lines() {
+        let line = own(std.text.trim(l))
+        if line.starts_with("java.home = ") { java = "${line[12..]}/bin/java" }
+    }
+    let jar = p.jar.replace("\\", "/")
+    let sep: str = if std.os.target() is .Windows { ";" } else { ":" }
+    // The jars that it needs are in `lib` next to it.
+    let out: Vec<str> = [java, "-Xmx4g"]
+    for o in p.java { out.push(o.clone()) }
+    for a in ["-cp", "$jar$sep${(try std.path.parent(jar)).ok() ?? "."}/lib/*", "net.sf.saxon.Transform"] { out.push(a.clone()) }
+    out
+}
+
 pub fn main() -> u8 {
     provide { std.sys.Host, std.tasks.PoolTasks } {
-        let words = std.os.args()
+        let .Some(plan) = read_plan(std.os.args()) else {
+            std.sys.Stdio.eprintln("torture [WORDS] [--saxon JAR [--java OPTION]...]")
+            return 2
+        }
+        let words = plan.words.clone()
         try {
+            if plan.jar != "" && !std.sys.Fs.exists(plan.jar)? {
+                std.sys.Stdio.eprintln("there is no ${plan.jar}")
+                return 2
+            }
+            let other: Vec<str> = if plan.jar == "" { [] } else { saxon(plan)? }
             let text = std.sys.Fs.read_text("tools/torture/cases.txt")?
             let cases: Vec<Case> = [c.clone() for c in read(text) if words.len() == 0 || words.all { w => c.name.contains(w) }]
             std.sys.Fs.make_dir_all("build/torture")?
             std.sys.write_text("build/torture/deep.xml", "${times("<a>", MANY)}${times("</a>", MANY)}")?
             let from = std.sys.Clock.wall().ns
-            let said: Vec<str> = std.tasks.for_n_bounded(cases.len(), JOBS) { i => attempt(cases[i], i) }
+            let said: Vec<str> = std.tasks.for_n_bounded(cases.len(), JOBS) { i => attempt(cases[i], i, other) }
             let bad: u64 = 0
+            let hung: u64 = 0
             for i in 0..cases.len() {
                 if said[i] == "" { continue }
                 bad += 1
+                if said[i].starts_with("HANG") { hung += 1 }
                 std.sys.Stdio.write_out("${cases[i].name}\n    ${said[i]}\n    build/torture/$i.xsl\n")?
             }
-            std.sys.Stdio.write_out("${cases.len()} cases, $bad bad, ${(std.sys.Clock.wall().ns - from) / 1_000_000_000} s\n")?
+            let seconds = (std.sys.Clock.wall().ns - from) / 1_000_000_000
+            if other.len() > 0 {
+                std.sys.Stdio.write_out("${cases.len()} cases: ${cases.len() - bad} ended properly, ${bad - hung} crashed, $hung took more than $LIMIT s. $seconds s\n")?
+                return 0
+            }
+            std.sys.Stdio.write_out("${cases.len()} cases, $bad bad, $seconds s\n")?
             if bad > 0 || cases.len() == 0 { 1 } else { 0 }
         } catch {
             std.sys.IoError { path, .. } => {
@@ -76,12 +138,14 @@ pub fn main() -> u8 {
     }
 }
 
-/// Runs one case. The answer is what is wrong with it, or nothing.
-fn attempt(c: Case, i: u64) -> str needs { std.sys.Fs, std.sys.Process } {
+/// Runs one case, with Bloodsalt or with `other`. The answer is what is wrong with it, or nothing.
+fn attempt(c: Case, i: u64, other: Vec<str>) -> str needs { std.sys.Fs, std.sys.Process } {
     let file = "build/torture/$i.xsl"
+    let ours: str = if std.os.target() is .Windows { "build/bloodsalt.exe" } else { "build/bloodsalt" }
     let r: Result<std.sys.Output, std.sys.IoError> = try {
         std.sys.write_text(file, c.sheet)?
-        let cmd = std.sys.command(if std.os.target() is .Windows { "build/bloodsalt.exe" } else { "build/bloodsalt" })
+        let cmd = std.sys.command(if other.len() > 0 { other[0].clone() } else { ours })
+        for k in 1..other.len() { std.sys.arg(mut cmd, other[k].clone()) }
         std.sys.arg(mut cmd, "-xsl:$file")
         std.sys.arg(mut cmd, if c.tree { "-s:build/torture/deep.xml" } else { "-it" })
         std.sys.arg(mut cmd, "-o:build/torture/$i.out")
@@ -92,9 +156,23 @@ fn attempt(c: Case, i: u64) -> str needs { std.sys.Fs, std.sys.Process } {
         }
     }
     match r {
-        .Ok(o) => judge(c.want, o.status is .Code { code: 0 }, o.status is .Code { code: 1 }, o.stderr),
+        .Ok(o) => {
+            let ok = o.status is .Code { code: 0 }
+            if other.len() > 0 { judge_java(ok, o.stderr) } else { judge(c.want, ok, o.status is .Code { code: 1 }, o.stderr) }
+        },
         .Err(e) => if e.kind is .TimedOut { "HANG: more than $LIMIT s" } else { "$e" },
     }
+}
+
+/// The same for Saxon. It has codes of its own, so any error will do. A stack trace is no message but an accident.
+fn judge_java(ok: bool, said: str) -> str {
+    if ok { return "" }
+    let lines = said.lines()
+    for i in 0..lines.len() {
+        if !lines[i].starts_with("\tat ") { continue }
+        return "CRASH: ${if i > 0 { lines[i - 1] } else { lines[i] }}"
+    }
+    if said == "" { "CRASH: without a word" } else { "" }
 }
 
 /// What is wrong with an answer, or nothing. `ok` and `failed` are the two proper ways to end.
@@ -209,4 +287,18 @@ test "reading the cases" {
     assert c[2].sheet.contains("[[[1 + f:g(1)]]]")
     assert c[3].sheet.contains("\"${times("(", FEW)}1)") && c[4].sheet.contains(times("(", MANY))
     assert c[5].sheet.contains("1 to 300,") && c[6].name == "[value] count(1 to N, 1) (200000)"
+}
+
+test "judging Saxon" {
+    assert judge_java(true, "Warning: x") == ""
+    assert judge_java(false, "Error at char 1\n  Too many nested function calls\n") == ""
+    assert judge_java(false, "Exception in thread \"main\" java.lang.StackOverflowError\n\tat a.b(c.java:1)\n\tat d") == "CRASH: Exception in thread \"main\" java.lang.StackOverflowError"
+    assert judge_java(false, "") == "CRASH: without a word"
+}
+
+test "reading the plan" {
+    assert read_plan(["nest", "--saxon", "a.jar", "--java", "-Xss1g"]) is .Some(p) && p.words == ["nest"] && p.jar == "a.jar" && p.java == ["-Xss1g"]
+    assert read_plan(["--saxon"]) is .None
+    assert read_plan(["--java", "-Xss1g"]) is .None
+    assert read_plan(["--what"]) is .None
 }

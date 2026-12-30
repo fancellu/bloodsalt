@@ -33,6 +33,19 @@ with an error. A crash or a hang fails, and so does another error than the one t
 [`tools/torture/cases.txt`](../tools/torture/cases.txt), one in a line, so a new one is quickly added. What it runs stays in
 `build/torture/`. It takes up to 6 GB of memory for a moment.
 
+To see how Saxon-HE fares with the same:
+
+```sh
+blood run torture.main -- --saxon ../saxon-he/work/bin/saxon-he-13.1.jar
+blood run torture.main -- --saxon ../saxon-he/work/bin/saxon-he-13.1.jar --java -Xss1g nest
+```
+
+The jars that Saxon needs have to be in `lib` next to its own, as in the download. `--java` passes an option to the JVM; `-Xss1g` gives
+it as much stack as Bloodsalt has. Saxon has error codes of its own, so any error counts as a proper end, and only a stack
+trace or more than 20 seconds do not. The cases were collected until Bloodsalt passed them all, so this is no contest. With Java
+25 and its own settings, Saxon-HE 13.1 ends about 208 of 261 properly, in 70 seconds. Most of the others are 200,000 things in one another. Some
+of those that take too long are loops that rightly never end. Six JVMs at a time may take 4 GB each.
+
 ## Comparing with Saxon: `differential.py`
 
 The stylesheets are the samples of SaxonC and Saxon, with the documents next to them, and DocBook from the W3C suite. Both
