@@ -64,6 +64,10 @@ every file.
   nothing, but what it took over itself.
 * **Traps kill the process.** Arithmetic on values from outside needs `checked_*`, and a slice of a string must start and
   end between characters.
+* **Values are 32 bytes and slow to move.** An `Option<Item>` or a `Result` with one goes through memory several times, which
+  took 60 ns for one addition. What runs millions of times keeps small integers in registers (`small_int`), uses a variable
+  where it lies (`ready_arg`), and only falls back on `Item`. Look at `blood build --emit ir`, and measure: two of our three
+  guesses about what was slow were wrong.
 * **No quadratic surprises.** `base_uri`, `root_of` and `path_of` walk up the tree. Calling one for each node made the
   identity transform quadratic in depth once.
 

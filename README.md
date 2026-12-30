@@ -48,14 +48,15 @@ namespace declarations. Where both fail, 14 of 107 errors have another code.
 
 ### Java against Blood
 
-<img src="docs/speed.png" width="100%" alt="Seconds for Bloodsalt, for Saxon-HE as a command, and for Saxon-HE in a warm JVM. xsl:number: 0.09 s, 1.33 s, 0.64 s. path() of nodes: 0.09 s, 0.82 s, 0.18 s. group and add up: 0.11 s, 0.84 s, 0.13 s. regular expressions: 0.13 s, 0.88 s, 0.22 s. accumulator: 0.13 s, 0.86 s, 0.17 s. xsl:iterate and maps: 0.16 s, 1.10 s, 0.22 s. keys: 0.13 s, 0.81 s, 0.14 s. xsl:merge: 0.15 s, 0.92 s, 0.16 s. copy and indent: 0.15 s, 0.77 s, 0.15 s. copy with templates: 0.16 s, 0.77 s, 0.19 s. sort: 0.20 s, 0.90 s, 0.20 s. recursive function: 0.24 s, 0.95 s, 0.13 s. 18 million comparisons: 1.09 s, 2.10 s, 1.46 s. five lines, no data: 0.011 s, 0.52 s, 0.001 s.">
+<img src="docs/speed.png" width="100%" alt="Seconds for Bloodsalt, for Saxon-HE as a command, and for Saxon-HE in a warm JVM. xsl:number: 0.09 s, 1.31 s, 0.61 s. path() of nodes: 0.09 s, 0.80 s, 0.18 s. group and add up: 0.12 s, 0.84 s, 0.13 s. recursive function: 0.14 s, 0.95 s, 0.15 s. accumulator: 0.13 s, 0.86 s, 0.18 s. xsl:iterate and maps: 0.16 s, 1.11 s, 0.22 s. regular expressions: 0.13 s, 0.86 s, 0.18 s. keys: 0.13 s, 0.82 s, 0.13 s. xsl:merge: 0.15 s, 0.92 s, 0.16 s. copy and indent: 0.15 s, 0.77 s, 0.16 s. copy with templates: 0.16 s, 0.76 s, 0.18 s. sort: 0.19 s, 0.90 s, 0.19 s. 18 million comparisons: 1.11 s, 2.09 s, 1.47 s. five lines, no data: 0.011 s, 0.52 s, 0.001 s.">
 
 Each time is for the whole job: read the files, compile the stylesheet, transform, and write the result. Both write the same.
 
 * **As a command**, Bloodsalt is 2 to 15 times as fast. Most of that is the start of the JVM: with next to nothing to do,
   Saxon takes half a second and Bloodsalt a hundredth.
-* **In a JVM that keeps running**, Saxon is about even: sometimes slower, sometimes faster, and much faster for many tiny
-  jobs, which a new process can never beat.
+* **In a JVM that keeps running**, Saxon is about even. It is ahead where a stylesheet only calculates, as the JVM turns
+  that into machine code (`f:fib(30)` takes 0.16 against 0.28 seconds), and for many tiny jobs, which a new process can never
+  beat.
 * **Memory:** 100 to 180 MB against 280 to 1,130 MB. The JVM takes more than it needs when there is plenty.
 
 Measured on a Ryzen 9 7950X with 64 GB, Windows 11 and Java 25, in December 2026. `python tools/benchmark.py` does it again:

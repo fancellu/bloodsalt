@@ -328,8 +328,14 @@ pub fn World.eval(mut w: World, e: u32) needs { Outside } fails { Err } {
         .Filter { e, p } => w.eval_filter(e, p)?,
         .Fn { f, at, n, sc } => w.eval_fn(f, at, n, sc)?,
         .Convert { e, ty, role } => {
+            let whole = w.takes_int(ty)
+            if whole && w.ops[e] is .Arith { .. } && w.small_int(e, DEEP) is .Some(v) {
+                w.st.push(int(v))
+                return
+            }
             let base = w.st.len()
             w.eval(e)?
+            if whole && w.st.len() == base + 1 && w.st[base] is .Int { .. } { return }
             w.convert(base, ty, role)?
         },
         .If { c, t, e } => { if w.holds(c)? { w.eval(t)? } else { w.eval(e)? } },
@@ -338,6 +344,11 @@ pub fn World.eval(mut w: World, e: u32) needs { Outside } fails { Err } {
             w.st.push(.Bool(r))
         },
         .Call { f, at, n, tail } => w.eval_call(f, at, n, tail)?,
+        .Arith { v1: true, .. } => w.eval_more(op)?,
+        .Arith { op: o, a, b, .. } => {
+            if w.small_int(e, DEEP) is .Some(v) { w.st.push(int(v)) } else if w.sum(o, a, b)? is .Some(x) { w.st.push(x) }
+        },
+        .Value { op, a, b, sc } => { if w.value_holds(op, a, b, sc)? is .Some(r) { w.st.push(.Bool(r)) } },
         .Let { slot, e, body } => {
             let mark = w.vs.len()
             let base = w.st.len()
@@ -398,16 +409,6 @@ fn World.eval_more(mut w: World, op: Op) needs { Outside } fails { Err } {
             let base = w.st.len()
             w.eval(e)?
             w.sort_nodes(base)
-        },
-        .Value { op, a, b, sc } => {
-            let base = w.st.len()
-            let x = w.operand(a)?
-            let y = w.operand(b)?
-            w.st.truncate(base)
-            if x is .Some(p) && y is .Some(q) {
-                let r = w.compare(op, w.typed(p), w.typed(q), w.scs[sc].coll)?
-                w.st.push(.Bool(r))
-            }
         },
         .Is { a, b } => {
             if w.two_nodes(a, b)? is .Some(r) { w.st.push(.Bool(order_key(r.0) == order_key(r.1))) }
@@ -799,6 +800,8 @@ fn World.two_nodes(mut w: World, a: u32, b: u32) -> Option<(Item, Item)> needs {
 
 /// Evaluates an operand that must be one atomic value or nothing.
 pub fn World.operand(mut w: World, e: u32) -> Option<Item> needs { Outside } fails { Err } {
+    if w.ready(e) is .Some(x) { return .Some(x) }
+    if w.ops[e] is .Arith { op, a, b, v1 } && !v1 { return w.sum(op, a, b)? }
     let base = w.st.len()
     w.eval(e)?
     if w.st.len() == base { return .None }
@@ -810,6 +813,118 @@ pub fn World.operand(mut w: World, e: u32) -> Option<Item> needs { Outside } fai
     w.st.truncate(base)
     .Some(x)
 }
+
+/// The value of an expression that is one atomic value already: a literal, a variable, or the context item. Most operands
+/// are, and they need not go over the stack.
+fn World.ready(w: World, e: u32) -> Option<Item> {
+    let x = match w.ops[e] {
+        .Lit(x) => x,
+        .Local(s) => {
+            let v = w.loc[w.fp + s.to_u64()]
+            if v.n != 1 { return .None }
+            w.val_at(v, 0)
+        },
+        .Ctx => {
+            if !w.cx.has { return .None }
+            w.cx.it
+        },
+        _ => { return .None },
+    }
+    match x { .Node(_) | .Ns { .. } | .Map(_) | .Arr(_) | .Fun(_) | .Range { .. } => .None, _ => .Some(x) }
+}
+
+/// The value of an expression that is a small xs:integer, and can be worked out from literals, variables and the context
+/// item alone. An `Item` is 32 bytes, and copying it from place to place takes longer than adding two numbers: these stay
+/// in registers. The answer is nothing when it is anything else, or too big, and nothing has happened then. `deep` keeps
+/// long sums from being looked through again and again.
+fn World.small_int(w: World, e: u32, deep: u32) -> Option<i64> {
+    match w.ops[e] {
+        .Lit(x) => if x is .Int { v, .. } { .Some(v) } else { .None },
+        .Local(s) => {
+            let v = w.loc[w.fp + s.to_u64()]
+            if v.n != 1 { return .None }
+            if v.at >= HEAP { if w.heap[v.at - HEAP] is .Int { v: i, .. } { .Some(i) } else { .None } } else if w.vs[v.at] is .Int { v: i, .. } { .Some(i) } else { .None }
+        },
+        .Ctx => if w.cx.has && w.cx.it is .Int { v, .. } { .Some(v) } else { .None },
+        .Arith { op, a, b, v1: false } => {
+            if deep == 0 { return .None }
+            let i = w.small_int(a, deep - 1)?
+            let j = w.small_int(b, deep - 1)?
+            match op {
+                .Add => (try i.checked_add(j)).ok(),
+                .Sub => (try i.checked_sub(j)).ok(),
+                .Mul => (try i.checked_mul(j)).ok(),
+                .Idiv | .Mod => if j > 0 { .Some(if op == .Idiv { i / j } else { i % j }) } else { .None },
+                .Div => .None,
+            }
+        },
+        _ => .None,
+    }
+}
+
+/// How deep [[World.small_int]] looks.
+const DEEP: u32 = 6
+
+/// Compares two of them.
+fn World.small_holds(w: World, op: Cmp, a: u32, b: u32) -> Option<bool> {
+    let i = w.small_int(a, DEEP)?
+    let j = w.small_int(b, DEEP)?
+    .Some(int_holds(op, i, j))
+}
+
+/// `a op b`, where an empty side makes it empty.
+fn World.sum(mut w: World, op: Arith, a: u32, b: u32) -> Option<Item> needs { Outside } fails { Err } {
+    let x = w.operand(a)?
+    let y = w.operand(b)?
+    let .Some(p) = x else { return .None }
+    let .Some(q) = y else { return .None }
+    .Some(w.arith(op, p, q, false)?)
+}
+
+/// `a op b` for single values, as `lt` does it.
+fn World.value_holds(mut w: World, op: Cmp, a: u32, b: u32, sc: u32) -> Option<bool> needs { Outside } fails { Err } {
+    if w.small_holds(op, a, b) is .Some(r) { return .Some(r) }
+    let x = w.operand(a)?
+    let y = w.operand(b)?
+    let .Some(p) = x else { return .None }
+    let .Some(q) = y else { return .None }
+    .Some(w.compare(op, w.typed(p), w.typed(q), w.scs[sc].coll)?)
+}
+
+fn int_holds(op: Cmp, i: i64, j: i64) -> bool { match op { .Eq => i == j, .Ne => i != j, .Lt => i < j, .Le => i <= j, .Gt => i > j, .Ge => i >= j } }
+
+/// Is this a type that takes one xs:integer as it is? One of a derived type such as xs:byte stays what it is.
+fn World.takes_int(w: World, ty: u32) -> bool {
+    let s = w.stys[ty]
+    !(s.occ is .Zero) && w.itys[s.it] is .Atom(.Int)
+}
+
+/// Is a variable one small integer?
+fn World.holds_int(w: World, v: Val) -> bool {
+    v.n == 1 && if v.at >= HEAP { w.heap[v.at - HEAP] is .Int { .. } } else { w.vs[v.at] is .Int { .. } }
+}
+
+/// An argument that needs no evaluation. A variable of the caller is used where it lies: it is there until the call is over.
+fn World.ready_arg(mut w: World, k: u32) -> Option<Val> {
+    match w.ops[k] {
+        .Local(s) => .Some(w.loc[w.fp + s.to_u64()]),
+        .Convert { e, ty, .. } => {
+            if !w.takes_int(ty) { return .None }
+            if w.ops[e] is .Local(s) {
+                let v = w.loc[w.fp + s.to_u64()]
+                return if w.holds_int(v) { .Some(v) } else { .None }
+            }
+            if !(w.ops[e] is .Arith { .. }) { return .None }
+            let i = w.small_int(e, DEEP)?
+            w.vs.push(int(i))
+            .Some(Val { at: (w.vs.len() - 1).to_u32(), n: 1 })
+        },
+        _ => .None,
+    }
+}
+
+/// Does an expression give at most one atomic value, as can be seen at once?
+fn World.is_single(w: World, e: u32) -> bool { w.ops[e] is .Arith { v1: false, .. } || w.ready(e) is .Some(_) }
 
 /// The same with the XPath 1.0 rule: the first of several.
 fn World.operand_v(mut w: World, e: u32, v1: bool) -> Option<Item> needs { Outside } fails { Err } {
@@ -953,6 +1068,7 @@ pub fn World.holds(mut w: World, e: u32) -> bool needs { Outside } fails { Err }
         .And { a, b } => w.holds(a)? && w.holds(b)?,
         .Or { a, b } => w.holds(a)? || w.holds(b)?,
         .General { op, a, b, sc, v1 } => w.general(op, a, b, sc, v1)?,
+        .Value { op, a, b, sc } => w.value_holds(op, a, b, sc)? ?? false,
         .Some { slot, e, body } => w.quantified(slot, e, body, true)?,
         .Every { slot, e, body } => w.quantified(slot, e, body, false)?,
         _ => {
@@ -1077,6 +1193,13 @@ fn World.in_big_range(mut w: World, op: Cmp, e: u32, lo: u32, hi: u32) -> bool n
 }
 
 fn World.general(mut w: World, op: Cmp, a: u32, b: u32, sc: u32, v1: bool) -> bool needs { Outside } fails { Err } {
+    if !v1 && w.small_holds(op, a, b) is .Some(r) { return r }
+    if !v1 && w.is_single(a) && w.is_single(b) {
+        let .Some(p) = w.operand(a)? else { return false }
+        let .Some(q) = w.operand(b)? else { return false }
+        w.cmp_nsm = w.scs[sc].nsm
+        return w.compare_loose(op, p, q, w.scs[sc].coll)?
+    }
     let base = w.st.len()
     if !v1 {
         // A range of integers beyond 64 bits is only looked at from its ends.
@@ -1407,10 +1530,12 @@ fn World.eval_call(mut w: World, f: u32, at: u32, n: u32, tail: bool) needs { Ou
     let vs0 = w.vs.len()
     let lb = w.loc.len()
     for i in 0..n {
-        let base = w.st.len()
         let k = w.kids[at + i]
-        w.eval(k)?
-        let v = w.to_vars(base)
+        let v: Val = if w.ready_arg(k) is .Some(v) { v } else {
+            let base = w.st.len()
+            w.eval(k)?
+            w.to_vars(base)
+        }
         // The arguments of the new frame go above the current one.
         w.args.push(v)
     }
