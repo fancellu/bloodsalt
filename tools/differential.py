@@ -82,7 +82,7 @@ def main():
     sys.stdout.reconfigure(encoding="utf-8")
     todo = [c for c in cases() if a.text in c[0]]
     counts = {}
-    with ThreadPoolExecutor(10) as pool:
+    with ThreadPoolExecutor(16) as pool:
         for name, what, detail in pool.map(compare, todo):
             counts[what] = counts.get(what, 0) + 1
             if not what.startswith("same"):

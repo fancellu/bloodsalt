@@ -231,12 +231,6 @@ fn package_id(uri: str) -> (str, str) needs { salt.Outside } {
     (attr(w, r, "name") ?? "", attr(w, r, "package-version") ?? "1")
 }
 
-/// Text without the whitespace around tags.
-fn no_gaps(s: str) -> str {
-    let t = salt.collapse_ws(s)
-    t.replace("> ", ">").replace(" <", "<")
-}
-
 /// Checks an assertion of this suite; the ones it shares with QT3 are in [[check]].
 fn check_xslt(cat: salt.World, n: u32, dir: str, set_uri: str, mut w: salt.World, o: Outcome) -> str needs { salt.Outside } {
     let what: str = cat.local(cat.nodes[n].name).to_owned()
@@ -306,10 +300,7 @@ fn check_xslt(cat: salt.World, n: u32, dir: str, set_uri: str, mut w: salt.World
                 .None => text_of(cat, n),
             }
             let got: str = match o.text { .Some(s) => s.clone(), .None => { let p = w.main_props(); w.write(o.val, p) ?? "" } }
-            let m = attr(cat, n, "method") ?? "xml"
-            if got == want || salt.collapse_ws(got) == salt.collapse_ws(want) { return "" }
-            if m == "html" && no_gaps(got) == no_gaps(want) { return "" }
-            if m == "xml" || m == "xhtml" { if same_xml(got, want, true) { return "" } }
+            if salt.own(salt.trim_ws(got)) == salt.own(salt.trim_ws(want)) { return "" }
             return "serialized ${salt.show_short(got)} is not ${salt.show_short(want)}"
         },
         "serialization-matches" => {
@@ -326,7 +317,9 @@ fn check_xslt(cat: salt.World, n: u32, dir: str, set_uri: str, mut w: salt.World
                 got.push(" ${w.string_fn(x) ?? ""}")
             }
             let want = text_of(cat, n)
-            return if salt.collapse_ws(got) == salt.collapse_ws(want) { "" } else { "string ${salt.show_short(got)} is not ${salt.show_short(want)}" }
+            // Spaces do not count unless the test says so.
+            let same = if attr(cat, n, "normalize-space") is .Some("false" | "0") { got == " $want" } else { salt.collapse_ws(got) == salt.collapse_ws(want) }
+            return if same { "" } else { "string ${salt.show_short(got)} is not ${salt.show_short(want)}" }
         },
         "assert-xml" => {
             let want: str = match attr(cat, n, "file") {
@@ -334,7 +327,7 @@ fn check_xslt(cat: salt.World, n: u32, dir: str, set_uri: str, mut w: salt.World
                 .None => text_of(cat, n),
             }
             let got = result_text(mut w, Outcome { val: o.val }) catch { salt.Err { code, msg, .. } => { return "$code $msg" } }
-            if same_xml(got, want, false) || same_xml_spaced(got, want) || same_xml(salt.own(salt.trim_ws(got)), salt.own(salt.trim_ws(want)), false) { return "" }
+            if same_xml(got, want) || same_xml_spaced(got, want) || same_xml(salt.own(salt.trim_ws(got)), salt.own(salt.trim_ws(want))) { return "" }
             return "XML ${salt.show_short(got)} is not ${salt.show_short(want)}"
         },
         _ => return check(cat, n, dir, mut w, mut c, o),

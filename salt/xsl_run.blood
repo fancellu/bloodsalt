@@ -168,9 +168,10 @@ fn World.bare_elem(mut w: World, n: u32, extra: u32) {
     w.start_elem(x.name, x.pfx, m, false)
     let k = w.bs.len() - 1
     w.bs[k].starting = false
+    let below = w.passed_on(n, extra)
     let i = n + 1
     while i < x.end {
-        if w.nodes[i].kind is .Elem { w.bare_elem(i, extra) } else { w.copy_node(i, false) }
+        if w.nodes[i].kind is .Elem { w.bare_elem(i, below) } else { w.copy_node(i, false) }
         i = w.nodes[i].end
     }
     w.end_node()

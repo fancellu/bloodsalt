@@ -381,6 +381,8 @@ pub struct World {
     pub language: str = "en"
     /// Expand `xi:include` in documents.
     pub xinclude: bool = false
+    pub xi_files: u64 = 0
+    pub xi_bytes: u64 = 0
     /// Check `xsl:assert`.
     pub assertions: bool = true
     /// All static errors that were found in the stylesheet, the first one first.

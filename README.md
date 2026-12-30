@@ -18,7 +18,7 @@ Bloodsalt is scored on the tests that Saxon-HE passes:
 | XPath 3.1 (`qt3tests`) | 22,001 | 22,001 (100%) |
 
 Error codes must match exactly. A stylesheet with several static errors passes when one of those that Bloodsalt reports is
-the expected one, as with Saxon's driver; four tests need that. Two tests read pages from w3.org. `tools/differential.py` also runs both programs on the sample stylesheets of SaxonC and
+the expected one, as with Saxon's driver; four tests need that. Where a test gives serialized output, the text must be the same. Two tests read pages from w3.org. `tools/differential.py` also runs both programs on the sample stylesheets of SaxonC and
 Saxon, and on a DocBook article turned into XSL-FO and HTML. In all 102 cases where Saxon gives a result, Bloodsalt gives
 the same one, apart from generated IDs, times, version names and the order of namespace declarations. Where both fail, 17
 of 107 errors have another code.
@@ -74,16 +74,20 @@ The options are Saxon's. `bloodsalt -?` lists them all.
 | `?name=EXPR`, `+name=FILE` | a parameter as an XPath expression, or a document |
 | `!indent=yes` | a serialization parameter |
 | `-external:off` | do not read external entities and DTDs of documents |
-| `-net:on` | read `http:` and `https:` URIs, with `curl` |
+| `-net:on` | read `http:` and `https:` URIs, with `curl`, and files on other computers |
 | `-xi:on` | expand `xi:include` in documents |
 | `-ea:on` | check `xsl:assert`, which is ignored otherwise, as with Saxon |
 
 ```
-$ bloodsalt -xpath:"for $i in 1 to 3 return $i * $i"
+$ bloodsalt -xpath:'for $i in 1 to 3 return $i * $i'
 1
 4
 9
 ```
+
+Mind the single quotes. In double quotes, Bash and PowerShell put the value of their own variable `$i` there, which is
+usually nothing. `cmd.exe` is the other way round: it knows only double quotes, and leaves `$i` alone. Windows PowerShell
+5.1 also drops double quotes inside an argument, so write strings in the expression as `''x''`.
 
 Messages and errors go to standard error, with the line of the stylesheet. All static errors are shown, not only the
 first. The exit status is 0, 1 for a
@@ -93,6 +97,8 @@ transformation that failed, or 2 for bad options.
 `xsl:result-document`. A source document can name external entities, which are read, as Saxon does; `-external:off` turns
 that off. As a library, the
 engine reads only through the service `salt.Outside`, so give it a layer that refuses what it should.
+Files on other computers (`file:////host/share`) are refused without `-net:on`, as Windows tells such a computer who you
+are. When the stylesheet, source or output that you name is on one, they are allowed.
 
 ### As a library
 

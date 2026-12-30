@@ -638,6 +638,8 @@ fn World.doctype_out(w: World, mut o: Ser, tag: str, low: str, uri: str) {
     if !o.p.has_system { return }
     let sys = o.p.system_id.clone()
     let q: str = if sys.contains("\"") { "'" } else { "\"" }
+    // Saxon starts a line here even when there is nothing before it.
+    if !o.html && !o.indent { o.out.push_str("\n") }
     if o.p.has_public {
         o.out.push_str("<!DOCTYPE $name\n  PUBLIC \"${o.p.public_id}\" $q$sys$q>\n")
     } else {
@@ -721,8 +723,15 @@ pub fn World.copy_node(mut w: World, n: u32, inherit: bool) {
     }
 }
 
+/// What is left of the namespaces `extra` below the element `n`: one in no namespace ends the default one.
+fn World.passed_on(mut w: World, n: u32, extra: u32) -> u32 {
+    let x = w.nodes[n]
+    if extra != 0 && x.kind is .Elem && w.names[x.name].ns == 0 && x.pfx == 0 && w.ns_get(extra, 0) is .Some(_) { w.ns_with(extra, 0, 0) } else { extra }
+}
+
 /// Copies the content of an element that has just been started. `extra` has namespaces for all of it.
 fn World.copy_inside(mut w: World, n: u32, extra: u32) {
+    let extra = w.passed_on(n, extra)
     let k = w.bs.len() - 1
     let i = n + 1
     let end = w.nodes[n].end
@@ -800,8 +809,8 @@ pub fn World.serialize(mut w: World, base: u64, p: OutProps) -> str fails { Err 
     let xhtml = method == "xhtml"
     if !html && !xhtml && method != "xml" { fail sere("SEPM0016", "unknown output method $method") }
     let v: str = if html || xhtml { if p.html_version != "" { p.html_version.clone() } else if html { p.version.clone() } else { "" } } else { p.version.clone() }
-    if html && v != "" && !in_list(v, ["4.0", "4.01", "4", "5", "5.0"]) { fail sere("SESU0013", "HTML version $v is not supported") }
-    if method == "xml" && v != "" && v != "1.0" && v != "1.1" { fail sere("SESU0013", "XML version $v is not supported") }
+    if html && v != "" && !in_list(v, ["4.0", "4.01", "5", "5.0"]) { fail sere("SESU0013", "HTML version $v is not supported") }
+    if !html && p.version != "" && p.version != "1.0" && p.version != "1.1" { fail sere("SESU0013", "XML version ${p.version} is not supported") }
     let five = html && !v.starts_with("4") || xhtml && v.starts_with("5")
     if method == "xml" {
         let alone = p.standalone != "" && p.standalone != "omit"
@@ -842,14 +851,10 @@ fn mapped_parts(s: str, p: OutProps) -> Vec<(str, bool)> {
 fn map_chars(s: str, m: Vec<(u32, str)>) -> str {
     let out = std.bytes.Bytes.new()
     for c in s.chars() {
-        let done = false
-        for x in m {
-            if x.0 == c {
-                out.push_str(x.1)
-                done = true
-            }
-        }
-        if !done { push_char(mut out, c) }
+        // The last one counts.
+        let hit = m.len()
+        for i in 0..m.len() { if m[i].0 == c { hit = i } }
+        if hit < m.len() { out.push_str(m[hit].1) } else { push_char(mut out, c) }
     }
     out.to_str() ?? ""
 }
@@ -1099,12 +1104,12 @@ pub fn World.set_param(mut w: World, mut p: OutProps, name: str, value: str, nsm
         "doctype-public" => {
             let b: [u8] = v
             for c in b { if !(std.text.is_ascii_alnum(c) || c == ' ' || c == '\r' || c == '\n' || is_pubid(c)) { fail need } }
-            p.public_id = value.clone()
-            p.has_public = value != ""
+            p.public_id = v.clone()
+            p.has_public = v != ""
         },
         "doctype-system" => {
-            p.system_id = value.clone()
-            p.has_system = value != ""
+            p.system_id = v.clone()
+            p.has_system = v != ""
         },
         "cdata-section-elements" | "suppress-indentation" => {
             for q in words(v) {

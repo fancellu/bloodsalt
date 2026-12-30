@@ -30,6 +30,7 @@ fn World.compile_package(mut w: World, mut x: Xc, n: u32, uri: str, over: Map<CK
     let old_svars = std.mem.replace(mut x.svars, Map.new())
     let old_sprec = std.mem.replace(mut x.sprec, Map.new())
     let old_open = std.mem.replace(mut x.open, [])
+    let start = w.reported.len()
     x.pkg = p
     let lv = Level {}
     w.read_module(mut x, n, mut lv, uri, "XTSE0180")?
@@ -51,17 +52,35 @@ fn World.compile_package(mut w: World, mut x: Xc, n: u32, uri: str, over: Map<CK
         if w.xa(x, n, "input-type-annotations") is .Some(v) && !in_list(trim_ws(v), ["preserve", "strip", "unspecified"]) { fail w.at_node("XTSE0020", n, "a bad value for input-type-annotations") }
     }
     let first = x.todo.len()
-    let broken = false
+    let broken: Option<Err> = .None
     // Used packages first: their components can be referred to anywhere.
     for d in decls {
         if w.is_xsl(d.node, "use-package") && d.prec + 1 != prec { fail w.at_node("XTSE3008", d.node, "a module that is imported cannot use packages") }
-        if w.is_xsl(d.node, "use-package") { w.use_package(mut x, d, p, over) catch { e => { w.report(e); broken = true } } }
+        if !w.is_xsl(d.node, "use-package") { continue }
+        let here = x.place()
+        let known = w.reported.len()
+        w.use_package(mut x, d, p, over) catch {
+            e => {
+                w.report_last(e, known)
+                x.return_to(here)
+                if broken is .None { broken = .Some(e) }
+            },
+        }
     }
     let dups: Vec<(CKey, u32, str)> = []
     let alls: Vec<Todo> = []
-    for d in decls { w.declare(mut x, d, p, over, mut dups, mut alls) catch { e => { w.report(e); broken = true } } }
+    for d in decls {
+        let here = x.place()
+        w.declare(mut x, d, p, over, mut dups, mut alls) catch {
+            e => {
+                w.report(e)
+                x.return_to(here)
+                if broken is .None { broken = .Some(e) }
+            },
+        }
+    }
     // With declarations missing, everything that uses them would look wrong.
-    if broken { w.stop_if_wrong()? }
+    if broken is .Some(e) { fail e }
     // Two declarations of one thing are an error unless something of higher precedence replaces both.
     for d in dups {
         if w.pr.pkgs[p].comps.get_cloned(d.0) is .Some(c) && (d.1 == NONE || c.prec == d.1 && !c.used) { fail w.at_node(d.2, c.node, "${w.eqname(d.0.name)} is declared twice") }
@@ -102,7 +121,7 @@ fn World.compile_package(mut w: World, mut x: Xc, n: u32, uri: str, over: Map<CK
         }
         i += 1
     }
-    w.stop_if_wrong()?
+    w.stop_if_wrong(start)?
     x.todo.truncate(first)
     x.pkg = p
     w.finish_modes(mut x, p, alls)?

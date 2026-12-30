@@ -1,19 +1,28 @@
 namespace bloodsalt
 
 /// The engine's view of the world outside: the disk, standard error and the environment. `net` says that `http:` and
-/// `https:` can be read too.
-pub layer Disk(net: bool): salt.Outside needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Process, std.sys.Clock } {
+/// `https:` can be read too, and `shares` that files on other computers can.
+pub layer Disk(net: bool, shares: bool): salt.Outside needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Process, std.sys.Clock } {
     fn fetch(uri: str) -> Vec<u8> fails { salt.Err } {
-        if !files.is_web(uri) { return files.read(uri)? }
+        if !files.is_web(uri) {
+            if !shares { check_near(uri)? }
+            return files.read(uri)?
+        }
         if !net { fail salt.err("FODC0002", "cannot read $uri: reading from the web needs -net:on") }
         files.web_get(uri)?
     }
     fn collection(uri: str) -> Vec<str> fails { salt.Err } {
         if uri == "" { fail salt.err("FODC0002", "there is no default collection") }
+        if !shares { check_near(uri)? }
         files.collection(uri)?
     }
     fn message(text: str) -> () { std.sys.Stdio.eprintln(text) }
     fn env(name: str) -> Option<str> { std.sys.Env.var(name) }
     fn env_names() -> Vec<str> { [] }
     fn now() -> i64 { std.sys.Clock.wall().ns }
+}
+
+/// Refuses a file on another computer.
+pub fn check_near(uri: str) fails { salt.Err } {
+    if files.is_remote(uri) { fail salt.err("FODC0002", "cannot use $uri: files on other computers need -net:on") }
 }

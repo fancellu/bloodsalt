@@ -33,6 +33,21 @@ pub fn from_uri(uri: str) -> Option<str> {
     .Some(if b.len() > 1 && b[1] == ':' { out } else { "/$out" })
 }
 
+/// Is a `file:` URI on another computer? Windows connects to it, and says who the user is, as soon as such a file is opened.
+pub fn is_remote(uri: str) -> bool {
+    let .Some(path) = from_uri(uri) else { return false }
+    let b: [u8] = path
+    b.len() > 1 && (b[0] == '/' || b[0] == '\\') && (b[1] == '/' || b[1] == '\\')
+}
+
+test "files on other computers" {
+    assert is_remote("file:////host/share/a.xml")
+    assert is_remote("file:///%2Fhost/share/a.xml")
+    assert is_remote("file:///%5Chost%5Cshare")
+    assert !is_remote("file:///C:/a.xml")
+    assert !is_remote("file:/a/b.xml")
+}
+
 /// The files in a directory whose names fit a pattern, as URIs: `dir?select=*.xml`.
 pub fn collection(uri: str) -> Vec<str> needs { std.sys.Fs } fails { salt.Err } {
     let .Some(path) = from_uri(uri) else { fail salt.err("FODC0002", "there is no collection $uri") }

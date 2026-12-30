@@ -536,7 +536,9 @@ pub fn World.format_number(w: World, x: Item, pic: str, f: DecFormat) -> str fai
             BigDec { m: y.m.abs(), s: y.s }
         },
     }
-    if floaty && (p.percent || p.mille) && (d * (if p.percent { 100.0 } else { 1000.0 })).is_infinite() { return "$sign${p.prefix}${f.infinity}${p.suffix}" }
+    // A float has less room than a double.
+    let over = if x is .Flt(y) { (y * times.to_f32()).is_infinite() } else { (d * times).is_infinite() }
+    if floaty && over { return "$sign${p.prefix}${f.infinity}${p.suffix}" }
     if !(x is .Dbl(_)) {
         if p.percent { v = v.mul(BigDec.of(100, 0)) }
         if p.mille { v = v.mul(BigDec.of(1000, 0)) }

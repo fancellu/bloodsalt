@@ -411,6 +411,8 @@ pub fn World.item_within(w: World, a: u32, b: u32) -> bool {
     match w.itys[a] {
         .Any => false,
         .Atom(t) => {
+            // It has no values, so all of them are anything.
+            if t is .Error && y is .Atom(_) | .Union { .. } { return true }
             if y is .Atom(u) { return t.is_a(u) }
             if y is .Union { at, n } {
                 for i in at..at + n {

@@ -31,11 +31,11 @@ pub fn World.compile_sheet(mut w: World, mut x: Xc, uri: str, top: u32) needs { 
     let p: u32 = match r {
         .Ok(p) => p,
         .Err(e) => {
-            if w.reported.len() == 0 { w.report(e) }
+            w.report_last(e, 0)
             fail w.reported[0].clone()
         },
     }
-    w.stop_if_wrong()?
+    w.stop_if_wrong(0)?
     w.reported = before
     w.pr.main = p
     // Nothing abstract may be left in what is run.

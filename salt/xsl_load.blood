@@ -90,15 +90,24 @@ fn Xc.clash(mut x: Xc, what: str, prec: u32, pkg: u32, e: Err) { x.clashes.push(
 /// Remembers a static error, so that the rest of the stylesheet can be looked at too.
 fn World.report(mut w: World, e: Err) { if w.reported.len() < 100 { w.reported.push(e.clone()) } }
 
-/// Fails with the first error that was reported, if there is one.
-fn World.stop_if_wrong(w: World) fails { Err } { if w.reported.len() > 0 { fail w.reported[0].clone() } }
+/// Reports an error that stopped something, unless it is among those that were reported since there were `from`.
+fn World.report_last(mut w: World, e: Err, from: u64) {
+    for i in from..w.reported.len() {
+        let q = w.reported[i]
+        if q.code == e.code && q.msg == e.msg && q.line == e.line && q.module == e.module { return }
+    }
+    w.report(e)
+}
+
+/// Fails with the first error after the first `from`, if there is one. Those before it belong to another package.
+fn World.stop_if_wrong(w: World, from: u64) fails { Err } { if w.reported.len() > from { fail w.reported[from].clone() } }
 
 /// What the compiler has open, to go on after an error.
-struct Place { frames: u64, vars: u64, iters: u64, can_jump: bool, s: str, i: u64, cur: u32, saw: bool, pattern: bool }
+struct Place { frames: u64, vars: u64, iters: u64, can_jump: bool, s: str, i: u64, cur: u32, saw: bool, pattern: bool, depth: u32 }
 
 fn Xc.place(x: Xc) -> Place {
     let n = x.c.frames.len()
-    Place { frames: n, vars: x.c.frames[n - 1].vars.len(), iters: x.iters.len(), can_jump: x.can_jump, s: x.c.s.clone(), i: x.c.i, cur: x.c.cur_slot, saw: x.c.saw_pos, pattern: x.c.pattern }
+    Place { frames: n, vars: x.c.frames[n - 1].vars.len(), iters: x.iters.len(), can_jump: x.can_jump, s: x.c.s.clone(), i: x.c.i, cur: x.c.cur_slot, saw: x.c.saw_pos, pattern: x.c.pattern, depth: x.c.depth }
 }
 
 fn Xc.return_to(mut x: Xc, p: Place) {
@@ -111,6 +120,7 @@ fn Xc.return_to(mut x: Xc, p: Place) {
     x.c.cur_slot = p.cur
     x.c.saw_pos = p.saw
     x.c.pattern = p.pattern
+    x.c.depth = p.depth
 }
 
 pub fn xerr(code: str, msg: str) -> Err { err(code, msg) }

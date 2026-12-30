@@ -537,7 +537,7 @@ fn World.eval_more(mut w: World, op: Op) needs { Outside } fails { Err } {
             let v = w.funs[f]
             if v.kind is .Builtin { f: b, .. } && b != NONE && w.builtins[b].focus {
                 // It keeps the focus, but no current group and the like.
-                w.bound.push(Bound { cx: w.cx, xc: XCx { temp: true } })
+                w.bound.push(Bound { cx: w.cx, xc: XCx { out: w.xc.out, temp: w.xc.temp } })
                 w.funs.push(FunVal { kind: .InFocus { f: b, sc, at: (w.bound.len() - 1).to_u32() }, ..v })
                 let h = (w.funs.len() - 1).to_u32()
                 w.st.push(.Fun(h))
@@ -1014,12 +1014,24 @@ fn World.in_big_range(mut w: World, op: Cmp, e: u32, lo: u32, hi: u32) -> bool n
     let p = w.operand(lo)? ?? { return false }
     let q = w.operand(hi)? ?? { return false }
     w.st.truncate(base)
+    for x in [p, q] {
+        if !(type_of(x) is .Untyped || type_of(x).is_a(.Int)) { fail err("XPTY0004", "a range goes from one xs:integer to another, not to ${w.show_kind(x)}") }
+    }
     let i = w.cast(p, .Int, 0)?
     let j = w.cast(q, .Int, 0)?
     if w.num_cmp(i, j) is .Some(.Greater) { return false }
     w.eval(e)?
     w.atomize(base)?
-    w.expand(base)?
+    if w.st.len() == base + 1 && w.st[base] is .Range { a, b } {
+        // Two ranges, and this one has many members.
+        w.st.truncate(base)
+        return match op {
+            .Eq => w.compare(.Le, int(a), j, 0)? && w.compare(.Ge, int(b), i, 0)?,
+            .Ne => true,
+            .Lt | .Le => w.compare(op, int(a), j, 0)?,
+            .Gt | .Ge => w.compare(op, int(b), i, 0)?,
+        }
+    }
     let found = false
     for k in base..w.st.len() {
         let x = if type_of(w.st[k]) is .Untyped { w.cast(w.st[k], .Dbl, 0)? } else { w.st[k] }
@@ -1168,6 +1180,7 @@ fn World.general_v1(mut w: World, op: Cmp, base: u64, mid: u64, sc: u32) -> bool
     w.atomize(mid)?
     let end = w.st.len()
     let coll = w.scs[sc].coll
+    w.cmp_nsm = w.scs[sc].nsm
     for i in base..mid {
         for j in mid..end {
             let x = w.st[i]
@@ -1483,8 +1496,8 @@ fn World.eval_dyn(mut w: World, f: u32, at: u32, n: u32, tail: bool) needs { Out
         w.eval(k)?
         vals.push(w.to_vars(b))
     }
-    // A plain function in tail position does not need another frame.
-    if tail && g is .Fun(h) && w.funs[h].kind is .User { f: u, at: bound } && w.funs[h].arity == n {
+    // A plain function in tail position does not need another frame. One that remembers its results has to come back.
+    if tail && g is .Fun(h) && w.funs[h].kind is .User { f: u, at: bound } && w.funs[h].arity == n && !w.fns[u].cache {
         let counts: Vec<u32> = []
         let params = w.funs[h].params
         for i in 0..vals.len() {
@@ -1591,7 +1604,7 @@ pub fn World.call_item(mut w: World, g: Item, vals: Vec<Val>) needs { Outside } 
                     // There is no current group and so on in a call through a function item.
                     if f != NONE && is_xslt_fn(w.builtins[f].f) {
                         let xc = w.xc
-                        w.xc = XCx { temp: true }
+                        w.xc = XCx { out: xc.out, temp: xc.temp }
                         w.call_builtin(f, sc, v.params, vals)?
                         w.xc = xc
                     } else { w.call_builtin(f, sc, v.params, vals)? }

@@ -4,6 +4,10 @@ namespace salt
 
 pub const NS_XI: str = "http://www.w3.org/2001/XInclude"
 
+/// Files that include others twice, which do the same, grow without end long before anything includes itself.
+const XI_MAX_FILES: u64 = 100_000
+const XI_MAX_BYTES: u64 = 1_000_000_000
+
 fn World.is_xi(w: World, n: u32, local: str) -> bool {
     w.nodes[n].kind is .Elem && w.uri(w.nodes[n].name) == NS_XI && w.local(w.nodes[n].name) == local
 }
@@ -13,6 +17,8 @@ pub fn World.xincluded(mut w: World, d: u32, open: Vec<str>) -> u32 needs { Outs
     let any = false
     for i in d..w.nodes[d].end { if w.is_xi(i, "include") { any = true } }
     if !any { return d }
+    w.xi_files = 0
+    w.xi_bytes = 0
     let u = w.base_uri(d)
     let height = w.bs.len()
     errdefer w.bs.truncate(height)
@@ -36,13 +42,13 @@ fn World.xi_children(mut w: World, n: u32, open: Vec<str>) needs { Outside } fai
     }
 }
 
-/// Copies one node. `href` is for an element at the top of an included document: it becomes its `xml:base`, so that what
-/// is in it stays where it was. One that has an `xml:base` keeps it as it is. The specification of XInclude would resolve
+/// Copies one node. `href` is for a node at the top of an included document: it becomes the `xml:base` of an element, so
+/// that what is in it stays where it was. One that has an `xml:base` keeps it as it is. The specification of XInclude would resolve
 /// it, but the parser that Saxon uses does not.
 fn World.xi_node(mut w: World, n: u32, open: Vec<str>, href: str) needs { Outside } fails { Err } {
     let x = w.nodes[n]
     if !(x.kind is .Elem) { return w.copy_node(n, false) }
-    if w.is_xi(n, "include") { return w.xi_include(n, open)? }
+    if w.is_xi(n, "include") { return w.xi_include(n, open, href)? }
     w.start_elem(x.name, x.pfx, x.nsm, false)
     let k = w.bs.len() - 1
     // Its namespaces are complete, and its line is where it was.
@@ -64,7 +70,22 @@ fn World.xi_att(mut w: World, n: u32, name: str) -> str {
     match w.attr_of(n, k) { .Some(a) => own(trim_ws(w.view(w.nodes[a].at, w.nodes[a].n))), .None => "" }
 }
 
-fn World.xi_include(mut w: World, n: u32, open: Vec<str>) needs { Outside } fails { Err } {
+/// `href` as it looks from where the file named by `outer` is included.
+fn xi_from(outer: str, href: str) -> str {
+    if outer == "" || href.starts_with("/") { return own(href) }
+    let b: [u8] = href
+    for c in b {
+        if c == ':' { return own(href) }
+        if c == '/' || c == '?' || c == '#' { break }
+    }
+    let n = outer.len()
+    let o: [u8] = outer
+    while n > 0 && o[n - 1] != '/' { n -= 1 }
+    "${outer[..n]}$href"
+}
+
+/// `outer` is the way to the file that this element is at the top of.
+fn World.xi_include(mut w: World, n: u32, open: Vec<str>, outer: str) needs { Outside } fails { Err } {
     let href = w.xi_att(n, "href")
     let parse = w.xi_att(n, "parse")
     if parse != "" && parse != "xml" && parse != "text" { fail err("FODC0002", "xi:include cannot parse as ${show_short(parse)}") }
@@ -79,12 +100,22 @@ fn World.xi_include(mut w: World, n: u32, open: Vec<str>) needs { Outside } fail
             // Something else may stand in for what is not there.
             let c = w.first_child(n)
             while c != NONE {
-                if w.is_xi(c, "fallback") { return w.xi_children(c, open)? }
+                if w.is_xi(c, "fallback") {
+                    let j = w.first_child(c)
+                    while j != NONE {
+                        w.xi_node(j, open, outer)?
+                        j = w.next_sibling(j)
+                    }
+                    return
+                }
                 c = w.next_sibling(c)
             }
             fail e
         },
     }
+    w.xi_files += 1
+    w.xi_bytes += bytes.len()
+    if w.xi_files > XI_MAX_FILES || w.xi_bytes > XI_MAX_BYTES { fail err("FODC0002", "too much is included, up to $uri") }
     if parse == "text" {
         let s = line_ends(decode(bytes, w.xi_att(n, "encoding"))?)
         let at = w.text.len()
@@ -97,8 +128,9 @@ fn World.xi_include(mut w: World, n: u32, open: Vec<str>) needs { Outside } fail
     let inside = open.clone()
     inside.push(uri.clone())
     let i = w.first_child(d)
+    let way = xi_from(outer, href)
     while i != NONE {
-        w.xi_node(i, inside, href)?
+        w.xi_node(i, inside, way)?
         i = w.next_sibling(i)
     }
 }

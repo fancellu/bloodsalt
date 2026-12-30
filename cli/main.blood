@@ -12,11 +12,13 @@ Usage: bloodsalt -xsl:STYLESHEET [-s:SOURCE] [options] [parameters]
   -lib:FILE         a package for xsl:use-package; may be repeated
   -baseout:URI      the base output URI
   -external:off     do not read external entities and DTDs of documents
-  -net:on           read http: and https: URIs, with curl
+  -net:on           read http: and https: URIs, with curl, and files on other computers
   -xi:on            expand xi:include in documents
   -ea:on            check xsl:assert
   -t                show how long it takes
-  -xpath:EXPR       evaluate an XPath expression, with the source as the context item
+  -xpath:EXPR       evaluate an XPath expression, with the source as the context item;
+                    in single quotes, as shells replace $$name in double quotes
+                    (cmd.exe is the exception: there it has to be double quotes)
   -version          show the version
 
 Parameters
@@ -64,7 +66,8 @@ pub fn main() -> u8 {
                 return 2
             },
         }
-        provide { Disk(o.net), std.sys.FsSys } {
+        let shares = provide { std.sys.FsSys } { o.net || on_share(o) }
+        provide { Disk(o.net, shares), std.sys.FsSys } {
             let from = std.sys.Clock.wall().ns
             run(o) catch {
                 e => {
@@ -89,7 +92,7 @@ fn read_options(args: Vec<str>) -> Options fails { salt.Err } {
     let o = Options {}
     for a in args {
         if !a.starts_with("-") || a == "-" {
-            let k = (try a.find("=")).ok() ?? { fail salt.err("", "I do not understand $a") }
+            let k = equals_at(a) ?? { fail salt.err("", "I do not understand $a") }
             let c = a.byte(0)
             let how: u8 = if c == '?' || c == '+' || c == '!' { c } else { '=' }
             o.params.push((how, salt.own(a[(if how == '=' { 0 } else { 1 })..k]), salt.own(a[k + 1..])))
@@ -118,9 +121,30 @@ fn read_options(args: Vec<str>) -> Options fails { salt.Err } {
     o
 }
 
+/// Where the name of a parameter ends. A namespace in it can have `=` too.
+fn equals_at(a: str) -> Option<u64> {
+    let from: u64 = 0
+    if a.starts_with("Q{") || a.len() > 2 && std.text.is_char_boundary(a, 1) && a[1..].starts_with("Q{") { from = (try a.find("}")).ok() ?? 0 }
+    (try a.find_from("=", from)).ok()
+}
+
+test "parameters" {
+    assert equals_at("a=b=c") == .Some(1)
+    assert equals_at("?Q{http://x/?a=1}b=c") == .Some(18)
+    assert equals_at("Q{http://x/?a=1}b=c") == .Some(17)
+    assert equals_at("a") is .None
+}
+
+/// Does the user name something on another computer? Then other files there are fine too.
+fn on_share(o: Options) -> bool needs { std.sys.FsSys } {
+    for p in [o.xsl.clone(), o.source.clone(), o.out.clone(), o.baseout.clone()] { if p != "" && files.is_remote(uri_of(p)) { return true } }
+    for p in o.libs { if files.is_remote(uri_of(p)) { return true } }
+    files.is_remote(uri_of("x"))
+}
+
 /// The URI of a file named on the command line. What looks like a URI already is one.
 fn uri_of(path: str) -> str needs { std.sys.FsSys } {
-    if path.starts_with("file:") || path.starts_with("http:") || path.starts_with("https:") { return salt.own(path) }
+    if files.is_web(path) || std.text.ascii_lower_str(path).starts_with("file:") { return salt.own(path) }
     let p = path.replace("\\", "/")
     let b: [u8] = p
     let full: str = if p.starts_with("/") || b.len() > 1 && b[1] == ':' { p.clone() } else {
@@ -142,6 +166,7 @@ fn read_source(mut w: salt.World, path: str) -> u32 needs { salt.Outside, std.sy
     if path != "-" { return w.load_doc(uri_of(path))? }
     let bytes = std.sys.Stdio.read_all_bytes(std.u64.MAX) catch { std.sys.IoError { .. } => { fail salt.err("FODC0002", "cannot read standard input") } }
     let d = w.parse_xml(salt.decode_xml(bytes.into_vec())?, salt.XmlOpts { external: w.external })?
+    if w.xinclude { d = w.xincluded(d, [])? }
     w.strip_doc(d)
 }
 
@@ -155,13 +180,43 @@ fn xpath_value(mut w: salt.World, text: str, cx: salt.Focus) -> salt.Val needs {
         c.sc.nsm = w.ns_with(c.sc.nsm, a, b)
     }
     c.sc.base = w.sym(uri_of("x"))
-    let e = w.compile(mut c, text)?
+    let e = w.compile(mut c, text) catch {
+        e => {
+            if e.code == "XPST0003" && lost_names(text) { fail salt.Err { msg: "${e.msg}\n  The names after $$ are gone: in double quotes the shell replaces them. Use single quotes.", ..e } }
+            fail e
+        },
+    }
     let old = w.cx
     w.cx = cx
     let k = w.st.len()
     w.run_expr(e, c.frames[0].slots)?
     w.cx = old
     w.keep(k)
+}
+
+/// Does an expression look as if the shell took its variables away, as in `for  in 1 to 3 return  * `?
+fn lost_names(text: str) -> bool {
+    // What is in quotes says nothing.
+    let bare: str = ""
+    let quote: u32 = 0
+    for c in text.chars() {
+        let u: u32 = c
+        if quote != 0 { if u == quote { quote = 0 } } else if u == 34 || u == 39 { quote = u } else { bare.push_scalar(c) }
+    }
+    if bare.contains("$$") { return false }
+    for s in ["for  in ", "let  :=", "let :=", "some  in ", "every  in "] { if bare.contains(s) { return true } }
+    false
+}
+
+test "variables that the shell took away" {
+    assert lost_names("for  in 1 to 3 return  * ")
+    assert lost_names("let  := 1 return  + 1")
+    assert !lost_names("for $$i in 1 to 3 return $$i")
+    assert !lost_names("1 +")
+    // Bash takes `$$a:` for `$$a` and a colon.
+    assert lost_names("let :=1 return  + 1")
+    assert lost_names("for  in 1 to 3 return concat('$$', )")
+    assert !lost_names("\"for  in \" +")
 }
 
 fn run(o: Options) needs { salt.Outside, std.sys.Fs, std.sys.FsSys, std.sys.Clock, std.sys.Stdio } fails { salt.Err } {
@@ -175,7 +230,7 @@ fn run(o: Options) needs { salt.Outside, std.sys.Fs, std.sys.FsSys, std.sys.Cloc
         let cx = if o.source == "" { salt.Focus {} } else { salt.Focus { it: .Node(read_source(mut w, o.source)?), has: true } }
         let v = xpath_value(mut w, text, cx)?
         let p = salt.OutProps { method: "adaptive" }
-        write_to("", w.write(v, p)?, p)?
+        write_to("", "${w.write(v, p)?}\n", p)?
         return
     }
     let main = uri_of(o.xsl)
@@ -220,6 +275,7 @@ fn run(o: Options) needs { salt.Outside, std.sys.Fs, std.sys.FsSys, std.sys.Cloc
     for q in o.params { if q.0 == '!' { w.set_param(mut p, q.1, q.2, 0, true, "SEPM0016")? } }
     write_to(o.out, w.write(v, p)?, p)?
     for d in w.pr.results.clone() {
+        if !(o.net || on_share(o)) { check_near(d.uri)? }
         let .Some(path) = files.from_uri(d.uri) else { fail salt.err("XTDE1460", "cannot write to ${d.uri}") }
         write_to(path, w.write(d.val, d.props)?, d.props)?
     }

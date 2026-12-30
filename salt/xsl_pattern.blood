@@ -314,6 +314,7 @@ pub fn World.matches(mut w: World, pattern: u32, x: Item) -> bool needs { Outsid
         e => {
             if e.code == "XTDE0640" {
                 w.restore(m)
+                w.pat_fixed = was
                 fail e
             }
             false
@@ -405,7 +406,9 @@ fn World.pat_match(mut w: World, p: u32, x: Item) -> bool needs { Outside } fail
                         let ok = np == 0
                         if !ok {
                             let fixed = w.pat_fixed
-                            if fixed && w.counted.get_view((p, i)) is .Some(l) { ok = has_node(l, n) } else {
+                            // Each tree has its own place above the root.
+                            let key = (p, if i == NONE { root | 0x8000_0000 } else { i })
+                            if fixed && w.counted.get_view(key) is .Some(l) { ok = has_node(l, n) } else {
                                 // What does not start from the root is below the node that it is relative to.
                                 let from = if i == NONE || w.starts_at_root(q) { root } else { i }
                                 let list: Vec<u32> = []
@@ -414,7 +417,7 @@ fn World.pat_match(mut w: World, p: u32, x: Item) -> bool needs { Outside } fail
                                 }
                                 w.filter_nodes(mut list, at, np.to_u32())?
                                 ok = has_node(list, n)
-                                if fixed && w.nodes[from].end - from > 8 { w.counted.insert((p, i), list) }
+                                if fixed && w.nodes[from].end - from > 8 { w.counted.insert(key, list) }
                             }
                         }
                         if ok {

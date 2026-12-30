@@ -610,7 +610,10 @@ fn World.snapshot(mut w: World, x: Item) -> Item fails { Err } {
                 w.settle()
                 pos = w.bs[w.bs.len() - 1].nodes.len().to_u32()
             }
-            w.start_elem(y.name, y.pfx, y.nsm, true)
+            w.start_elem(y.name, y.pfx, y.nsm, false)
+            // Its namespaces are complete, and may differ from those around it.
+            let top = w.bs.len() - 1
+            w.bs[top].starting = false
             let j = k + 1
             while j < y.end && w.nodes[j].kind is .Attr {
                 if attr && j == n { pos = w.bs[w.bs.len() - 1].nodes.len().to_u32() }
@@ -624,7 +627,7 @@ fn World.snapshot(mut w: World, x: Item) -> Item fails { Err } {
         w.settle()
         pos = w.bs[w.bs.len() - 1].nodes.len().to_u32()
         if w.nodes[n].kind is .Doc { w.start_doc(NONE) }
-        w.copy_node(n, true)
+        w.copy_node(n, false)
         if w.nodes[n].kind is .Doc { w.end_node() }
     }
     for _ in 0..depth { w.end_node() }

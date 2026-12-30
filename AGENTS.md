@@ -10,8 +10,8 @@ sh tools/dev.sh                      # build, both W3C suites, unit tests, comma
 sh tools/dev.sh --save               # the same, and raise the floor
 python tools/suite.py xslt --fails   # what fails, with the reason (also in suite/out/xslt-fails.tsv)
 python tools/show.py match-266       # a W3C test with its stylesheet
-python tools/differential.py -v      # the command line program against Saxon: about 20 s
-build/bloodsalt -xpath:"1 + 1"       # try something
+python tools/differential.py -v      # the command line program against Saxon: about 12 s
+build/bloodsalt -xpath:'1 + 1'       # try something; in double quotes the shell takes $names away
 ```
 
 1. Start from a failing test. For something the W3C suites do not have, write one in `salt/xslt_tests.blood`.
@@ -49,11 +49,13 @@ Within XSLT: `xsl_load` reads modules, `xsl_decl` settles declarations and packa
 * **Errors.** `w.save()` and `w.restore(m)` put the stacks back; only code that catches an error needs them. Code between
   the two may leave everything in disorder. An error gets its line from the innermost instruction (`World.placed`).
 * **Static errors** are collected in `w.reported`: `World.content` goes on after a bad instruction, and `compile_package`
-  after a bad declaration or body. Code that fails may leave the compiler anywhere, and `Xc.return_to` puts it back.
+  after a bad declaration or body. Code that fails may leave the compiler anywhere, and `Xc.return_to` puts it back. A new
+  field in `Comp` that changes while compiling belongs in `Place`. Report an error that comes from a used package with
+  `report_last`, as the package may have reported it already.
 * **Ranges.** `Item.Range` stands for more than 100,000 integers, alone on the stack. Call `w.expand(b)` before you count
   or index items, or handle it.
 * **Namespaces** of an element are complete: an index to all prefixes in scope. A copy brings its own and adds what the
-  new parent passes on. `Builder.pass` is what an open element passes on: with `inherit-namespaces="no"` that is not
+  new parent passes on. An element in no namespace ends the default one for all below it (`passed_on`). `Builder.pass` is what an open element passes on: with `inherit-namespaces="no"` that is not
   nothing, but what it took over itself.
 * **Traps kill the process.** Arithmetic on values from outside needs `checked_*`, and a slice of a string must start and
   end between characters.
@@ -66,7 +68,9 @@ Within XSLT: `xsl_load` reads modules, `xsl_decl` settles declarations and packa
 * The driver evaluates assertions with our own XPath. So `assert-xml` has a comparison of its own (`suite/check.blood`),
   and `tools/differential.py` compares the program's output with Saxon's.
 * As Saxon's driver does, `assert-xml` ignores text that is only whitespace, and `as` on a parameter in the catalog
-  does not fail a test.
+  does not fail a test. `assert-serialization` is strict: the text has to be the same.
+* **A check that always passes looks like one that works.** After changing the driver, break the check on purpose once and
+  count the tests that fail.
 * **Read the dependencies of a test.** Pairs of tests want opposite results, one for XML Schema 1.0 and one for 1.1, or one
   with assertions and one without. The driver sets `xsd10`, `xml11`, `assertions`, `language` and `xinclude` from the
   catalog.

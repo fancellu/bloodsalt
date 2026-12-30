@@ -306,7 +306,7 @@ pub fn check(cat: salt.World, n: u32, dir: str, mut w: salt.World, mut c: salt.C
                     .None => text.clone(),
                 }
                 let got = result_text(mut w, o)?
-                if same_xml(got, want, false) || same_xml(got, salt.own(salt.trim_ws(want)), false) { "" } else { "XML ${salt.show_short(got)} is not ${salt.show_short(want)}" }
+                if same_xml(got, want) || same_xml(got, salt.own(salt.trim_ws(want))) { "" } else { "XML ${salt.show_short(got)} is not ${salt.show_short(want)}" }
             },
             "serialization-matches" => {
                 let got = result_text(mut w, o)?

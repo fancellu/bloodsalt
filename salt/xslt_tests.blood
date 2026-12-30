@@ -287,3 +287,140 @@ test "what transform() is asked for must make sense" {
 fn transform_gives(sheet: str, options: str) -> str {
     one("<xsl:template match=\"/\"><xsl:sequence select=\"transform(map{'stylesheet-text': $$s, 'source-node': . $options})\"/></xsl:template><xsl:variable name=\"s\" as=\"xs:string\">$sheet</xsl:variable>", "<a/>")
 }
+
+// ---- Found by the third review ---------------------------------------------------------------------------------------
+
+test "a function that remembers its results does so in a tail call" {
+    let s = "<xsl:function name=\"f:make\" new-each-time=\"no\"><a/></xsl:function><xsl:function name=\"f:wrap\"><xsl:variable name=\"fn\" select=\"f:make#0\"/><xsl:sequence select=\"$$fn()\"/></xsl:function>"
+    assert one("$s<xsl:template match=\"/\"><xsl:value-of select=\"f:make() is f:make(), f:wrap() is f:wrap(), f:make() is f:wrap()\"/></xsl:template>", "<x/>") == "true true true"
+}
+
+test "trees without a document are counted on their own" {
+    let ten = "<a><b/><b/><b/><b/><b/><b/><b/><b/><b/><b/></a>"
+    let s = "<xsl:variable name=\"t1\" as=\"element()\">$ten</xsl:variable><xsl:variable name=\"t2\" as=\"element()\">$ten</xsl:variable>"
+    assert one("$s<xsl:template match=\"/\"><xsl:apply-templates select=\"$$t1, $$t2\"/></xsl:template><xsl:template match=\"(a)[1]\">HIT;</xsl:template><xsl:template match=\"a\">MISS;</xsl:template>", "<x/>") == "HIT;HIT;"
+}
+
+test "an element in no namespace ends the default one for what is in it" {
+    let show = "<xsl:value-of select=\"sort(in-scope-prefixes($$v//*[local-name()='b']))\"/>"
+    let t = "<xsl:variable name=\"t\"><a><p:b xmlns:p=\"urn:p\"/></a></xsl:variable>"
+    for how in ["yes", "no"] {
+        assert one("$t<xsl:template match=\"/\"><xsl:variable name=\"v\"><o xmlns=\"def1\"><xsl:copy-of select=\"$$t\" copy-namespaces=\"$how\"/></o></xsl:variable>$show</xsl:template>", "<x/>") == "p xml"
+    }
+}
+
+test "a snapshot has the namespaces of the original" {
+    let v = "<xsl:variable name=\"v\"><xsl:element name=\"e\" inherit-namespaces=\"no\"><xsl:namespace name=\"q\">two</xsl:namespace><xsl:element name=\"f\"/></xsl:element></xsl:variable>"
+    assert one("<xsl:template match=\"/\">$v<xsl:value-of select=\"in-scope-prefixes(snapshot($$v//f)), in-scope-prefixes(snapshot($$v//f)/..) = 'q'\"/></xsl:template>", "<x/>") == "xml true"
+}
+
+test "the ends of a big range are integers" {
+    assert xpath("1 = (1.5 to 100000000000000000000)") == "XPTY0004"
+    assert xpath("1 = ('1' to 100000000000000000000)") == "XPTY0004"
+    assert xpath("1 = (xs:untypedAtomic('1') to 100000000000000000000)") == "true()"
+    assert xpath("(1 to 1000000000) = (100000000000000000000 to 900000000000000000000)") == "false()"
+    assert xpath("(1 to 1000000000) = (1000000000 to 900000000000000000000)") == "true()"
+    assert xpath("(1 to 1000000000) != (100000000000000000000 to 900000000000000000000)") == "true()"
+    assert xpath("(1 to 1000000000) > (100000000000000000000 to 900000000000000000000)") == "false()"
+    assert xpath("(1 to 1000000000) < (100000000000000000000 to 900000000000000000000)") == "true()"
+}
+
+test "prefixes in comparisons of version 1.0" {
+    assert one("<xsl:template match=\"/\"><xsl:value-of version=\"1.0\" xmlns:p=\"urn:p\" select=\"xs:untypedAtomic('p:x') = QName('urn:p', 'p:x')\"/></xsl:template>", "<x/>") == "true"
+}
+
+test "the output URI through a function item" {
+    let s = "<xsl:variable name=\"f\" select=\"current-output-uri#0\"/><xsl:value-of select=\"exists($$f()) eq exists(current-output-uri())\"/>"
+    assert one("<xsl:template match=\"/\">$s</xsl:template>", "<x/>") == "true"
+}
+
+test "xs:error is part of every atomic type" {
+    assert xpath("(function() as xs:error { error() }) instance of function() as xs:integer") == "true()"
+    assert xpath("(function() as xs:integer { 1 }) instance of function() as xs:error") == "false()"
+}
+
+test "a float has less room for per cent than a double" {
+    assert xpath("format-number(xs:float('1e37'), '0%')") == "\"Infinity%\""
+    assert xpath("format-number(1e37, '0%')") != "\"Infinity%\""
+    assert xpath("format-number(xs:float('0.5'), '0%')") == "\"50%\""
+}
+
+test "dates of the web need a space before the year" {
+    for z in ["GMT", "+0200(UTC)", "-02:"] { assert xpath("parse-ietf-date('Jun 6 07:29:35 ${z}1994')") == "FORG0010" }
+    assert xpath("parse-ietf-date('Jun 6 07:29:35 GMT 1994')") == "xs:dateTime(\"1994-06-06T07:29:35Z\")"
+    assert xpath("parse-ietf-date('Jun 6 07:29:35 1994')") == "xs:dateTime(\"1994-06-06T07:29:35Z\")"
+}
+
+test "a DOCTYPE starts a line, as with Saxon" {
+    let t = "<xsl:template match=\"/\"><a/></xsl:template>"
+    for indent in ["yes", "no"] { assert one("<xsl:output doctype-system=\"s\" indent=\"$indent\"/>$t", "<x/>").starts_with("\n<!DOCTYPE a\n  SYSTEM \"s\">\n<a/>") }
+}
+
+/// The codes of all static errors in a stylesheet.
+fn wrongs(body: str, files: Vec<(str, str)>) -> str {
+    let all = files.clone()
+    all.push(("x:/main.xsl", own(body)))
+    provide { Files(move all) } {
+        let w = World.new()
+        let x = Xc { c: Comp {} }
+        for p in ["a", "b"] { x.library.push(PkgSource { name: "urn:$p", version: "1", uri: "x:/$p.xsl" }) }
+        let r = try {
+            let top = w.open_sheet("x:/main.xsl")?
+            w.compile_sheet(mut x, "x:/main.xsl", top)?
+        }
+        let codes: Vec<str> = [e.code.clone() for e in w.reported]
+        if r.is_ok() { "fine" } else { std.text.join(codes, " ") }
+    }
+}
+
+test "each static error is reported once" {
+    let ns = "xmlns:xsl=\"http://www.w3.org/1999/XSL/Transform\" version=\"3.0\""
+    let bad = "<xsl:package name=\"urn:a\" $ns><xsl:template name=\"t\"><xsl:sequence select=\"1 +\"/></xsl:template></xsl:package>"
+    let good = "<xsl:package name=\"urn:b\" $ns/>"
+    assert wrongs("<xsl:package $ns><xsl:use-package name=\"urn:a\"/><xsl:use-package name=\"urn:b\"/></xsl:package>", [("x:/a.xsl", bad), ("x:/b.xsl", good)]) == "XPST0003"
+    // An error that stops everything is not lost behind one that did not.
+    assert wrongs("<xsl:stylesheet $ns extension-element-prefixes=\"xsl\"><xsl:template name=\"t\"/><xsl:template name=\"t\"/></xsl:stylesheet>", []) == "XTSE0085 XTSE0660"
+}
+
+test "errors deep in expressions leave the next expression alone" {
+    let deep: str = ""
+    for _ in 0..100 { deep.push("(") }
+    let bad = "<xsl:value-of select=\"${deep}1 +\"/>"
+    let s = "<xsl:stylesheet xmlns:xsl=\"http://www.w3.org/1999/XSL/Transform\" version=\"3.0\"><xsl:template name=\"t\">$bad$bad$bad$bad$bad<xsl:value-of select=\"1 + 1\"/></xsl:template></xsl:stylesheet>"
+    assert wrongs(s, []) == "XPST0003 XPST0003 XPST0003 XPST0003 XPST0003"
+}
+
+/// A document with everything included, or the code of the error.
+fn included(files: Vec<(str, str)>) -> str {
+    provide { Files(move files.clone()) } {
+        let r: Result<str, Err> = try {
+            let w = World.new()
+            w.xinclude = true
+            let d = w.load_doc("x:/a.xml")?
+            w.st.push(.Node(d))
+            w.serialize(0, OutProps { method: "xml", omit: "yes", indent: "no" })?
+        }
+        match r { .Ok(s) => s.replace(" xmlns:xi=\"$NS_XI\"", ""), .Err(e) => e.code }
+    }
+}
+
+test "what stands in for a file does not bring its attributes" {
+    assert included([("x:/a.xml", "<a xmlns:xi=\"$NS_XI\" id=\"1\"><b/><xi:include href=\"none\"><xi:fallback id=\"2\" foo=\"bar\"><f/></xi:fallback></xi:include></a>")]) == "<a id=\"1\"><b/><f/></a>"
+}
+
+test "the way through files that only include others" {
+    let top = ("x:/a.xml", "<a xmlns:xi=\"$NS_XI\"><xi:include href=\"sub/b.xml\"/></a>")
+    assert included([top.clone(), ("x:/sub/b.xml", "<xi:include xmlns:xi=\"$NS_XI\" href=\"c.xml\"/>"), ("x:/sub/c.xml", "<c/>")]) == "<a><c xml:base=\"sub/c.xml\"/></a>"
+    assert included([top, ("x:/sub/b.xml", "<xi:include xmlns:xi=\"$NS_XI\" href=\"none\"><xi:fallback><g/></xi:fallback></xi:include>")]) == "<a><g xml:base=\"sub/b.xml\"/></a>"
+}
+
+test "files that include the next one twice" {
+    let files: Vec<(str, str)> = [("x:/a.xml", "<a xmlns:xi=\"$NS_XI\"><xi:include href=\"0\"/></a>")]
+    for i in 0..30 { files.push(("x:/$i", "<b xmlns:xi=\"$NS_XI\"><xi:include href=\"${i + 1}\"/><xi:include href=\"${i + 1}\"/></b>")) }
+    files.push(("x:/30", "<c/>"))
+    assert included(files) == "FODC0002"
+}
+
+test "white space around the identifiers of a DOCTYPE" {
+    assert one("<xsl:output doctype-public=\" -//X//Y \" doctype-system=\" s \"/><xsl:template match=\"/\"><a/></xsl:template>", "<x/>").contains("PUBLIC \"-//X//Y\" \"s\"")
+}

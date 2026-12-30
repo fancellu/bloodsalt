@@ -147,6 +147,13 @@ The second review had 24 findings, 20 of them reproduced: three crashes (a funct
 of `fn:transform`, `start-at` of `xsl:number`), state that errors or `fn:transform` left behind, a cache that mixed up equal
 values, and five kinds of quadratic time. They are fixed, and most are tests at the end of `salt/xslt_tests.blood`.
 
+The third review looked at what came after: the last failing tests, time zones, XInclude, reading from the web, and reports
+of several static errors. It had 20 findings, 16 of them reproduced, and all are fixed. The most serious were an `xi:fallback` whose
+own attributes damaged the tree, results of `new-each-time="no"` that a tail call through a function item forgot, and
+patterns that took the counts of another tree. It also found that the test driver was too kind to `assert-serialization`.
+It compares the exact text now, and no test was lost. Checking that against Saxon showed a missing line break before
+`<!DOCTYPE`, which no W3C test looks at. The tests are at the end of `salt/xslt_tests.blood`.
+
 Not done, on purpose:
 
 * **A sandbox for stylesheets.** A stylesheet can read and write what the user can, as with Saxon. The README says so. A
