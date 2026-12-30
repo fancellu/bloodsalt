@@ -47,6 +47,7 @@ fn World.sort_value(mut w: World, k: u32, h: SortHow, code: str) -> Val needs { 
     w.tree = tree
     w.xc.temp = temp
     w.atomize(b)?
+    w.expand(b)?
     if w.st.len() > b + 1 { fail err(code, "a sort key is one value, not ${w.st.len() - b}") }
     if w.st.len() == b { return Val { at: HEAP, n: 0 } }
     let x = w.st[b]
@@ -251,7 +252,7 @@ fn World.group_op(mut w: World, at: u32, x: u32) needs { Outside } fails { Err }
         let g = order[i]
         w.cx = Focus { it: w.val_at(sets[g], 0), has: true, pos: i + 1, last: m }
         w.enter_group(sets[g], groups[g].key, how)
-        w.eval(body)?
+        w.eval_part(body)?
     }
     w.cx = old
     w.xc = xc
@@ -271,7 +272,7 @@ fn World.iterate_op(mut w: World, at: u32) needs { Outside } fails { Err } {
     let sel = w.kids[at]
     w.eval(sel)?
     let end = w.st.len()
-    let n = w.count_from(b)
+    let n = w.steps_from(b)?
     let body = w.kids[at + 1]
     let done = w.kids[at + 2]
     let p = w.kids[at + 3]
@@ -325,7 +326,7 @@ fn World.iterate_op(mut w: World, at: u32) needs { Outside } fails { Err } {
     }
     if !broken && done != NONE {
         w.cx = Focus {}
-        w.eval(done)?
+        w.eval_part(done)?
     }
     w.cx = old
     w.xc = xc
@@ -359,6 +360,8 @@ fn World.merge_op(mut w: World, x: u32, sc: u32) needs { Outside } fails { Err }
     for s in 0..spec.sources.len() {
         let q = spec.sources[s]
         w.tree = false
+        // The keys of the source before had a context of their own.
+        w.cx = old
         // The things to select from: the context item, given items, or documents.
         let anchors: Vec<Option<Item>> = []
         if q.each_item != NONE {
@@ -440,7 +443,7 @@ fn World.merge_op(mut w: World, x: u32, sc: u32) needs { Outside } fails { Err }
         for k in all[groups[g][0]].keys { w.load(k) }
         w.xc.mkey = w.keep(b)
         w.cx = Focus { it: all[groups[g][0]].it, has: true, pos: g + 1, last: groups.len() }
-        w.eval(spec.action)?
+        w.eval_part(spec.action)?
     }
     w.cx = old
     w.xc = xc
@@ -462,7 +465,7 @@ fn World.analyze_op(mut w: World, at: u32) needs { Outside } fails { Err } {
     let pattern = w.avt_str(w.kids[at + 1], "")?
     let flags = w.avt_str(w.kids[at + 2], "")?
     let r = w.regex(pattern, flags) catch { Err { code, msg, .. } => { fail err(if code == "FORX0001" { "XTDE1145" } else { "XTDE1140" }, msg) } }
-    if s == "" { return }
+    // An empty string has no pieces, unless the pattern matches it.
     let all = w.regexes[r].find_all(s)
     let k = (w.regexes[r].groups.to_u64() + 1) * 2
     // Pieces: where they start and end, and which match they are.
@@ -491,7 +494,7 @@ fn World.analyze_op(mut w: World, at: u32) needs { Outside } fails { Err } {
                 w.groups.push(if x == NOWHERE || y == NOWHERE { .Str { t: .Str, n: 0, at: 0 } } else { .Str { t: .Str, n: (y - x).to_u32(), at: base + x } })
             }
         }
-        if e != NONE { w.eval(e)? }
+        if e != NONE { w.eval_part(e)? }
     }
     w.groups.truncate(mark)
     w.cx = old

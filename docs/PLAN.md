@@ -81,8 +81,10 @@ it is more work than a parser that writes straight into the node arena.
 
 ### Reused
 
-`std.bigint`, `std.text` (case mapping, normalisation data, shortest floats), `std.f64`, and the Unicode tables in
-`pkg/regex`. Its *engines* are not usable: XPath regexes need back-references, class subtraction, `\i \c`, `\p{IsBlock}`
+`std.bigint`, `std.text` (canonical normalisation, simple case mapping, shortest floats) and `std.f64`. Not the rest of
+Unicode: `std` has no general categories, no compatibility decompositions and no case mappings to several characters, and
+the tables in `pkg/regex` are private. So `tools/make_unicode.py` writes `salt/unicode_data.blood`. The *engines* of
+`pkg/regex` are not usable either: XPath regexes need back-references, class subtraction, `\i \c`, `\p{IsBlock}`
 and exact `FORX0002` errors. We write a backtracking matcher.
 
 ## Layout
@@ -138,8 +140,7 @@ separate `World` for `fn:transform`.
 
 Neon's first code review had 22 findings, each with an example: back-references that compared bytes, ranges and dates that
 overflowed, entities without a limit, functions that did not know compressed ranges, and more. Nearly all were fixed at
-once, and deep recursion and `fn:path` later. Still open: searching with UCA collations is slow, and `assert-xml` in the
-test driver compares names but not which prefixes are in scope.
+once, and deep recursion and `fn:path` later. Still open: `assert-xml` in the test driver compares names but not which prefixes are in scope.
 
 ### The XSLT engine
 
@@ -153,6 +154,16 @@ own attributes damaged the tree, results of `new-each-time="no"` that a tail cal
 patterns that took the counts of another tree. It also found that the test driver was too kind to `assert-serialization`.
 It compares the exact text now, and no test was lost. Checking that against Saxon showed a missing line break before
 `<!DOCTYPE`, which no W3C test looks at. The tests are at the end of `salt/xslt_tests.blood`.
+
+The last review was by another model, Gemini Carbon, of everything. It had 24 findings, all reproduced: a namespace context for
+`xsl:evaluate` that was no element ended the program, and so did ranges near the end of 64 bits; every source of an
+`xsl:merge` after the first evaluated its `for-each-item` in the wrong place; several functions forgot that a range can be compressed;
+and searching with a UCA collation took cubic time. All are fixed. Comparing each function and instruction with a range
+as it is and written out (`tools/ranges.py`) then found the same mistake in `fn:for-each`, `xsl:for-each` and other
+instructions with a body, which no review had seen. We differ from Saxon on purpose in a few places: `count` and `tail` of a range longer than
+Saxon allows, a position beyond 2^31 in one, a processing instruction like `<?xml-model?>` at the start of an external
+entity, which Java's parser drops, `=` between integers and an `xs:float`, which Saxon answers differently from
+`eq`, and a needle with only ignorable characters, which the specification says is found everywhere.
 
 Not done, on purpose:
 

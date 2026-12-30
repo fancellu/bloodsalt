@@ -26,7 +26,7 @@ priv fn doctype(mut w: World, mut x: Xml, s: str, from: u64) -> u64 needs { Outs
 
 /// Reads a whole external subset or parameter entity.
 priv fn external(mut w: World, mut x: Xml, text: str, base: str) needs { Outside } fails { Err } {
-    let start: u64 = if text.starts_with("<?xml") { ((try text.find("?>")).ok() ?? 0) + 2 } else { 0 }
+    let start = text_decl(mut w, mut x, text)?
     x.depth += 1
     if x.depth > 40 { fail bad(x, text, 0, "a parameter entity contains itself") }
     let end = subset(mut w, mut x, text, start, true, base.clone())?

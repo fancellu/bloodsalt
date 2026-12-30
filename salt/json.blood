@@ -105,7 +105,8 @@ fn World.json_string(mut w: World, mut j: Json) -> (str, bool) needs { Outside }
             _ => { fail js_err(j, "a bad escape") },
         }
         let written: str = ""
-        if e == 'u' { written = json_u(u) }
+        // As it is in the source, with its capitals.
+        if e == 'u' { written = std.text.from_utf8_slice(j.b[j.i - 6..j.i]) ?? "" }
         if u >= 0xD800 && u < 0xDC00 && j.peek() == '\\' && j.i + 1 < j.b.len() && j.b[j.i + 1] == 'u' {
             let back = j.i
             j.i += 2
@@ -121,7 +122,7 @@ fn World.json_string(mut w: World, mut j: Json) -> (str, bool) needs { Outside }
                 10 => "\\n",
                 13 => "\\r",
                 9 => "\\t",
-                _ => if is_xml_char(u) { "" } else { json_u(u) },
+                _ => if is_xml_char(u) { "" } else if u >= 0xD800 { written.clone() } else { json_u(u) },
             }
             if t != "" {
                 out.push_str(t)
@@ -559,6 +560,13 @@ fn json_plain(s: str) -> str {
         let e = j.peek()
         j.i += 1
         let u: u32 = match e { 'b' => 8, 'f' => 12, 'n' => 10, 'r' => 13, 't' => 9, 'u' => j.hex4() ?? 0, _ => e.to_u32() }
+        // Two halves make one character.
+        if u >= 0xD800 && u < 0xDC00 && starts(j.b, j.i, "\\u") {
+            let back = j.i
+            j.i += 2
+            let v = j.hex4() ?? 0
+            if v >= 0xDC00 && v < 0xE000 { u = 0x10000 + ((u - 0xD800) << 10) + (v - 0xDC00) } else { j.i = back }
+        }
         push_char(mut out, if u >= 0xD800 && u < 0xE000 { 0xFFFD } else { u })
     }
     out.to_str() ?? ""

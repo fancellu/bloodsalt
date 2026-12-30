@@ -8,6 +8,8 @@ namespace salt
 const BIG_RANGE: u64 = 100_000
 /// More items than this cannot be made from a range.
 const MAX_ITEMS: u64 = 100_000_000
+/// The most rounds of a loop over a compressed range: Saxon's limit for the length of a sequence.
+const MAX_STEPS: u64 = 2_147_483_647
 /// How deep calls may nest.
 pub const MAX_DEPTH: u32 = 50_000
 
@@ -85,8 +87,16 @@ pub fn World.count_from(w: World, base: u64) -> u64 {
     n
 }
 
+/// The same for a loop over all of them. Nobody waits for the end of one that takes days, so it is an error, as in Saxon.
+pub fn World.steps_from(w: World, base: u64) -> u64 fails { Err } { few_steps(w.count_from(base))? }
+
+pub fn few_steps(n: u64) -> u64 fails { Err } {
+    if n > MAX_STEPS { fail err("XPDY0130", "a sequence of $n items is too long to go through") }
+    n
+}
+
 fn World.nth_from(w: World, base: u64, i: u64) -> Item {
-    if w.st[base] is .Range { a, .. } { int(a + i.to_i64()) } else { w.st[base + i] }
+    if w.st[base] is .Range { a, .. } { int(a.wrapping_add(i.to_i64())) } else { w.st[base + i] }
 }
 
 /// Writes out a compressed range.
@@ -361,7 +371,7 @@ fn World.eval_more(mut w: World, op: Op) needs { Outside } fails { Err } {
             let base = w.st.len()
             w.eval(a)?
             let end = w.st.len()
-            let n = w.count_from(base)
+            let n = w.steps_from(base)?
             let old = w.cx
             for i in 0..n {
                 w.cx = Focus { it: w.nth_from(base, i), has: true, pos: i + 1, last: n }
@@ -474,7 +484,7 @@ fn World.eval_more(mut w: World, op: Op) needs { Outside } fails { Err } {
             let base = w.st.len()
             w.eval(e)?
             let end = w.st.len()
-            let n = w.count_from(base)
+            let n = w.steps_from(base)?
             let k = w.fp + slot.to_u64()
             let mark = w.vs.len()
             for i in 0..n {
@@ -852,7 +862,16 @@ fn World.eval_filter(mut w: World, e: u32, p: u32) needs { Outside } fails { Err
     if n == 0 { return }
     let old = w.cx
     if n != end - base {
-        // A compressed range: keep the ones that pass.
+        // A compressed range. A number only asks for one of its members.
+        if w.ops[p] is .Lit(x) && x is .Int { .. } | .BigInt { .. } {
+            let k: u64 = if x is .Int { v, .. } && v > 0 && v.to_u64() <= n { v.to_u64() } else { 0 }
+            let y = w.nth_from(base, std.num.max(k, 1) - 1)
+            w.st.truncate(base)
+            if k > 0 { w.st.push(y) }
+            return
+        }
+        let _ = few_steps(n)?
+        // Keep the ones that pass.
         let kept: Vec<Item> = []
         for i in 0..n {
             let x = w.nth_from(base, i)
@@ -946,6 +965,7 @@ fn World.quantified(mut w: World, slot: u32, e: u32, body: u32, some: bool) -> b
     let mark = w.vs.len()
     let found = false
     for i in 0..n {
+        let _ = few_steps(i)?
         let x = w.nth_from(base, i)
         w.vs.push(x)
         w.loc[k] = Val { at: mark.to_u32(), n: 1 }
@@ -1150,9 +1170,10 @@ fn World.with_range(mut w: World, op: Cmp, base: u64, mid: u64, coll: u32) -> bo
         if op == .Eq && num_kind(y) != .Not {
             let d = w.to_dbl(y)
             if d.is_nan() || d.is_infinite() { continue }
-            // Exactly: doubles run out of whole numbers above 2^53.
+            // A whole number between the ends. The ends are compared as each member would be: above 2^53 several integers
+            // are the same double.
             let z = w.exact(y)
-            if z.round(0, .Trunc).cmp(z) is .Equal && !(z.cmp(BigDec.of(lo, 0)) is .Less) && !(z.cmp(BigDec.of(hi, 0)) is .Greater) { return true }
+            if z.round(0, .Trunc).cmp(z) is .Equal && w.compare(.Ge, y, int(lo), 0)? && w.compare(.Le, y, int(hi), 0)? { return true }
             continue
         }
         for t in tries {
@@ -1371,6 +1392,7 @@ pub fn World.invoke(mut w: World, f: u32, bound: u32, lb: u64, vs0: u64) needs {
             let y: u64 = match w.st[j] {
                 .Node(k) => k.to_u64() + 1,
                 .Map(_) | .Arr(_) | .Fun(_) | .Ns { .. } => { known = false; 5 },
+                .Range { a, b } => mix(a.to_u64()) ^ b.to_u64(),
                 x => w.key_hash(x),
             }
             h = mix(h ^ y)
@@ -1412,6 +1434,7 @@ fn World.same_vals(w: World, a: Val, b: Val) -> bool {
             is_atomic(x) && is_atomic(y) && type_of(x) == type_of(y) && match x {
                 .Dt { tz: a, .. } => y is .Dt { tz: b, .. } && a == b && w.equal_atoms(x, y, 0),
                 .QName { pfx: a, .. } => y is .QName { pfx: b, .. } && a == b && w.equal_atoms(x, y, 0),
+                .Range { a: p, b: q } => y is .Range { a: r, b: s } && p == r && q == s,
                 .Dbl(_) | .Flt(_) => w.both_nan(x, y) || w.equal_atoms(x, y, 0) && w.atom_str(x) == w.atom_str(y),
                 _ => w.equal_atoms(x, y, 0),
             }
@@ -1659,7 +1682,7 @@ pub fn World.call_item(mut w: World, g: Item, vals: Vec<Val>) needs { Outside } 
                     }
                     w.call_item(.Fun(f), list)?
                 },
-                .Random { at, permute } => w.call_random(at, permute, vals),
+                .Random { at, permute } => w.call_random(at, permute, vals)?,
                 .Cons { t, sc } => {
                     let b = w.st.len()
                     let x = vals[0]

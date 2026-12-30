@@ -341,9 +341,10 @@ fn World.serialize_node(mut w: World, mut o: Ser, n: u32, up: u32) fails { Err }
         },
         .Text => {
             let s: str = w.view(x.at, x.n).to_owned()
-            if o.p.form != "" && o.p.chars.len() == 0 { s = normalize(s, o.p.form) }
             let cdata = false
             if o.p.cdata.len() > 0 && x.parent != NONE && !o.html { cdata = o.p.cdata.contains(w.nodes[x.parent].name) }
+            // With a character map it is done between what the map replaces, but no map applies in a CDATA section.
+            if o.p.form != "" && (o.p.chars.len() == 0 || cdata) { s = normalize(s, o.p.form) }
             o.text(s, x.flags & RAW != 0, cdata)?
         },
         .Comment => {

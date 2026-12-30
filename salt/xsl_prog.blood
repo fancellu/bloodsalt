@@ -204,6 +204,10 @@ pub struct Prog {
     pub messages: Vec<Val> = []
     pub warnings: Vec<str> = []
     pub results: Vec<ResultDoc> = []
+    /// Every URI that xsl:result-document has started to write to.
+    pub claimed: Set<str> = Set.new()
+    /// Global variables and results are those of one run, so there is no second.
+    pub ran: bool = false
     pub base_out: str = ""
     /// Key tables by document and key: maps from key to nodes.
     pub key_ix: Map<(u32, u32), u32> = Map.new()

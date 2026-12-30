@@ -151,9 +151,17 @@ fn uri_of(path: str) -> str needs { std.sys.FsSys } {
         let dir = std.sys.cwd() catch { std.sys.IoError { .. } => "" }
         "${dir.replace("\\", "/")}/$p"
     }
-    // Resolving takes out `.` and `..`.
+    // Resolving takes out `.` and `..`. The path of a share would look like the name of a computer there.
     let u = files.to_uri(full)
-    salt.resolve_uri(u, u)
+    let rest = salt.own(u[7..])
+    if rest.starts_with("//") { u } else { salt.resolve_uri(u, rest) }
+}
+
+test "dots in paths" {
+    provide { std.sys.FsSys } {
+        assert uri_of("C:/a/./b/../c.xml") == "file:///C:/a/c.xml"
+        assert uri_of("//host/share/c.xml") == "file:////host/share/c.xml"
+    }
 }
 
 /// A name from the command line: `Q{uri}local`, or in no namespace.

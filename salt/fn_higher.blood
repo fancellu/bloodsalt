@@ -2,11 +2,13 @@ namespace salt
 
 // Functions that call functions.
 
-/// Calls `f` with one item.
+/// Calls `f` with one item. What it gives can stand next to other items: a compressed range is written out.
 fn World.call1(mut w: World, f: Item, x: Item) needs { Outside } fails { Err } {
     let mark = w.vs.len()
+    let b = w.st.len()
     w.vs.push(x)
     w.call_item(f, [Val { at: mark.to_u32(), n: 1 }])?
+    w.expand(b)?
     w.vs.truncate(mark)
 }
 
@@ -63,14 +65,14 @@ fn World.fn_higher(mut w: World, g: Builtin, sc: u32, a: Args) needs { Outside }
         },
         .ForEach => {
             let f = w.st[a.b[1]]
-            for i in 0..w.count_arg(a, 0) {
+            for i in 0..few_steps(w.count_arg(a, 0))? {
                 let x = w.nth_of_arg(a, 0, i)
                 w.call1(f, x)?
             }
         },
         .FilterFn => {
             let f = w.st[a.b[1]]
-            for i in 0..w.count_arg(a, 0) {
+            for i in 0..few_steps(w.count_arg(a, 0))? {
                 let x = w.nth_of_arg(a, 0, i)
                 w.vs.push(x)
                 if w.call_test(f, [Val { at: mark.to_u32(), n: 1 }])? { w.push(x) }
@@ -79,18 +81,20 @@ fn World.fn_higher(mut w: World, g: Builtin, sc: u32, a: Args) needs { Outside }
         },
         .ForEachPair => {
             let f = w.st[a.b[2]]
-            for i in 0..std.num.min(w.count_arg(a, 0), w.count_arg(a, 1)) {
+            for i in 0..few_steps(std.num.min(w.count_arg(a, 0), w.count_arg(a, 1)))? {
                 let x = w.nth_of_arg(a, 0, i)
                 let y = w.nth_of_arg(a, 1, i)
                 w.vs.push(x)
                 w.vs.push(y)
+                let b = w.st.len()
                 w.call_item(f, [Val { at: mark.to_u32(), n: 1 }, Val { at: mark.to_u32() + 1, n: 1 }])?
+                w.expand(b)?
                 w.vs.truncate(mark)
             }
         },
         .FoldLeft | .FoldRight => {
             let f = w.st[a.b[2]]
-            let n = w.count_arg(a, 0)
+            let n = few_steps(w.count_arg(a, 0))?
             let acc = w.arg_val(a, 1)
             for i in 0..n {
                 let x = w.nth_of_arg(a, 0, if g.f == .FoldLeft { i } else { n - 1 - i })
@@ -112,7 +116,9 @@ fn World.fn_higher(mut w: World, g: Builtin, sc: u32, a: Args) needs { Outside }
                 let k = w.entries[e].key
                 let v = w.entries[e].val
                 w.vs.push(k)
+                let b = w.st.len()
                 w.call_item(f, [Val { at: mark.to_u32(), n: 1 }, v])?
+                w.expand(b)?
                 w.vs.truncate(mark)
             }
         },
@@ -122,6 +128,7 @@ fn World.fn_higher(mut w: World, g: Builtin, sc: u32, a: Args) needs { Outside }
             for m in w.arr_members(w.arg_arr(a, 0)) {
                 let b = w.st.len()
                 w.call_item(f, [m])?
+                w.expand(b)?
                 out.push(w.keep(b))
             }
             let r = w.mk_arr(out)
@@ -144,6 +151,7 @@ fn World.fn_higher(mut w: World, g: Builtin, sc: u32, a: Args) needs { Outside }
                 let m = ms[if g.f == .ArrFoldLeft { i } else { ms.len() - 1 - i }]
                 let b = w.st.len()
                 w.call_item(f, if g.f == .ArrFoldLeft { [acc, m] } else { [m, acc] })?
+                w.expand(b)?
                 w.vs.truncate(mark)
                 acc = w.to_vars(b)
             }
@@ -157,6 +165,7 @@ fn World.fn_higher(mut w: World, g: Builtin, sc: u32, a: Args) needs { Outside }
             for i in 0..std.num.min(x.len(), y.len()) {
                 let b = w.st.len()
                 w.call_item(f, [x[i], y[i]])?
+                w.expand(b)?
                 out.push(w.keep(b))
             }
             let r = w.mk_arr(out)
@@ -182,6 +191,7 @@ fn World.fn_higher(mut w: World, g: Builtin, sc: u32, a: Args) needs { Outside }
                     w.load(v)
                 }
                 w.atomize(b)?
+                w.expand(b)?
                 keys.push(w.keep(b))
             }
             let order = w.sort_order(keys, coll)?

@@ -156,6 +156,8 @@ pub struct Grouping {
     at: Vec<u64> = []
     marks: Vec<u32> = []
     regular: bool = false
+    /// What stands for every separator, when it is not one character: xsl:number takes any text.
+    text: str = ""
     pub zero: u32 = 48
     /// The digits that must be there.
     pub min: u64 = 0
@@ -226,7 +228,7 @@ pub fn Grouping.apply(g: Grouping, s: str) -> str {
         let right = n - i
         if i > 0 {
             if g.regular {
-                if right % g.at[0] == 0 { out.push_scalar(g.marks[0]) }
+                if right % g.at[0] == 0 { if g.text != "" { out.push(g.text) } else { out.push_scalar(g.marks[0]) } }
             } else {
                 for j in 0..g.at.len() {
                     if g.at[j] == right { out.push_scalar(g.marks[j]) }

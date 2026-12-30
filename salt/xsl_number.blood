@@ -128,7 +128,7 @@ fn World.number_op(mut w: World, x: u32) needs { Outside } fails { Err } {
                 let c: u32 = std.text.decode_char(t, 0).c
                 if gsep != "" && gsize > 0 && digit_value(c) is .Some(d) {
                     let mark: u32 = std.text.decode_char(gsep, 0).c
-                    grouping = .Some(Grouping { plain: t.clone(), at: [gsize], marks: [mark], regular: true, zero: c - d, min: char_count(t) })
+                    grouping = .Some(Grouping { plain: t.clone(), at: [gsize], marks: [mark], regular: true, text: gsep.clone(), zero: c - d, min: char_count(t) })
                 }
                 out.push(format_token(v, t, ordinal != "" && ordinal != "no", letter == "alphabetic", grouping))
             },

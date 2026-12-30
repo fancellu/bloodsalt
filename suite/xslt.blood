@@ -276,7 +276,11 @@ fn check_xslt(cat: salt.World, n: u32, dir: str, set_uri: str, mut w: salt.World
                 let v = w.pr.results[i].val
                 let p = w.pr.results[i].props.clone()
                 let q = Outcome { val: v }
-                q.text = (try w.write(v, p)).ok()
+                match try w.write(v, p) {
+                    .Ok(s) => { q.text = .Some(s) },
+                    // This is the error that such an assertion is about, and any other one fails.
+                    .Err(e) => { q.error = .Some(e.clone()) },
+                }
                 for k in elems(cat, n, "") {
                     let r = check_xslt(cat, k, dir, set_uri, mut w, q)
                     if r != "" { return "in $uri: $r" }
@@ -296,10 +300,11 @@ fn check_xslt(cat: salt.World, n: u32, dir: str, set_uri: str, mut w: salt.World
     match what {
         "assert-serialization" => {
             let want: str = match attr(cat, n, "file") {
-                .Some(f) => match (try salt.Outside.fetch(files.to_uri(std.path.join(dir, f)))).ok() { .Some(b) => salt.decode_xml(b) ?? "", .None => { return "cannot read $f" } },
+                .Some(f) => match (try salt.Outside.fetch(files.to_uri(std.path.join(dir, f)))).ok() { .Some(b) => salt.decode_xml(b) catch { salt.Err { msg, .. } => { return "$f: $msg" } }, .None => { return "cannot read $f" } },
                 .None => text_of(cat, n),
             }
-            let got: str = match o.text { .Some(s) => s.clone(), .None => { let p = w.main_props(); w.write(o.val, p) ?? "" } }
+            let got: str = match o.text { .Some(s) => s.clone(), .None => { let p = w.main_props(); w.write(o.val, p) catch { salt.Err { code, msg, .. } => { return "$code $msg" } } } }
+            // The catalog is not careful about line breaks at either end. All that is between must be the same.
             if salt.own(salt.trim_ws(got)) == salt.own(salt.trim_ws(want)) { return "" }
             return "serialized ${salt.show_short(got)} is not ${salt.show_short(want)}"
         },
@@ -323,7 +328,7 @@ fn check_xslt(cat: salt.World, n: u32, dir: str, set_uri: str, mut w: salt.World
         },
         "assert-xml" => {
             let want: str = match attr(cat, n, "file") {
-                .Some(f) => match (try salt.Outside.fetch(files.to_uri(std.path.join(dir, f)))).ok() { .Some(b) => salt.decode_xml(b) ?? "", .None => { return "cannot read $f" } },
+                .Some(f) => match (try salt.Outside.fetch(files.to_uri(std.path.join(dir, f)))).ok() { .Some(b) => salt.decode_xml(b) catch { salt.Err { msg, .. } => { return "$f: $msg" } }, .None => { return "cannot read $f" } },
                 .None => text_of(cat, n),
             }
             let got = result_text(mut w, Outcome { val: o.val }) catch { salt.Err { code, msg, .. } => { return "$code $msg" } }

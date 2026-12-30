@@ -70,7 +70,7 @@ pub fn World.arith(mut w: World, op: Arith, a: Item, b: Item, v1: bool) -> Item 
             return w.date_plus(base, tz, ns, s, -m.to_i64(), -ds, -dns)?
         }
         if y is .Dt { t: t2, tz: z2, ns: n2, s: s2 } && op == .Sub && t.prim() == t2.prim() && t.prim() is .DateTime | .Date | .Time {
-            let d = utc(s, tz, w.tz) - utc(s2, z2, w.tz)
+            let d = utc(s, tz, w.tz).checked_sub(utc(s2, z2, w.tz)) ?? { fail err("FODT0002", "a duration is out of range") }
             return dur_of(.Dtd, seconds_dec(d, ns.to_i64() - n2.to_i64()))?
         }
     }

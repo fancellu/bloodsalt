@@ -93,6 +93,10 @@ pub fn coll_key(c: Collation, s: str) -> Vec<u32> {
             if accents.len() > 0 {
                 let k = accents.len() - 1
                 accents[k] = (accents[k] & 0xFFFF) * 31 + x
+            } else {
+                // Nothing is before it, so it stands on its own.
+                accents.push(x)
+                cases.push(1)
             }
             i += 1
             continue
@@ -202,7 +206,13 @@ pub fn World.coll_find(w: World, coll: u32, s: str, needle: str, at_start: bool,
         return w.coll_find(0, x, y, at_start, at_end)
     }
     let want = coll_key(c, needle)
-    if coll_key(Collation { strength: 1, uri: c.uri, ascii_ci: c.ascii_ci, blanked: c.blanked }, needle).len() == 0 { return .Some((0, 0)) }
+    // Zeros only separate the levels: without anything else the needle has no weight, and is found at once.
+    let weight = false
+    for x in want { if x != 0 { weight = true } }
+    if !weight { return .Some((0, 0)) }
+    // The letters alone decide where a match can be, and each stands for itself, except in numbers.
+    let letters = Collation { strength: 1, uri: c.uri, blanked: c.blanked, numeric: c.numeric }
+    let target = coll_key(letters, needle)
     let edges: Vec<u64> = []
     let i: u64 = 0
     while i < s.len() {
@@ -210,10 +220,25 @@ pub fn World.coll_find(w: World, coll: u32, s: str, needle: str, at_start: bool,
         i += std.text.decode_char(s, i).len
     }
     edges.push(s.len())
+    let each: Vec<Vec<u32>> = []
+    if !c.numeric { for i in 1..edges.len() { each.push(coll_key(letters, s[edges[i - 1]..edges[i]])) } }
     for a in 0..edges.len() {
         if at_start && a > 0 { break }
+        // How many letters of the needle there are between `a` and `b`.
+        let got: u64 = 0
         for b in a..edges.len() {
-            if at_end && b + 1 != edges.len() { continue }
+            if b > a {
+                if c.numeric { got = coll_key(letters, s[edges[a]..edges[b]]).len() } else {
+                    let fits = true
+                    for x in each[b - 1] {
+                        if got >= target.len() || target[got] != x { fits = false } else { got += 1 }
+                        if !fits { break }
+                    }
+                    if !fits { break }
+                }
+                if got > target.len() { break }
+            }
+            if got < target.len() || at_end && b + 1 != edges.len() { continue }
             // Do not cut a letter off from its marks.
             if b + 1 < edges.len() && std.text.combining_class(std.text.decode_char(s, edges[b]).c) != 0 { continue }
             if cmp_keys(coll_key(c, s[edges[a]..edges[b]]), want) is .Equal { return .Some((edges[a], edges[b])) }

@@ -864,8 +864,8 @@ pub fn World.node_test(mut w: World, mut c: Comp, kinds: u8) -> u32 fails { Err 
     if c.at(0) == 'Q' && c.at(1) == '{' {
         let b: [u8] = c.s
         let j = c.i + 2
-        while j < b.len() && b[j] != '}' { j += 1 }
-        if j + 1 < b.len() && b[j + 1] == '*' {
+        while j < b.len() && b[j] != '}' && b[j] != '{' { j += 1 }
+        if j + 1 < b.len() && b[j] == '}' && b[j + 1] == '*' {
             let u = w.sym(collapse_ws(c.s[c.i + 2..j]))
             c.i = j + 2
             return w.ntest(NodeTest { kinds, name: .InNs(u) })

@@ -72,6 +72,11 @@ fn read_xml(mut w: salt.World, s: str) -> Option<u32> needs { salt.Outside } {
     (try w.parse_xml("<?xml version=\"1.1\"?>$s", salt.XmlOpts { drop_ignorable: false })).ok()
 }
 
+test "a DOCTYPE is left out" {
+    assert wrapped("<!DOCTYPE a><a/>") == "<r><a/></r>"
+    assert wrapped("<!DOCTYPE a [<!ELEMENT a ANY><!ATTLIST a b CDATA #IMPLIED>]><a>></a>") == "<r><a>></a></r>"
+}
+
 /// Puts an element around XML, without its declaration and DTD.
 fn wrapped(s: str) -> str {
     let s: str = if s.starts_with("\u{FEFF}") { s[3..].clone() } else { s.clone() }
@@ -79,7 +84,10 @@ fn wrapped(s: str) -> str {
     if (try s.find("<!DOCTYPE")).ok() is .Some(i) {
         // Entities would be lost, so parse it as it is.
         if s.contains("[") && s[i..].contains("<!ENTITY") { return s }
-        if (try s.find_from(">", i)).ok() is .Some(j) { s = "${s[..i]}${s[j + 1..]}" }
+        // Declarations in brackets have a > of their own.
+        let open = (try s.find_from("[", i)).ok() ?? s.len()
+        let from = if open < ((try s.find_from(">", i)).ok() ?? 0) { (try s.find_from("]", open)).ok() ?? i } else { i }
+        if (try s.find_from(">", from)).ok() is .Some(j) { s = "${s[..i]}${s[j + 1..]}" }
     }
     "<r>$s</r>"
 }

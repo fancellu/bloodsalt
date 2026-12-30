@@ -37,7 +37,8 @@ fn World.fn_sequence(mut w: World, g: Builtin, sc: u32, a: Args) fails { Err } {
             }
         },
         .InsertBefore => {
-            let k = std.num.clamp(w.arg_int(a, 1), 1, n.to_i64() + 1).to_u64() - 1
+            let p = w.arg_int(a, 1)
+            let k = if p <= 1 { 0 } else { std.num.min(p.to_u64() - 1, n) }
             let b = w.st.len()
             w.push_part(a, 0, k)
             w.expand(b)?
@@ -60,7 +61,7 @@ fn World.fn_sequence(mut w: World, g: Builtin, sc: u32, a: Args) fails { Err } {
         .IndexOf => {
             let coll = w.arg_coll(a, 2, sc)?
             let y = w.typed(w.arg(a, 1) ?? .Bool(false))
-            for i in 0..n {
+            for i in 0..few_steps(n)? {
                 let x = w.typed(w.nth_from_arg(a, i))
                 if w.equal_atoms(x, y, coll) { w.push_int(i.to_i64() + 1) }
             }
@@ -111,10 +112,15 @@ fn World.fn_sequence(mut w: World, g: Builtin, sc: u32, a: Args) fails { Err } {
                 return
             }
             if w.st[from] is .Range { a: lo, b: hi } {
-                let s = std.bigint.BigInt.add(std.bigint.BigInt.from_i64(lo), std.bigint.BigInt.from_i64(hi))
-                let t = w.mk_int(std.bigint.BigInt.mul(s, std.bigint.BigInt.from_u64(n)))
-                let half = w.arith(.Idiv, t, int(2), false)?
-                let r = if g.f == .Sum { half } else { w.arith(.Div, half, int(n.to_i64()), false)? }
+                // The average is in the middle, and the sum is that many times the average.
+                let ends = std.bigint.BigInt.add(std.bigint.BigInt.from_i64(lo), std.bigint.BigInt.from_i64(hi))
+                let r = if g.f == .Avg {
+                    let t = w.mk_int(move ends)
+                    w.arith(.Div, t, int(2), false)?
+                } else {
+                    let t = w.mk_int(std.bigint.BigInt.mul(ends, range_len(lo, hi)))
+                    w.arith(.Idiv, t, int(2), false)?
+                }
                 w.push(r)
                 return
             }
@@ -189,8 +195,14 @@ pub fn round_half_up(d: f64) -> f64 {
     (d + 0.5).floor()
 }
 
+/// Exactly how many integers there are from `a` to `b`.
+pub fn range_len(a: i64, b: i64) -> std.bigint.BigInt {
+    let d = std.bigint.BigInt.sub(std.bigint.BigInt.from_i64(b), std.bigint.BigInt.from_i64(a))
+    std.bigint.BigInt.add(d, std.bigint.BigInt.from_i64(1))
+}
+
 fn World.nth_of_arg(w: World, a: Args, k: u64, i: u64) -> Item {
-    if w.st[a.b[k]] is .Range { a: x, .. } { int(x + i.to_i64()) } else { w.st[a.b[k] + i] }
+    if w.st[a.b[k]] is .Range { a: x, .. } { int(x.wrapping_add(i.to_i64())) } else { w.st[a.b[k] + i] }
 }
 
 fn World.nth_from_arg(w: World, a: Args, i: u64) -> Item { w.nth_of_arg(a, 0, i) }
@@ -198,9 +210,10 @@ fn World.nth_from_arg(w: World, a: Args, i: u64) -> Item { w.nth_of_arg(a, 0, i)
 /// Pushes items `lo..hi` of the first argument.
 fn World.push_part(mut w: World, a: Args, lo: u64, hi: u64) {
     if lo >= hi { return }
-    if w.st[a.b[0]] is .Range { a: x, .. } {
-        let p = x + lo.to_i64()
-        let q = x + (hi - 1).to_i64()
+    if w.st[a.b[0]] is .Range { a: x, b: y } {
+        let p = x.wrapping_add(lo.to_i64())
+        // The count of all 64 bits is one too small, but the end is known.
+        let q = if hi == w.count_arg(a, 0) { y } else { x.wrapping_add((hi - 1).to_i64()) }
         if hi - lo > 100_000 { w.push(.Range { a: p, b: q }) } else { w.push_ints(p, q) }
         return
     }

@@ -49,7 +49,7 @@ fn World.fn_maps(mut w: World, g: Builtin, a: Args) fails { Err } {
         },
         .MapRemove => {
             let m = w.arg_map(a, 0)
-            for i in 0..w.count_arg(a, 1) {
+            for i in 0..few_steps(w.count_arg(a, 1))? {
                 let k = w.nth_of_arg(a, 1, i)
                 m = w.map_del(m, k)
             }
@@ -145,15 +145,19 @@ fn World.fn_maps(mut w: World, g: Builtin, a: Args) fails { Err } {
         },
         .ArrRemove => {
             let ms = w.arr_members(w.arg_arr(a, 0))
-            let gone: Vec<i64> = []
-            for i in a.b[1]..a.b[2] {
+            let gone: Vec<bool> = Vec.filled(ms.len(), false)
+            let b = w.st.len()
+            w.push_arg(a, 1)
+            w.expand(b)?
+            for i in b..w.st.len() {
                 let v: i64 = match w.st[i] { .Int { v, .. } => v, _ => 0 }
                 if v < 1 || v > ms.len().to_i64() { fail err("FOAY0001", "there is no member $v in an array of ${ms.len()}") }
-                gone.push(v)
+                gone[v.to_u64() - 1] = true
             }
+            w.st.truncate(b)
             let left: Vec<Val> = []
             for i in 0..ms.len() {
-                if !gone.contains(i.to_i64() + 1) { left.push(ms[i]) }
+                if !gone[i] { left.push(ms[i]) }
             }
             let r = w.mk_arr(left)
             w.push(r)

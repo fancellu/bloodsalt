@@ -187,9 +187,14 @@ priv fn unit(b: [u8], i: u64, big: bool) -> u32 {
 
 /// The text of an XML entity: the encoding comes from its own declaration, and line ends become `\n`.
 pub fn decode_xml(b: [u8]) -> str fails { Err } {
-    let enc: str = ""
     if b.len() >= 4 && b[0] == 0 && b[1] == '<' { return line_ends(utf16(b, true)?) }
     if b.len() >= 4 && b[0] == '<' && b[1] == 0 { return line_ends(utf16(b, false)?) }
+    line_ends(decode(b, declared_encoding(b))?)
+}
+
+/// The encoding that an XML declaration names, or nothing.
+pub fn declared_encoding(b: [u8]) -> str {
+    let enc: str = ""
     if b.len() > 5 && b[0] == '<' && b[1] == '?' && b[2] == 'x' && b[3] == 'm' && b[4] == 'l' {
         let head: str = ""
         let i: u64 = 0
@@ -205,11 +210,11 @@ pub fn decode_xml(b: [u8]) -> str fails { Err } {
                 let q = h[j]
                 let k = j + 1
                 while k < h.len() && h[k] != q { k += 1 }
-                enc = head[j + 1..k].clone()
+                enc = own(head[j + 1..k])
             }
         }
     }
-    line_ends(decode(b, enc)?)
+    enc
 }
 
 pub fn line_ends(s: str) -> str {

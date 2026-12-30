@@ -1222,7 +1222,7 @@ fn World.compile_body_of(mut w: World, mut x: Xc, t: Todo) needs { Outside } fai
                 if w.globals[t.at].required { w.op(.Nil) } else if w.stys[ty].occ is .Opt | .Star | .Zero { w.op(.Nil) } else { w.raise(w.at_node("XTDE0700", n, "the parameter $$${w.eqname(name)} has no value")) }
             } else {
                 if param && w.globals[t.at].required && (w.xa(x, n, "select") is .Some(_) || !w.empty_but(x, n, "")) { fail w.at_node("XTSE0010", n, "a required parameter has no default") }
-                w.var_value(mut x, n, if param { "XTTE0600" } else { "XTTE0570" }, name)?
+                w.var_value(mut x, n, if param { "XTTE0590" } else { "XTTE0570" }, name)?
             }
             w.globals[t.at].body = e
             w.globals[t.at].slots = x.c.frames[x.c.frames.len() - 1].slots

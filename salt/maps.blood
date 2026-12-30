@@ -111,7 +111,10 @@ pub fn World.key_hash(w: World, x: Item) -> u64 {
         .Dur { m, s, .. } => mix(m.to_u64() ^ s.to_u64() ^ 99),
         _ => {
             let d = w.to_dbl(x)
-            if d == 0.0 { 5 } else if d.is_nan() { 6 } else if d.is_infinite() && x is .BigInt { h, .. } { mix(w.bigs[h].to_u64_wrapping()) } else { mix(d.to_bits()) }
+            if d == 0.0 { 5 } else if d.is_nan() { 6 } else if d.is_infinite() && !(num_kind(x) is .Dbl | .Flt) {
+                // Too big for a double: an integer and a decimal of the same value must still agree.
+                hash_str(BigDec.trimmed(w.exact(x)).to_str())
+            } else { mix(d.to_bits()) }
         },
     }
 }

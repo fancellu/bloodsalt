@@ -21,7 +21,7 @@ pub fn to_uri(path: str) -> str {
 
 /// The path of a `file:` URI.
 pub fn from_uri(uri: str) -> Option<str> {
-    if !uri.starts_with("file:/") { return .None }
+    if !std.text.ascii_lower_str(uri).starts_with("file:/") { return .None }
     let rest: str = salt.own(uri[5..])
     if rest.starts_with("///") { rest = salt.own(rest[2..]) } else if rest.starts_with("//") { return .None }
     if (try rest.find("?")).ok() is .Some(i) { rest = salt.own(rest[..i]) }
@@ -46,6 +46,7 @@ test "files on other computers" {
     assert is_remote("file:///%5Chost%5Cshare")
     assert !is_remote("file:///C:/a.xml")
     assert !is_remote("file:/a/b.xml")
+    assert from_uri("FILE:///C:/a%20b.xml") == .Some("C:/a b.xml")
 }
 
 /// The files in a directory whose names fit a pattern, as URIs: `dir?select=*.xml`.

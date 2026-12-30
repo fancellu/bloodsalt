@@ -40,7 +40,8 @@ fn World.result_op(mut w: World, at: u32, n: u32, x: u32) needs { Outside } fail
     let to = if href == "" { w.pr.base_out.clone() } else { resolve_uri(w.pr.base_out, href) }
     if to.contains("#") { fail err("XTDE1461", "the URI of a result cannot have a fragment") }
     if w.loaded.get_view_str(to) is .Some(d) && d != NONE { fail err("XTDE1500", "$to has been read, so it cannot be written") }
-    for r in w.pr.results { if r.uri == to { fail err("XTDE1490", "two results are written to ${if to == "" { "the principal output" } else { to }}") } }
+    // A result that xsl:try took back counts too, as with Saxon.
+    if !w.pr.claimed.insert(to.clone()) { fail err("XTDE1490", "two results are written to ${if to == "" { "the principal output" } else { to }}") }
     let k = w.pr.results.len()
     w.pr.results.push(ResultDoc { uri: to.clone(), props: p.clone(), val: Val {} })
     let tree = w.tree
@@ -109,10 +110,14 @@ fn World.evaluate_op(mut w: World, at: u32, x: u32) needs { Outside } fails { Er
     if w.kids[at + 3] != NONE {
         w.eval(w.kids[at + 3])?
         if w.st.len() != b + 1 || !is_node(w.st[b]) { fail err("XTTE3170", "the namespace context of xsl:evaluate must be one node") }
-        if w.st[b] is .Node(n) {
-            c.sc.nsm = w.nodes[n].nsm
-            c.sc.elem_ns = w.ns_get(w.nodes[n].nsm, 0) ?? 0
+        // The namespaces are those of the element that the node is or belongs to. A document has none.
+        let el: u32 = match w.st[b] {
+            .Node(n) => match w.nodes[n].kind { .Elem => n, .Doc => NONE, _ => w.nodes[n].parent },
+            .Ns { el, .. } => el,
+            _ => NONE,
         }
+        c.sc.nsm = if el != NONE { w.nodes[el].nsm } else { 0 }
+        c.sc.elem_ns = w.ns_get(c.sc.nsm, 0) ?? 0
         w.st.truncate(b)
     }
     if w.kids[at + 4] != NONE {
@@ -503,6 +508,8 @@ fn World.fn_xslt(mut w: World, g: Builtin, sc: u32, a: Args) needs { Outside } f
                 r = r || n >= 0 && n < 100_000 && (try w.fn_item(mut cc, q, n.to_u32())).ok() is .Some(.Some(_))
             } else {
                 for n in 0u32..12 { if (try w.fn_item(mut cc, q, n)).ok() is .Some(.Some(_)) { r = true } }
+                // The stylesheet's own can have more parameters.
+                for k in w.pr.pkgs[c.pkg].comps.keys() { if !r && k.kind == .Function && k.name == q && k.n >= 12 { r = (try w.fn_item(mut cc, q, k.n)).ok() is .Some(.Some(_)) } }
             }
             w.push_bool(r)
         },

@@ -56,9 +56,8 @@ fn World.read_text(mut w: World, a: Args, sc: u32) -> str needs { Outside } fail
     if uri.contains("#") { fail err("FOUT1170", "the URI of a text cannot have a fragment") }
     let bytes = Outside.fetch(uri) catch { Err { msg, .. } => { fail err("FOUT1170", msg) } }
     let enc = w.arg_str(a, 1)
-    if enc == "" && bytes.len() > 5 && bytes[0] == '<' && bytes[1] == '?' && bytes[2] == 'x' && bytes[3] == 'm' && bytes[4] == 'l' {
-        return decode_xml(bytes)?
-    }
+    // XML may say what it is written in, but it is still read as text: its line ends stay.
+    if enc == "" { enc = declared_encoding(bytes) }
     let s = decode(bytes, enc)?
     for c in s.chars() {
         if !is_xml_char(c) { fail err("FOUT1190", "$uri has a character that XML does not allow") }
@@ -215,7 +214,8 @@ fn World.random_map(mut w: World, seed: u64) {
         let k = w.str(if what == 0 { "next" } else { "permute" })
         let params = w.std_items
         let (ps, _) = w.list([params])
-        w.funs.push(FunVal { kind: .Random { at, permute: what == 1 }, arity: what, params: ps })
+        let ret = if what == 0 { w.sty(.Map { k: w.ity(.Atom(.Str)), v: w.std_items }, .One) } else { w.std_items }
+        w.funs.push(FunVal { kind: .Random { at, permute: what == 1 }, arity: what, params: ps, ret })
         let v = w.keep_one(.Fun((w.funs.len() - 1).to_u32()))
         let _ = w.map_set(m, k, v, fresh)
     }
@@ -223,7 +223,7 @@ fn World.random_map(mut w: World, seed: u64) {
 }
 
 /// Calls one of those two.
-fn World.call_random(mut w: World, at: u32, permute: bool, vals: Vec<Val>) {
+fn World.call_random(mut w: World, at: u32, permute: bool, vals: Vec<Val>) fails { Err } {
     let seed: u64 = match w.val_at(w.bound[at].val, 0) { .Int { v, .. } => v.to_u64(), _ => 0 }
     if !permute {
         w.random_map(seed.wrapping_add(0x9E37_79B9_7F4A_7C15))
@@ -231,7 +231,7 @@ fn World.call_random(mut w: World, at: u32, permute: bool, vals: Vec<Val>) {
     }
     let b = w.st.len()
     w.load(vals[0])
-    w.expand(b) catch { Err { .. } => {} }
+    w.expand(b)?
     let n = w.st.len() - b
     let s = seed
     let i = n

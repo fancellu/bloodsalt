@@ -18,9 +18,9 @@ Bloodsalt is scored on the tests that Saxon-HE passes:
 | XPath 3.1 (`qt3tests`) | 22,001 | 22,001 (100%) |
 
 Error codes must match exactly. A stylesheet with several static errors passes when one of those that Bloodsalt reports is
-the expected one, as with Saxon's driver; four tests need that. Where a test gives serialized output, the text must be the same. Two tests read pages from w3.org. `tools/differential.py` also runs both programs on the sample stylesheets of SaxonC and
+the expected one, as with Saxon's driver; four tests need that. Where a test gives serialized output, the text must be the same, apart from whitespace at either end. Two tests read pages from w3.org. `tools/differential.py` also runs both programs on the sample stylesheets of SaxonC and
 Saxon, and on a DocBook article turned into XSL-FO and HTML. In all 102 cases where Saxon gives a result, Bloodsalt gives
-the same one, apart from generated IDs, times, version names and the order of namespace declarations. Where both fail, 17
+the same one, apart from generated IDs, times, version names and the order of namespace declarations. Where both fail, 14
 of 107 errors have another code.
 
 It starts at once and is quick: 13 small benchmarks on a document of 60,000 orders (8 MB) take 0.1 to 0.5 seconds each,
@@ -127,6 +127,7 @@ See [AGENTS.md](AGENTS.md) for how it is tested and what we learned about Blood,
 ```sh
 sh tools/dev.sh                 # builds, then both W3C suites and the unit tests: about 15 seconds
 python tools/differential.py    # the same transformations with Bloodsalt and Saxon
+python tools/ranges.py          # functions and instructions with long ranges of integers
 ```
 
 These need their test material next to this folder: `xslt30-test`, `qt3tests`, `saxon-he` and `saxonc-resources`.

@@ -107,7 +107,12 @@ fn World.builtin_on(mut w: World, g: Builtin, sc: u32, a: Args) needs { Outside 
             if !w.cx.has { fail err("XPDY0002", "last() needs a context item") }
             w.push_int(w.cx.last.to_i64())
         },
-        .Count => w.push_int(w.count_arg(a, 0).to_i64()),
+        .Count => {
+            if a.len(0) == 1 && w.st[a.b[0]] is .Range { a: x, b: y } {
+                let n = w.mk_int(range_len(x, y))
+                w.push(n)
+            } else { w.push_int(a.len(0).to_i64()) }
+        },
         .Empty => w.push_bool(a.len(0) == 0),
         .Exists => w.push_bool(a.len(0) != 0),
         .NotFn => { let r = w.ebv_arg(a, 0)?; w.push_bool(!r) },

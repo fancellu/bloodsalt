@@ -636,7 +636,11 @@ fn World.eval_do_more(mut w: World, k: I, at: u32, n: u32, x: u32) needs { Outsi
             let ends: Vec<u64> = []
             for i in 0..n {
                 let e = w.kids[at + i]
-                if !(w.ops[e] is .Do { k: .OnEmpty, .. } | .Do { k: .OnNonEmpty, .. }) { w.eval(e)? }
+                if !(w.ops[e] is .Do { k: .OnEmpty, .. } | .Do { k: .OnNonEmpty, .. }) {
+                    let from = w.st.len()
+                    w.eval(e)?
+                    w.expand(from)?
+                }
                 ends.push(w.st.len())
             }
             let full = false
@@ -652,6 +656,7 @@ fn World.eval_do_more(mut w: World, k: I, at: u32, n: u32, x: u32) needs { Outsi
                     if (q == .OnNonEmpty) == full {
                         let v = w.kids[p]
                         w.eval(v)?
+                        w.expand(b)?
                         for j in b..w.st.len() { done.push(w.st[j]) }
                         w.st.truncate(b)
                     }
@@ -892,14 +897,14 @@ fn World.for_each(mut w: World, at: u32) needs { Outside } fails { Err } {
         w.sort_items(b, w.kids[at + 2], w.kids[at + 3])?
     }
     let end = w.st.len()
-    let n = w.count_from(b)
+    let n = w.steps_from(b)?
     let body = w.kids[at + 1]
     let old = w.cx
     let xc = w.xc
     w.xc.rule = NONE
     for i in 0..n {
         w.cx = Focus { it: w.nth_from(b, i), has: true, pos: i + 1, last: n }
-        w.eval(body)?
+        w.eval_part(body)?
     }
     w.cx = old
     w.xc = xc
@@ -1042,6 +1047,13 @@ fn World.apply_op(mut w: World, at: u32, mode: u32) needs { Outside } fails { Er
     w.xc = xc
 }
 
+/// Evaluates something whose result stands next to others, so that a compressed range has to be written out.
+fn World.eval_part(mut w: World, e: u32) needs { Outside } fails { Err } {
+    let from = w.st.len()
+    w.eval(e)?
+    w.expand(from)?
+}
+
 /// Applies templates to everything above `base`, which is taken away.
 pub fn World.apply_all(mut w: World, base: u64, m: u32, passed: Vec<Passed>) needs { Outside } fails { Err } {
     let end = w.st.len()
@@ -1051,7 +1063,9 @@ pub fn World.apply_all(mut w: World, base: u64, m: u32, passed: Vec<Passed>) nee
     if w.depth > MAX_DEPTH { fail err("XTDE0560", "templates are nested too deeply") }
     for i in base..end {
         w.cx = Focus { it: w.st[i], has: true, pos: i - base + 1, last: n }
+        let from = w.st.len()
         w.apply_rule(m, passed, 0, 0, NONE)?
+        w.expand(from)?
     }
     w.depth -= 1
     w.cx = old

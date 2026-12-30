@@ -19,7 +19,7 @@ build/bloodsalt -xpath:'1 + 1'       # try something; in double quotes the shell
    specification alone. Where they differ, Saxon wins, because Saxon is the measure.
 3. Fix it, run `tools/dev.sh`, and look at the lines that start with `LOST`: those tests passed before. Never save a
    lower floor to get rid of them.
-4. At the end: `blood check`, `blood lint`, `python tools/differential.py`.
+4. At the end: `blood check`, `blood lint`, `python tools/differential.py`, `python tools/ranges.py`.
 
 What is next to this folder: `saxon-he` (sources, jar and its results in `work/`), `xslt30-test`, `qt3tests`,
 `saxonc-resources`, `blood-src`. `suite/golden/*.tsv` has Saxon's result for each test, made by `tools/make_golden.py`.
@@ -53,7 +53,9 @@ Within XSLT: `xsl_load` reads modules, `xsl_decl` settles declarations and packa
   field in `Comp` that changes while compiling belongs in `Place`. Report an error that comes from a used package with
   `report_last`, as the package may have reported it already.
 * **Ranges.** `Item.Range` stands for more than 100,000 integers, alone on the stack. Call `w.expand(b)` before you count
-  or index items, or handle it.
+  or index items, or handle it. The same goes for a result that is kept as a member or key, or stands next to others, as in a
+  loop: `w.eval_part(e)`. A loop over a range asks `steps_from` or `few_steps` first. This was forgotten in a dozen places, so run
+  `tools/ranges.py` after adding a function or instruction, and add it to the list there.
 * **Namespaces** of an element are complete: an index to all prefixes in scope. A copy brings its own and adds what the
   new parent passes on. An element in no namespace ends the default one for all below it (`passed_on`). `Builder.pass` is what an open element passes on: with `inherit-namespaces="no"` that is not
   nothing, but what it took over itself.
@@ -68,7 +70,7 @@ Within XSLT: `xsl_load` reads modules, `xsl_decl` settles declarations and packa
 * The driver evaluates assertions with our own XPath. So `assert-xml` has a comparison of its own (`suite/check.blood`),
   and `tools/differential.py` compares the program's output with Saxon's.
 * As Saxon's driver does, `assert-xml` ignores text that is only whitespace, and `as` on a parameter in the catalog
-  does not fail a test. `assert-serialization` is strict: the text has to be the same.
+  does not fail a test. `assert-serialization` is strict: apart from whitespace at either end, the text has to be the same.
 * **A check that always passes looks like one that works.** After changing the driver, break the check on purpose once and
   count the tests that fail.
 * **Read the dependencies of a test.** Pairs of tests want opposite results, one for XML Schema 1.0 and one for 1.1, or one

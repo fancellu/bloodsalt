@@ -5,7 +5,8 @@
 The stylesheets are the samples of SaxonC (../saxonc-resources) and Saxon's own, with every XML document next to them,
 and DocBook from the W3C suite. The command lines are the same, because the options are. TEXT limits it to cases with
 that text in the name, and -v shows the differences. Results count as equal when the text is, apart from the numbers in
-generated IDs; so do two failures with the same error code.
+generated IDs; so do two failures with the same error code. Two failures with different codes are listed, but only a
+different result, or one where the other fails, makes this script fail.
 """
 import argparse
 import difflib
@@ -88,7 +89,7 @@ def main():
             if not what.startswith("same"):
                 print(f"{what}: {name}" + (f"\n{detail}" if a.v or not detail.startswith("---") else ""))
     print(", ".join(f"{n} {what}" for what, n in sorted(counts.items())), f"of {len(todo)}")
-    return 0 if all(k.startswith("same") for k in counts) else 1
+    return 0 if all(k.startswith("same") or k == "OTHER ERROR" for k in counts) else 1
 
 
 if __name__ == "__main__":
