@@ -30,6 +30,13 @@ An XSLT 3.0 and XPath 3.1 processor written in [Blood](https://github.com/anomal
 bloodsalt -xsl:books.xsl -s:books.xml -o:books.html title="My books"
 ```
 
+> [!WARNING]
+> **This is alpha software.** It went from an empty directory to this in about seven hours. It passes every W3C test that
+> Saxon-HE passes, but nobody has used it in earnest yet, and there will be odd cases that no test covers. The library can
+> change with every version, and so can Blood, which is pre-alpha itself. Do not bet your business on it. If something
+> comes out differently than with Saxon, please [open an issue](https://github.com/fancellu/bloodsalt/issues) with a small
+> stylesheet and document that show it.
+
 ## How well does it work?
 
 The measure is Saxon itself. Saxon-HE 13.1's own drivers ran the W3C test suites on the development machine, and
