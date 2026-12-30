@@ -1,0 +1,334 @@
+namespace salt
+
+// Compiled code: one arena of small instructions that name each other by index.
+
+@derive(Copy, Eq)
+pub enum Axis {
+    Child
+    Desc
+    DescSelf
+    Attribute
+    SelfAx
+    Following
+    FollowSib
+    NsAxis
+    Parent
+    Ancestor
+    AncSelf
+    Preceding
+    PrecSib
+}
+
+pub fn Axis.reverse(a: Axis) -> bool { a is .Parent | .Ancestor | .AncSelf | .Preceding | .PrecSib }
+
+@derive(Copy, Eq)
+pub enum Cmp { Eq, Ne, Lt, Le, Gt, Ge }
+
+/// An instruction. `a`, `b`, `e` and such are indices into `ops`; `at` and `n` are a range of `kids`.
+@derive(Copy)
+pub enum Op {
+    /// The empty sequence.
+    Nil
+    Lit(Item)
+    Seq { at: u32, n: u32 }
+    Local(u32)
+    Global(u32)
+    Ctx
+    /// The root of the context node's tree, which must be a document.
+    Root
+    Step { ax: Axis, nt: u32 }
+    /// `a/b`.
+    Path { a: u32, b: u32 }
+    /// `a!b`.
+    Bang { a: u32, b: u32 }
+    Filter { e: u32, p: u32 }
+    /// `e[i]` for a literal `i`.
+    Nth { e: u32, i: u32 }
+    /// Nodes in document order, without duplicates.
+    Sorted(u32)
+    And { a: u32, b: u32 }
+    Or { a: u32, b: u32 }
+    /// `=`, `<` and so on over sequences. `v1` is XPath 1.0 behaviour.
+    General { op: Cmp, a: u32, b: u32, sc: u32, v1: bool }
+    /// `eq`, `lt` and so on.
+    Value { op: Cmp, a: u32, b: u32, sc: u32 }
+    Is { a: u32, b: u32 }
+    Before { a: u32, b: u32 }
+    Arith { op: Arith, a: u32, b: u32, v1: bool }
+    Neg { a: u32, minus: bool, v1: bool }
+    To { a: u32, b: u32 }
+    Concat { at: u32, n: u32 }
+    Union { a: u32, b: u32 }
+    Inter { a: u32, b: u32 }
+    Except { a: u32, b: u32 }
+    If { c: u32, t: u32, e: u32 }
+    For { slot: u32, e: u32, body: u32 }
+    Let { slot: u32, e: u32, body: u32 }
+    Some { slot: u32, e: u32, body: u32 }
+    Every { slot: u32, e: u32, body: u32 }
+    InstOf { e: u32, ty: u32 }
+    Treat { e: u32, ty: u32 }
+    Castable { e: u32, ty: u32, sc: u32 }
+    Cast { e: u32, ty: u32, sc: u32 }
+    /// The function conversion rules. `role` is a symbol: what the value is for.
+    Convert { e: u32, ty: u32, role: u32 }
+    /// A built-in function.
+    Fn { f: u32, at: u32, n: u32, sc: u32 }
+    /// A function of the stylesheet.
+    Call { f: u32, at: u32, n: u32, tail: bool }
+    /// `$f(...)`. An argument that is [[NONE]] is a `?`.
+    Dyn { f: u32, at: u32, n: u32, tail: bool }
+    /// `name#2`: a function item.
+    FnRef { f: u32, sc: u32 }
+    /// `f(1, ?)`.
+    Partial { f: u32, at: u32, n: u32 }
+    /// `function($x) { ... }`: an index into `fns`.
+    Inline(u32)
+    MapOf { at: u32, n: u32 }
+    /// `[a, b]`.
+    Square { at: u32, n: u32 }
+    /// `array { a }`.
+    Curly(u32)
+    /// `e?key`. [[NONE]] is `*`.
+    Lookup { e: u32, key: u32 }
+    /// Runs `body` with the context item in a slot, for `current()`.
+    WithCurrent { slot: u32, body: u32 }
+    /// `current()`.
+    Current(u32)
+    /// XPath 1.0 behaviour for an argument: the first item, as a string (1), a number (2) or as it is (0).
+    V1Arg { e: u32, how: u8 }
+    /// Raise an error found while compiling, if it is ever reached.
+    Raise(u32)
+    /// An XSLT instruction: its operands are in `kids`, with [[NONE]] for those that are missing.
+    Do { k: I, at: u32, n: u32, x: u32 }
+}
+
+/// XSLT instructions. In brackets: the operands, then what `x` is.
+@derive(Copy, Eq)
+pub enum I {
+    /// [instructions]
+    Body
+    /// [instructions, some of them xsl:on-empty or xsl:on-non-empty]
+    BodyIf
+    OnEmpty
+    OnNonEmpty
+    WherePopulated
+    /// [expression]: its items go to the output.
+    Emit
+    /// [string] x: do not escape
+    Text
+    /// [content, separator]: a string
+    Join
+    /// [value] x: slot
+    Set
+    /// [content] x: base URI. A document node.
+    Doc
+    /// [content]: evaluated as a sequence, whatever the output is.
+    Seq
+    /// [content] x: ElemSpec
+    Elem
+    /// [name, namespace, content] x: ElemSpec
+    DynElem
+    /// [string] x: ElemSpec
+    Attr
+    /// [name, namespace, string] x: ElemSpec
+    DynAttr
+    /// [name, string]
+    Ns
+    Comment
+    /// [name, string]
+    Pi
+    /// [select, content] x: ElemSpec
+    Copy
+    /// [select] x: 1 to copy namespaces
+    CopyOf
+    /// [select, content, first sort key, how many]
+    ForEach
+    /// [select, first param, params, first sort key, how many] x: mode
+    Apply
+    /// [first param, params] x: template
+    Call
+    CallTail
+    NextMatch
+    ApplyImports
+    /// [select, key or pattern, content, collation, first sort key, how many] x: 0 by, 1 adjacent, 2 starting, 3 ending; +4 composite
+    Group
+    /// [select, content, on-completion, first param, params]
+    Iterate
+    /// [value]
+    Break
+    /// [first param, params]
+    Next
+    /// x: Merge spec
+    Merge
+    /// [select, regex, flags, matching, non-matching]
+    Analyze
+    /// [content, first catch, catches] x: 1 to roll back
+    Try
+    /// [content, terminate, error-code] x: static context
+    Message
+    Assert
+    /// [content, href, format, property names and values...] x: static context
+    Result
+    /// [href, content] x: static context
+    Source
+    /// x: Number spec
+    Number
+    /// [select, first sort key, how many]
+    Sort
+    /// [content]
+    MapI
+    /// [key, value]
+    EntryI
+    /// [xpath, context item, with-params, namespace context, base-uri, first param, params] x: static context
+    Evaluate
+}
+
+/// The static context that an instruction needs when it runs.
+@derive(Copy, Eq)
+pub struct StaticCx {
+    /// Base URI, a symbol.
+    pub base: u32 = 0
+    /// Default collation, a symbol; 0 is codepoint.
+    pub coll: u32 = 0
+    /// Namespaces in scope, and the default for element names.
+    pub nsm: u32 = 0
+    pub elem_ns: u32 = 0
+    /// Backwards compatible behaviour.
+    pub v1: bool = false
+    /// The package, for keys, decimal formats and the like.
+    pub pkg: u32 = 0
+}
+
+pub struct Func {
+    pub name: u32 = NONE
+    pub body: u32 = NONE
+    pub arity: u32 = 0
+    /// Slots for parameters, captured variables and locals.
+    pub slots: u32 = 0
+    /// Types of parameters, a range of `kids`, and of the result.
+    pub params: u32 = NONE
+    pub ret: u32 = NONE
+    /// What to capture: pairs of a slot in the enclosing frame and one in this.
+    pub caps: Vec<u32> = []
+    /// Results may be remembered: `xsl:function cache="yes"`.
+    pub cache: bool = false
+    /// new-each-time="no".
+    pub once: bool = false
+    pub pkg: u32 = 0
+}
+
+@derive(Copy)
+pub enum FunKind {
+    /// An index into `builtins`, and the static context.
+    Builtin { f: u32, sc: u32 }
+    /// The same, with the focus it had when it was made: an index into `bound`.
+    InFocus { f: u32, sc: u32, at: u32 }
+    /// A stylesheet or inline function, with what it captured: a range of `bound`.
+    User { f: u32, at: u32 }
+    /// `f` with some arguments given.
+    Partial { f: u32, at: u32, n: u32 }
+    /// `f` seen through another signature.
+    Coerced(u32)
+    /// A constructor function such as `xs:date#1`.
+    Cons { t: T, sc: u32 }
+    /// `next` and `permute` of a random number generator, with its state in `bound`.
+    Random { at: u32, permute: bool }
+}
+
+@derive(Copy)
+pub struct FunVal {
+    pub kind: FunKind
+    pub arity: u32
+    pub name: u32 = NONE
+    pub params: u32 = NONE
+    pub ret: u32 = NONE
+}
+
+@derive(Copy)
+pub struct Bound {
+    pub val: Val = Val {}
+    /// This argument is still open.
+    pub open: bool = false
+    pub cx: Focus = Focus {}
+    pub xc: XCx = XCx {}
+}
+
+/// The parts of the dynamic context that only XSLT has.
+@derive(Copy)
+pub struct XCx {
+    /// `current-group()` and `current-grouping-key()`.
+    pub group: Val = Val {}
+    pub has_group: bool = false
+    pub gkey: Val = Val {}
+    pub has_key: bool = false
+    /// `current-merge-group()`, an index into `merges`, and `current-merge-key()`.
+    pub merge: u32 = NONE
+    pub mkey: Val = Val {}
+    /// `regex-group()`: a range of `groups`.
+    pub regex: Val = Val {}
+    /// The current template rule and mode.
+    pub rule: u32 = NONE
+    pub mode: u32 = NONE
+    /// The current output URI, a symbol plus one; 0 for none.
+    pub out: u32 = 0
+    /// Inside a variable or function, where nothing can be written.
+    pub temp: bool = false
+    /// Tunnel parameters, an index into `tunnels`.
+    pub tun: u32 = NONE
+}
+
+@derive(Copy, Eq, Hash)
+pub struct FnKey { pub name: u32, pub n: u32 }
+
+/// A call that was made in tail position: the loop in [[World.invoke]] makes it once the old frame is gone.
+pub struct Tail {
+    pub f: u32 = NONE
+    /// What the function item captured.
+    pub bound: u32 = 0
+    pub items: Vec<Item> = []
+    pub counts: Vec<u32> = []
+}
+
+@derive(Copy, Eq)
+pub enum GState { New, Busy, Done }
+
+pub struct Global {
+    pub name: u32
+    pub body: u32 = NONE
+    pub slots: u32 = 0
+    pub ty: u32 = NONE
+    pub state: GState = .New
+    pub val: Val = Val {}
+    pub param: bool = false
+    pub required: bool = false
+    /// The package that declares it. Only the one that is run has a global context item.
+    pub pkg: u32 = 0
+}
+
+pub fn World.op(mut w: World, o: Op) -> u32 {
+    w.ops.push(o)
+    (w.ops.len() - 1).to_u32()
+}
+
+/// Puts a list of operands into `kids`.
+pub fn World.list(mut w: World, xs: Vec<u32>) -> (u32, u32) {
+    let at = w.kids.len().to_u32()
+    for x in xs { w.kids.push(x) }
+    (at, xs.len().to_u32())
+}
+
+pub fn World.lit_str(mut w: World, s: str) -> u32 {
+    let x = w.str(s)
+    w.op(.Lit(x))
+}
+
+pub fn World.sc_of(mut w: World, c: StaticCx) -> u32 {
+    let n = w.scs.len()
+    for i in 0..n {
+        let k = n - 1 - i
+        if w.scs[k] == c { return k.to_u32() }
+    }
+    w.scs.push(c)
+    n.to_u32()
+}

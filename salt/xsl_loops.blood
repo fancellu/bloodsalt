@@ -1,0 +1,578 @@
+namespace salt
+
+// Sorting, grouping, iterating, merging, and splitting by a regular expression.
+
+// ---- Sorting --------------------------------------------------------------------------------------------------------
+
+@derive(Copy)
+struct SortHow { down: bool, coll: u32, number: bool, text: bool, lang: u32 }
+
+/// Works out the attributes of sort keys, which are the same for all items.
+fn World.sort_hows(mut w: World, at: u32, n: u32) -> Vec<SortHow> needs { Outside } fails { Err } {
+    let out: Vec<SortHow> = []
+    for i in at..at + n {
+        let s = w.sorts[i]
+        let order = own(trim_ws(w.avt_str(s.order, "ascending")?))
+        if order != "ascending" && order != "descending" { fail err("XTDE0030", "order must be ascending or descending, not ${show_short(order)}") }
+        let dtype = own(trim_ws(w.avt_str(s.dtype, "")?))
+        if s.dtype != NONE && dtype != "text" && dtype != "number" && !dtype.contains(":") { fail err("XTDE0030", "unknown data-type ${show_short(dtype)}") }
+        let cased = own(trim_ws(w.avt_str(s.case_order, "")?))
+        if s.case_order != NONE && cased != "upper-first" && cased != "lower-first" { fail err("XTDE0030", "case-order must be upper-first or lower-first") }
+        let lang = own(trim_ws(w.avt_str(s.lang, "")?))
+        if lang != "" && !is_language(lang) { fail err("XTDE0030", "${show_short(lang)} is not a language") }
+        let stable = own(trim_ws(w.avt_str(s.stable, "yes")?))
+        if !in_list(stable, ["yes", "no", "true", "false", "1", "0"]) { fail err("XTDE0030", "stable must be yes or no") }
+        let coll = w.scs[s.sc].coll
+        if s.coll != NONE {
+            let u = own(trim_ws(w.avt_str(s.coll, "")?))
+            let base = own(w.symv(w.scs[s.sc].base))
+            coll = w.coll_id(u, base) catch { Err { .. } => { fail err("XTDE1035", "unknown collation ${show_short(u)}") } }
+        } else if lang != "" || cased != "" {
+            coll = w.coll_id(if cased == "upper-first" { "$UCA?caseFirst=upper" } else { "$UCA?caseFirst=lower" }, "")?
+        }
+        out.push(SortHow { down: order == "descending", coll, number: dtype == "number", text: dtype == "text", lang: w.sym(lang) })
+    }
+    out
+}
+
+/// The value of a sort key for the context item.
+fn World.sort_value(mut w: World, k: u32, h: SortHow, code: str) -> Val needs { Outside } fails { Err } {
+    let b = w.st.len()
+    let tree = w.tree
+    let temp = w.xc.temp
+    w.tree = false
+    w.xc.temp = true
+    let e = w.sorts[k].e
+    w.eval(e)?
+    w.tree = tree
+    w.xc.temp = temp
+    w.atomize(b)?
+    if w.st.len() > b + 1 { fail err(code, "a sort key is one value, not ${w.st.len() - b}") }
+    if w.st.len() == b { return Val { at: HEAP, n: 0 } }
+    let x = w.st[b]
+    w.st.truncate(b)
+    if h.number { return w.keep_one(.Dbl(w.number_fn(x)?)) }
+    if h.text && !(x is .Str { .. }) {
+        let s = w.atom_str(x)
+        return w.keep_one(w.str(s))
+    }
+    w.keep_one(w.typed(x))
+}
+
+fn World.cmp_sort(w: World, a: Val, b: Val, h: SortHow, code: str) -> Ordering fails { Err } {
+    let o: Ordering = if a.n == 0 || b.n == 0 { a.n.cmp(b.n) } else {
+        let x = w.val_at(a, 0)
+        let y = w.val_at(b, 0)
+        let nx = num_kind(x) is .Dbl | .Flt && w.to_dbl(x).is_nan()
+        let ny = num_kind(y) is .Dbl | .Flt && w.to_dbl(y).is_nan()
+        if nx || ny { if nx && ny { .Equal } else if nx { .Less } else { .Greater } } else {
+            (w.atom_cmp(x, y, h.coll, false) catch { Err { msg, .. } => { fail err(code, msg) } }) ?? .Equal
+        }
+    }
+    if h.down { o.reverse() } else { o }
+}
+
+/// Puts rows into order; each row has one value for each key. Equal rows stay as they are.
+fn World.order_rows(w: World, rows: Vec<Vec<Val>>, hows: Vec<SortHow>, code: str) -> Vec<u64> fails { Err } {
+    let idx: Vec<u64> = [i for i in 0..rows.len()]
+    let width: u64 = 1
+    while width < idx.len() {
+        let next: Vec<u64> = Vec.with_capacity(idx.len())
+        let lo: u64 = 0
+        while lo < idx.len() {
+            let mid = std.num.min(lo + width, idx.len())
+            let hi = std.num.min(lo + width * 2, idx.len())
+            let i = lo
+            let j = mid
+            while i < mid || j < hi {
+                let left = j >= hi
+                if !left && i < mid {
+                    left = true
+                    for k in 0..hows.len() {
+                        let o = w.cmp_sort(rows[idx[i]][k], rows[idx[j]][k], hows[k], code)?
+                        if o is .Equal { continue }
+                        left = o is .Less
+                        break
+                    }
+                }
+                if left {
+                    next.push(idx[i])
+                    i += 1
+                } else {
+                    next.push(idx[j])
+                    j += 1
+                }
+            }
+            lo = hi
+        }
+        idx = next
+        width *= 2
+    }
+    idx
+}
+
+/// Sorts what is above `base` by `n` sort keys from `at`.
+fn World.sort_items(mut w: World, base: u64, at: u32, n: u32) needs { Outside } fails { Err } {
+    let hows = w.sort_hows(at, n)?
+    let count = w.st.len() - base
+    if count == 0 { return }
+    let items: Vec<Item> = [w.st[i] for i in base..w.st.len()]
+    let old = w.cx
+    let xc = w.xc
+    w.xc.rule = NONE
+    let rows: Vec<Vec<Val>> = []
+    for i in 0..count {
+        w.cx = Focus { it: items[i], has: true, pos: i + 1, last: count }
+        let row: Vec<Val> = []
+        for k in 0..hows.len() { row.push(w.sort_value(at + k.to_u32(), hows[k], "XTTE1020")?) }
+        rows.push(row)
+    }
+    w.cx = old
+    w.xc = xc
+    let idx = w.order_rows(rows, hows, "XTDE1030")?
+    for i in 0..count { w.st[base + i] = items[idx[i]] }
+}
+
+// ---- Grouping -------------------------------------------------------------------------------------------------------
+
+struct Grp { key: Val, items: Vec<Item> }
+
+fn World.key_eq(w: World, a: Val, b: Val, coll: u32) -> bool {
+    if a.n != b.n { return false }
+    for i in 0..a.n {
+        let x = w.typed(w.val_at(a, i))
+        let y = w.typed(w.val_at(b, i))
+        if !w.equal_atoms(x, y, coll) && !w.both_nan(x, y) { return false }
+    }
+    true
+}
+
+fn World.group_op(mut w: World, at: u32, x: u32) needs { Outside } fails { Err } {
+    let how = x & 3
+    let composite = x & 4 != 0
+    let b = w.st.len()
+    let sel = w.kids[at]
+    w.eval(sel)?
+    w.expand(b)?
+    let end = w.st.len()
+    let n = end - b
+    let key = w.kids[at + 1]
+    let body = w.kids[at + 2]
+    let coll = w.scs[w.kids[at + 6]].coll
+    if w.kids[at + 3] != NONE {
+        let u = own(trim_ws(w.avt_str(w.kids[at + 3], "")?))
+        let base = own(w.symv(w.scs[w.kids[at + 6]].base))
+        coll = w.coll_id(u, base) catch { Err { .. } => { fail err("XTDE1110", "unknown collation ${show_short(u)}") } }
+    }
+    let old = w.cx
+    let xc = w.xc
+    let groups: Vec<Grp> = []
+    let index: Map<u64, Vec<u32>> = Map.new()
+    for i in 0..n {
+        let it = w.st[b + i]
+        w.cx = Focus { it, has: true, pos: i + 1, last: n }
+        if how > 1 {
+            let hit = w.matches(key, it)?
+            if how == 2 {
+                if hit || groups.len() == 0 { groups.push(Grp { key: Val {}, items: [] }) }
+                let k = groups.len() - 1
+                groups[k].items.push(it)
+            } else {
+                if groups.len() == 0 { groups.push(Grp { key: Val {}, items: [] }) }
+                let k = groups.len() - 1
+                groups[k].items.push(it)
+                if hit && i + 1 < n { groups.push(Grp { key: Val {}, items: [] }) }
+            }
+            continue
+        }
+        let from = w.st.len()
+        let tree = w.tree
+        w.tree = false
+        w.eval(key)?
+        w.tree = tree
+        w.atomize(from)?
+        w.expand(from)?
+        for j in from..w.st.len() { w.st[j] = w.typed(w.st[j]) }
+        if how == 1 {
+            if !composite && w.st.len() != from + 1 { fail err("XTTE1100", "group-adjacent gives ${w.st.len() - from} values, not one") }
+            let v = w.keep(from)
+            let k = groups.len()
+            if k == 0 || !w.key_eq(groups[k - 1].key, v, coll) { groups.push(Grp { key: v, items: [it] }) } else { groups[k - 1].items.push(it) }
+            continue
+        }
+        // Each value is a key, unless they are one together.
+        let vals: Vec<Val> = []
+        if composite { vals.push(w.keep(from)) } else {
+            let v = w.keep(from)
+            for j in 0..v.n { vals.push(Val { at: v.at + j, n: 1 }) }
+        }
+        let mine: Vec<u32> = []
+        for v in vals {
+            let h: u64 = 3
+            for j in 0..v.n { h = mix(h ^ w.hash_key(w.val_at(v, j), coll)) }
+            let found = NONE
+            if index.get_view(h) is .Some(l) { for g in l { if w.key_eq(groups[g].key, v, coll) { found = g } } }
+            if found == NONE {
+                found = groups.len().to_u32()
+                groups.push(Grp { key: v, items: [] })
+                index.push_entry(h, found)
+            }
+            // An item is in a group once.
+            if !mine.contains(found) {
+                mine.push(found)
+                groups[found].items.push(it)
+            }
+        }
+    }
+    w.st.truncate(b)
+    let m = groups.len()
+    let sets: Vec<Val> = []
+    for g in groups {
+        let from = w.st.len()
+        for it in g.items { w.st.push(it) }
+        sets.push(w.keep(from))
+    }
+    let order: Vec<u64> = [i for i in 0..m]
+    w.xc.rule = NONE
+    let nsort = w.kids[at + 5]
+    if nsort > 0 {
+        let hows = w.sort_hows(w.kids[at + 4], nsort)?
+        let rows: Vec<Vec<Val>> = []
+        for i in 0..m {
+            w.cx = Focus { it: w.val_at(sets[i], 0), has: true, pos: i + 1, last: m }
+            w.enter_group(sets[i], groups[i].key, how)
+            let row: Vec<Val> = []
+            for k in 0..hows.len() { row.push(w.sort_value(w.kids[at + 4] + k.to_u32(), hows[k], "XTTE1020")?) }
+            rows.push(row)
+        }
+        order = w.order_rows(rows, hows, "XTDE1030")?
+    }
+    for i in 0..m {
+        let g = order[i]
+        w.cx = Focus { it: w.val_at(sets[g], 0), has: true, pos: i + 1, last: m }
+        w.enter_group(sets[g], groups[g].key, how)
+        w.eval(body)?
+    }
+    w.cx = old
+    w.xc = xc
+}
+
+fn World.enter_group(mut w: World, items: Val, key: Val, how: u32) {
+    w.xc.group = items
+    w.xc.has_group = true
+    w.xc.gkey = key
+    w.xc.has_key = how < 2
+}
+
+// ---- Iterating ------------------------------------------------------------------------------------------------------
+
+fn World.iterate_op(mut w: World, at: u32) needs { Outside } fails { Err } {
+    let b = w.st.len()
+    let sel = w.kids[at]
+    w.eval(sel)?
+    let end = w.st.len()
+    let n = w.count_from(b)
+    let body = w.kids[at + 1]
+    let done = w.kids[at + 2]
+    let p = w.kids[at + 3]
+    let np = w.kids[at + 4]
+    let old = w.cx
+    let xc = w.xc
+    let mark = w.vs.len()
+    // The parameters start with their defaults.
+    for i in p..p + np {
+        let q = w.tparams[i]
+        let from = w.st.len()
+        let tree = w.tree
+        w.tree = false
+        if q.e != NONE { w.eval(q.e)? }
+        w.tree = tree
+        let v = w.keep(from)
+        w.loc[w.fp + q.slot.to_u64()] = v
+    }
+    w.xc.rule = NONE
+    let broken = false
+    for i in 0..n {
+        w.cx = Focus { it: w.nth_from(b, i), has: true, pos: i + 1, last: n }
+        let from = w.st.len()
+        w.eval(body)?
+        if !w.tree { w.expand(from)? }
+        w.vs.truncate(mark)
+        let j = w.jump
+        w.jump = 0
+        if j == 1 {
+            broken = true
+            break
+        }
+        if j == 2 {
+            let nexts = std.mem.take(mut w.nexts)
+            for k in p..p + np {
+                let q = w.tparams[k]
+                for z in nexts {
+                    if z.name != q.name { continue }
+                    let v = z.val
+                    if q.ty != w.std_items {
+                        let from = w.st.len()
+                        w.load(v)
+                        let role = w.sym("XTTE0590|the parameter $$${w.eqname(q.name)}")
+                        w.convert(from, q.ty, role)?
+                        v = w.keep(from)
+                    }
+                    w.loc[w.fp + q.slot.to_u64()] = v
+                }
+            }
+        }
+    }
+    if !broken && done != NONE {
+        w.cx = Focus {}
+        w.eval(done)?
+    }
+    w.cx = old
+    w.xc = xc
+    w.vs.truncate(mark)
+    w.drop_under(b, end)
+}
+
+// ---- Merging --------------------------------------------------------------------------------------------------------
+
+struct MRow { it: Item, keys: Vec<Val>, src: u32 }
+
+/// What `current-merge-group()` gives: items with the source they came from.
+pub struct MergeGroup { pub items: Vec<(u32, Item)>, pub names: Vec<u32> }
+
+fn World.merge_op(mut w: World, x: u32, sc: u32) needs { Outside } fails { Err } {
+    let spec = w.merges[x].clone()
+    let old = w.cx
+    let xc = w.xc
+    let tree = w.tree
+    let lists: Vec<Vec<MRow>> = []
+    let hows: Vec<SortHow> = []
+    for s in 0..spec.sources.len() {
+        let q = spec.sources[s]
+        let mine = w.sort_hows(q.keys, q.nkeys)?
+        if s == 0 { hows = mine } else {
+            for i in 0..mine.len() {
+                if mine[i].down != hows[i].down || mine[i].coll != hows[i].coll || mine[i].number != hows[i].number || mine[i].text != hows[i].text || mine[i].lang != hows[i].lang { fail err("XTDE2210", "the merge keys of two sources have different properties") }
+            }
+        }
+    }
+    for s in 0..spec.sources.len() {
+        let q = spec.sources[s]
+        w.tree = false
+        // The things to select from: the context item, given items, or documents.
+        let anchors: Vec<Option<Item>> = []
+        if q.each_item != NONE {
+            let b = w.st.len()
+            w.eval(q.each_item)?
+            w.expand(b)?
+            for i in b..w.st.len() { anchors.push(.Some(w.st[i])) }
+            w.st.truncate(b)
+        } else if q.each_uri != NONE {
+            let b = w.st.len()
+            w.eval(q.each_uri)?
+            w.atomize(b)?
+            let uris: Vec<str> = [w.atom_str(w.st[i]) for i in b..w.st.len()]
+            w.st.truncate(b)
+            for u in uris {
+                let d = w.load_for(resolve_uri(w.symv(w.scs[sc].base), u), w.scs[sc].pkg)?
+                w.limit_accs(d, q.accs)
+                anchors.push(.Some(.Node(d)))
+            }
+        } else {
+            anchors.push(.None)
+        }
+        for a in 0..anchors.len() {
+            if anchors[a] is .Some(it) { w.cx = Focus { it, has: true, pos: a + 1, last: anchors.len() } } else { w.cx = old }
+            let b = w.st.len()
+            w.eval(q.select)?
+            w.expand(b)?
+            let items: Vec<Item> = [w.st[i] for i in b..w.st.len()]
+            w.st.truncate(b)
+            let rows: Vec<MRow> = []
+            for i in 0..items.len() {
+                w.cx = Focus { it: items[i], has: true }
+                let keys: Vec<Val> = []
+                for k in 0..hows.len() { keys.push(w.sort_value(q.keys + k.to_u32(), hows[k], "XTTE1020")?) }
+                rows.push(MRow { it: items[i], keys, src: s.to_u32() })
+            }
+            if q.sort {
+                let vals: Vec<Vec<Val>> = [r.keys.clone() for r in rows]
+                let order = w.order_rows(vals, hows, "XTTE2230")?
+                rows = [rows[i].clone() for i in order]
+            } else {
+                for i in 1..std.num.max(rows.len(), 1) {
+                    for k in 0..hows.len() {
+                        let o = w.cmp_sort(rows[i - 1].keys[k], rows[i].keys[k], hows[k], "XTTE2230")?
+                        if o is .Less { break }
+                        if o is .Greater { fail err("XTDE2220", "the input of a merge is not sorted") }
+                    }
+                }
+            }
+            lists.push(rows)
+        }
+    }
+    w.cx = old
+    // Merge: all rows sorted by key, sources in order among equals.
+    let all: Vec<MRow> = []
+    for l in lists { for r in l { all.push(r.clone()) } }
+    let vals: Vec<Vec<Val>> = [r.keys.clone() for r in all]
+    let order = w.order_rows(vals, hows, "XTTE2230")?
+    let groups: Vec<Vec<u64>> = []
+    for i in order {
+        let same = groups.len() > 0
+        if same {
+            let p = groups[groups.len() - 1][0]
+            for k in 0..hows.len() { if !(w.cmp_sort(all[p].keys[k], all[i].keys[k], hows[k], "XTTE2230")? is .Equal) { same = false } }
+        }
+        if same {
+            let k = groups.len() - 1
+            groups[k].push(i)
+        } else { groups.push([i]) }
+    }
+    let names: Vec<u32> = [s.name for s in spec.sources]
+    w.tree = tree
+    w.xc.rule = NONE
+    for g in 0..groups.len() {
+        let items: Vec<(u32, Item)> = [(all[i].src, all[i].it) for i in groups[g]]
+        w.mgroups.push(MergeGroup { items, names: names.clone() })
+        w.xc.merge = (w.mgroups.len() - 1).to_u32()
+        let b = w.st.len()
+        for k in all[groups[g][0]].keys { w.load(k) }
+        w.xc.mkey = w.keep(b)
+        w.cx = Focus { it: all[groups[g][0]].it, has: true, pos: g + 1, last: groups.len() }
+        w.eval(spec.action)?
+    }
+    w.cx = old
+    w.xc = xc
+}
+
+// ---- xsl:analyze-string ---------------------------------------------------------------------------------------------
+
+fn World.analyze_op(mut w: World, at: u32) needs { Outside } fails { Err } {
+    let b = w.st.len()
+    let e = w.kids[at]
+    w.eval(e)?
+    let s: str = ""
+    let base: u64 = 0
+    if w.st.len() > b && w.st[b] is .Str { at: p, n, .. } {
+        s = own(w.view(p, n))
+        base = p
+    }
+    w.st.truncate(b)
+    let pattern = w.avt_str(w.kids[at + 1], "")?
+    let flags = w.avt_str(w.kids[at + 2], "")?
+    let r = w.regex(pattern, flags) catch { Err { code, msg, .. } => { fail err(if code == "FORX0001" { "XTDE1145" } else { "XTDE1140" }, msg) } }
+    if s == "" { return }
+    let all = w.regexes[r].find_all(s)
+    let k = (w.regexes[r].groups.to_u64() + 1) * 2
+    // Pieces: where they start and end, and which match they are.
+    let pieces: Vec<(u64, u64, Option<u64>)> = []
+    let from: u64 = 0
+    for i in 0..all.len() / k {
+        if all[i * k] > from { pieces.push((from, all[i * k], .None)) }
+        pieces.push((all[i * k], all[i * k + 1], .Some(i)))
+        from = all[i * k + 1]
+    }
+    if from < s.len() { pieces.push((from, s.len(), .None)) }
+    let old = w.cx
+    let xc = w.xc
+    w.xc.rule = NONE
+    let mark = w.groups.len()
+    for i in 0..pieces.len() {
+        let p = pieces[i]
+        w.cx = Focus { it: .Str { t: .Str, n: (p.1 - p.0).to_u32(), at: base + p.0 }, has: true, pos: i + 1, last: pieces.len() }
+        let e = w.kids[at + (if p.2 is .Some(_) { 3 } else { 4 })]
+        w.xc.regex = Val {}
+        if p.2 is .Some(m) {
+            w.xc.regex = Val { at: w.groups.len().to_u32(), n: (k / 2).to_u32() }
+            for j in 0..k / 2 {
+                let x = all[m * k + j * 2]
+                let y = all[m * k + j * 2 + 1]
+                w.groups.push(if x == NOWHERE || y == NOWHERE { .Str { t: .Str, n: 0, at: 0 } } else { .Str { t: .Str, n: (y - x).to_u32(), at: base + x } })
+            }
+        }
+        if e != NONE { w.eval(e)? }
+    }
+    w.groups.truncate(mark)
+    w.cx = old
+    w.xc = xc
+}
+
+// ---- xsl:try --------------------------------------------------------------------------------------------------------
+
+fn World.try_run(mut w: World, at: u32, x: u32) needs { Outside } fails { Err } {
+    let m = w.save()
+    let tree = w.tree
+    let nres = w.pr.results.len()
+    let body = w.kids[at]
+    let b = w.st.len()
+    // The output is held back until nothing can go wrong any more.
+    w.tree = false
+    let r: Result<(), Err> = try {
+        w.eval(body)?
+        w.expand(b)?
+    }
+    if r is .Ok(_) {
+        w.tree = tree
+        w.emit(b)?
+        return
+    }
+    let .Err(e) = r else { return }
+    let e = e.clone()
+    if e.fatal || e.code == "XTDE0640" && e.ns == "" { fail e }
+    if x == 0 && w.st.len() > b { fail err("XTDE3530", "the output of xsl:try cannot be taken back: ${e.code} ${e.msg}") }
+    // What was being worked out when it happened can be tried again.
+    w.restore(m)
+    w.tree = tree
+    w.calm()
+    // A result that was finished stays.
+    let i = nres
+    while i < w.pr.results.len() { if w.pr.results[i].done { i += 1 } else { let _ = try w.pr.results.swap_remove(i) } }
+    let code = w.err_name(e)
+    for i in w.kids[at + 1]..w.kids[at + 1] + w.kids[at + 2] {
+        let c = w.catches[i]
+        let hit = false
+        for j in c.errors..c.errors + c.nerrors { if w.name_matches(w.err_tests[w.kids[j]], code) { hit = true } }
+        if !hit { continue }
+        let mark = w.vs.len()
+        let pfx = if e.ns == "" { "err" } else { e.pfx }
+        let ps = w.sym(pfx)
+        let six: Vec<Option<Item>> = [
+            .Some(.QName { t: .QName, name: code, pfx: ps }),
+            if e.msg == "" { .None } else { .Some(w.str(e.msg)) },
+            .None,
+            if e.module == "" { .None } else { .Some(w.str(e.module)) },
+            if e.line == 0 { .None } else { .Some(int(e.line.to_i64())) },
+            .None,
+        ]
+        for j in 0..six.len() {
+            let k = w.fp + c.slot.to_u64() + j
+            if j == 2 && e.has_val {
+                w.loc[k] = Val { at: e.at, n: e.n }
+                continue
+            }
+            let p = w.vs.len().to_u32()
+            if six[j] is .Some(it) {
+                w.vs.push(it)
+                w.loc[k] = Val { at: p, n: 1 }
+            } else {
+                w.loc[k] = Val { at: p, n: 0 }
+            }
+        }
+        w.eval(c.e)?
+        w.vs.truncate(mark)
+        return
+    }
+    fail e
+}
+
+/// Clears marks that say something is being worked out, after an error.
+fn World.calm(mut w: World) {
+    for i in 0..w.pr.keys.len() { w.pr.keys[i].busy = false }
+    for i in 0..w.pr.accs.len() { w.pr.accs[i].busy = false }
+}
+
+/// The code of an error as a name.
+pub fn World.err_name(mut w: World, e: Err) -> u32 {
+    w.name_of(if e.ns == "" { NS_ERR } else if e.ns == "-" { "" } else { e.ns }, e.code)
+}

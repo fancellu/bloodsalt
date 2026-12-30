@@ -1,0 +1,476 @@
+namespace suite
+
+// The W3C QT3 suite: XPath expressions with expected results.
+
+const NS_QT3: str = "http://www.w3.org/2010/09/qt-fots-catalog"
+
+pub struct Case { pub name: str, pub ok: bool, pub why: str }
+
+fn attr(w: salt.World, n: u32, name: str) -> Option<str> {
+    let i = n + 1
+    while i < w.nodes[n].end && w.nodes[i].kind is .Attr {
+        if w.local(w.nodes[i].name) == name && w.uri(w.nodes[i].name) == "" { return .Some(w.view(w.nodes[i].at, w.nodes[i].n).to_owned()) }
+        i += 1
+    }
+    .None
+}
+
+fn elems(w: salt.World, n: u32, name: str) -> Vec<u32> {
+    let out: Vec<u32> = []
+    if n == salt.NONE { return out }
+    let i = w.first_child(n)
+    while i != salt.NONE {
+        if w.nodes[i].kind is .Elem && (name == "" || w.local(w.nodes[i].name) == name) { out.push(i) }
+        i = w.next_sibling(i)
+    }
+    out
+}
+
+fn elem(w: salt.World, n: u32, name: str) -> u32 {
+    let l = elems(w, n, name)
+    if l.len() > 0 { l[0] } else { salt.NONE }
+}
+
+/// The root element of a document.
+fn root_elem(w: salt.World, d: u32) -> u32 { elem(w, d, "") }
+
+fn dir_of(path: str) -> str {
+    let b: [u8] = path
+    let cut: u64 = 0
+    for i in 0..b.len() { if b[i] == '/' { cut = i } }
+    path[..cut].clone()
+}
+
+/// Reads a catalog file into its own world.
+fn read_catalog(mut w: salt.World, path: str) -> u32 needs { std.sys.Fs } fails { salt.Err } {
+    provide { Disk(Places {}) } {
+        let bytes = salt.Outside.fetch(to_uri(path))?
+        w.parse_xml(salt.decode_xml(bytes)?, salt.XmlOpts { base: to_uri(path) })?
+    }
+}
+
+/// Sets up a world for a test: namespaces, variables, the context item.
+fn set_up(cat: salt.World, env: u32, dir: str, mut w: salt.World, mut c: salt.Comp) needs { salt.Outside } fails { salt.Err } {
+    let pairs: [(str, str); 7] = [
+        ("fn", salt.NS_FN), ("xs", salt.NS_XS), ("math", salt.NS_MATH), ("map", salt.NS_MAP), ("array", salt.NS_ARRAY), ("err", salt.NS_ERR),
+        ("xsi", salt.NS_XSI),
+    ]
+    for p in pairs {
+        let a = w.sym(p.0)
+        let b = w.sym(p.1)
+        c.sc.nsm = w.ns_with(c.sc.nsm, a, b)
+    }
+    if env == salt.NONE { return }
+    for n in elems(cat, env, "namespace") {
+        let a = w.sym(attr(cat, n, "prefix") ?? "")
+        let b = w.sym(attr(cat, n, "uri") ?? "")
+        if a == 0 { c.sc.elem_ns = b }
+        c.sc.nsm = w.ns_with(c.sc.nsm, a, b)
+    }
+    let base = elem(cat, env, "static-base-uri")
+    if base != salt.NONE {
+        let u = attr(cat, base, "uri") ?? ""
+        c.sc.base = if u == "#UNDEFINED" { 0 } else { w.sym(u) }
+    }
+    for n in elems(cat, env, "collation") {
+        let u = attr(cat, n, "uri") ?? ""
+        if u.ends_with("/caseblind") {
+            // Saxon's driver makes this one up as well.
+            let s = w.sym(u)
+            w.colls.push(salt.Collation { uri: s, ascii_ci: true })
+        }
+        if attr(cat, n, "default") is .Some(d) && d == "true" { c.sc.coll = w.coll_id(attr(cat, n, "uri") ?? "", "")? }
+    }
+    for n in elems(cat, env, "decimal-format") {
+        let f = salt.DecFormat {}
+        let i = n + 1
+        while i < cat.nodes[n].end && cat.nodes[i].kind is .Attr {
+            let v: str = cat.view(cat.nodes[i].at, cat.nodes[i].n).to_owned()
+            let first: u32 = if v == "" { 0 } else { std.text.decode_char(v, 0).c }
+            match cat.local(cat.nodes[i].name) {
+                "name" => {
+                    let (p, l) = salt.split_qname(v)
+                    let u: u32 = if p == "" { 0 } else { let ps = w.sym(p); w.ns_get(c.sc.nsm, ps) ?? { let cp = cat.sym_ix.get_view_str(p); let cu: str = if cp is .Some(k) { match cat.ns_get(cat.nodes[n].nsm, k) { .Some(z) => cat.symv(z).to_owned(), .None => "" } } else { "" }; w.sym(cu) } }
+                    let ls = w.sym(l)
+                    f.name = w.name(u, ls)
+                },
+                "decimal-separator" => { f.point = first },
+                "grouping-separator" => { f.group = first },
+                "infinity" => { f.infinity = v },
+                "minus-sign" => { f.minus = first },
+                "NaN" => { f.nan = v },
+                "percent" => { f.percent = first },
+                "per-mille" => { f.per_mille = first },
+                "zero-digit" => { f.zero = first },
+                "digit" => { f.digit = first },
+                "pattern-separator" => { f.sep = first },
+                "exponent-separator" => { f.exp = first },
+                _ => {},
+            }
+            i += 1
+        }
+        w.formats.push(f)
+    }
+    for n in elems(cat, env, "source") {
+        let file = attr(cat, n, "file") ?? continue
+        let role = attr(cat, n, "role") ?? ""
+        let uri = attr(cat, n, "uri") ?? to_uri(std.path.join(dir, file))
+        if role == "" { continue }
+        let d = w.load_doc(uri)?
+        if role == "." {
+            w.cx = salt.Focus { it: .Node(d), has: true, pos: 1, last: 1 }
+        } else if role.starts_with("$") {
+            let v = w.keep_one(.Node(d))
+            bind(mut w, mut c, role[1..].clone(), v)
+        }
+    }
+    for n in elems(cat, env, "param") {
+        let sel = attr(cat, n, "select") ?? "()"
+        let e = w.compile(mut c, sel)?
+        let k = w.st.len()
+        w.run_expr(e, c.frames[0].slots)?
+        let v = w.keep(k)
+        bind(mut w, mut c, attr(cat, n, "name") ?? "", v)
+    }
+    let ci = elem(cat, env, "context-item")
+    if ci != salt.NONE {
+        let e = w.compile(mut c, attr(cat, ci, "select") ?? "()")?
+        let k = w.st.len()
+        w.run_expr(e, c.frames[0].slots)?
+        w.cx = salt.Focus { it: w.st[k], has: true, pos: 1, last: 1 }
+        w.st.truncate(k)
+    }
+}
+
+/// Makes a global variable that has its value already.
+fn bind(mut w: salt.World, mut c: salt.Comp, name: str, v: salt.Val) {
+    let (p, l) = salt.split_qname(name)
+    let ps = w.sym(p)
+    let u: u32 = if p == "" { 0 } else { w.ns_get(c.sc.nsm, ps) ?? 0 }
+    let ls = w.sym(l)
+    let n = w.name(u, ls)
+    w.globals.push(salt.Global { name: n, state: .Done, val: v })
+    c.globals.insert(n, (w.globals.len() - 1).to_u32())
+}
+
+/// The files that an environment gives names to.
+fn places_of(cat: salt.World, env: u32, dir: str) -> Places {
+    let p = Places {}
+    if env == salt.NONE { return p }
+    let list = elems(cat, env, "source")
+    list.append_move(elems(cat, env, "resource"))
+    for c in elems(cat, env, "collection") {
+        let uri = attr(cat, c, "uri") ?? ""
+        for s in elems(cat, c, "source") {
+            let f = attr(cat, s, "file") ?? continue
+            let u = attr(cat, s, "uri") ?? to_uri(std.path.join(dir, f))
+            // The engine asks for absolute URIs.
+            let base = to_uri("$dir/x")
+            let full = salt.resolve_uri(base, u)
+            p.members.push((uri.clone(), full.clone()))
+            if uri != "" && salt.resolve_uri(base, uri) != uri { p.members.push((salt.resolve_uri(base, uri), full.clone())) }
+            p.uris.push((full, std.path.join(dir, f)))
+        }
+    }
+    for n in list {
+        let f = attr(cat, n, "file") ?? continue
+        if attr(cat, n, "uri") is .Some(u) { p.uris.push((salt.resolve_uri(to_uri("$dir/x"), u), std.path.join(dir, f))) }
+    }
+    p
+}
+
+/// Evaluates an XPath expression about the result, which is `$result`.
+fn about(mut w: salt.World, mut c: salt.Comp, text: str) -> bool needs { salt.Outside } fails { salt.Err } {
+    let m = w.save()
+    let cx = w.cx
+    let e = w.compile(mut c, text)?
+    let k = w.st.len()
+    w.run_expr(e, c.frames[0].slots)?
+    let r = w.ebv(k)?
+    w.restore(m)
+    w.cx = cx
+    r
+}
+
+fn result_text(mut w: salt.World, o: Outcome) -> str fails { salt.Err } {
+    if o.text is .Some(t) { return t.clone() }
+    let k = w.st.len()
+    w.load(o.val)
+    let p = salt.OutProps { method: "xml", omit: "yes", indent: "no" }
+    let s: str = match try w.serialize(k, p) {
+        .Ok(s) => s.clone(),
+        // Characters that only XML 1.1 has.
+        .Err(e) => if e.code == "SERE0006" { p.version = "1.1"; w.serialize(k, p)? } else { fail e.clone() },
+    }
+    w.st.truncate(k)
+    s
+}
+
+/// Checks one assertion; the answer is empty when it holds, and else says what is wrong.
+pub fn check(cat: salt.World, n: u32, dir: str, mut w: salt.World, mut c: salt.Comp, o: Outcome) -> str needs { salt.Outside } {
+    let what: str = cat.local(cat.nodes[n].name).to_owned()
+    let text: str = text_of(cat, n)
+    match what {
+        "all-of" => {
+            for k in elems(cat, n, "") {
+                let r = check(cat, k, dir, mut w, mut c, o)
+                if r != "" { return r }
+            }
+            return ""
+        },
+        "any-of" => {
+            let last: str = "nothing expected"
+            for k in elems(cat, n, "") {
+                last = check(cat, k, dir, mut w, mut c, o)
+                if last == "" { return "" }
+            }
+            return last
+        },
+        "not" => {
+            let k = elems(cat, n, "")
+            return if k.len() > 0 && check(cat, k[0], dir, mut w, mut c, o) != "" { "" } else { "not() does not hold" }
+        },
+        "error" | "assert-serialization-error" => {
+            let want = attr(cat, n, "code") ?? "*"
+            if !want.starts_with("Q{") && (try want.find(":")).ok() is .Some(i) { want = "Q{${cat_uri(cat, n, salt.own(want[..i]))}}${salt.own(want[i + 1..])}" }
+            match o.error {
+                .None => {
+                    if what == "error" || o.text is .Some(_) { return "no error, but $want was expected" }
+                    // The error is to come when the result is written.
+                    let p = w.main_props()
+                    return match try w.write(o.val, p) {
+                        .Ok(_) => "no error, but $want was expected",
+                        .Err(e) => if want == "*" || e.code == want { "" } else { "error ${e.code} instead of $want: ${e.msg}" },
+                    }
+                },
+                .Some(e) => {
+                    let code: str = if e.ns == "" { e.code.clone() } else { "Q{${if e.ns == "-" { "" } else { e.ns }}}${e.code}" }
+                    if want == "*" || want == code { return "" }
+                    return "error $code instead of $want: ${e.msg}"
+                },
+            }
+        },
+        _ => {},
+    }
+    if o.error is .Some(e) { return "error ${e.code}: ${e.msg}" }
+    let r: Result<str, salt.Err> = try {
+        match what {
+            "assert" => if about(mut w, mut c, text)? { "" } else { "assert $text" },
+            "assert-true" => if about(mut w, mut c, "(count($$result) = 1 and $$result instance of xs:boolean and $$result)")? { "" } else { "not true" },
+            "assert-false" => if about(mut w, mut c, "(count($$result) = 1 and $$result instance of xs:boolean and not($$result))")? { "" } else { "not false" },
+            "assert-empty" => if o.val.n == 0 { "" } else { "not empty" },
+            "assert-count" => if about(mut w, mut c, "count($$result) = $text")? { "" } else { "count is ${w.val_len(o.val)}, not $text" },
+            "assert-eq" => if about(mut w, mut c, "($text) eq $$result")? { "" } else { "${shown(mut w, o)} is not eq $text" },
+            "assert-deep-eq" => if about(mut w, mut c, "deep-equal(($text), $$result)")? { "" } else { "${shown(mut w, o)} is not deep-equal to $text" },
+            "assert-permutation" => {
+                // Cross off each expected item once.
+                let e = w.compile(mut c, "($text)")?
+                let k = w.st.len()
+                w.run_expr(e, c.frames[0].slots)?
+                w.expand(k)?
+                let want: Vec<salt.Item> = [w.st[i] for i in k..w.st.len()]
+                w.st.truncate(k)
+                w.load(o.val)
+                w.expand(k)?
+                let got: Vec<salt.Item> = [w.st[i] for i in k..w.st.len()]
+                w.st.truncate(k)
+                let left: Vec<salt.Item> = got.clone()
+                for x in want {
+                    let hit: Option<u64> = .None
+                    for i in 0..left.len() { if hit is .None && w.deep_equal(x, left[i], 0)? { hit = .Some(i) } }
+                    if hit is .Some(i) { left = [left[j] for j in 0..left.len() if j != i] }
+                }
+                if left.len() == 0 && got.len() == want.len() { "" } else { "${shown(mut w, o)} is not a permutation of $text" }
+            },
+            "assert-type" => if about(mut w, mut c, "$$result instance of $text")? { "" } else { "${shown(mut w, o)} is not a $text" },
+            "assert-string-value" => {
+                let parts: Vec<str> = []
+                for i in 0..o.val.n {
+                    let x = w.val_at(o.val, i)
+                    parts.push(w.string_fn(x)?)
+                }
+                let got = std.text.join(parts, " ")
+                let want: str = text.clone()
+                if attr(cat, n, "normalize-space") is .Some(v) && (v == "true" || v == "1") {
+                    got = salt.collapse_ws(got)
+                    want = salt.collapse_ws(want)
+                }
+                if got == want { "" } else { "string ${salt.show_short(got)} is not ${salt.show_short(want)}" }
+            },
+            "assert-xml" => {
+                let want: str = match attr(cat, n, "file") {
+                    .Some(f) => salt.decode_xml(salt.Outside.fetch(to_uri(std.path.join(dir, f)))?)?,
+                    .None => text.clone(),
+                }
+                let got = result_text(mut w, o)?
+                if same_xml(got, want, false) { "" } else { "XML ${salt.show_short(got)} is not ${salt.show_short(want)}" }
+            },
+            "serialization-matches" => {
+                let got = result_text(mut w, o)?
+                let r = salt.compile_regex(text, attr(cat, n, "flags") ?? "", false)?
+                let m = salt.Matcher {}
+                if r.find(mut m, got, 0) { "" } else { "${salt.show_short(got)} does not match ${salt.show_short(text)}" }
+            },
+            _ => "unknown assertion $what",
+        }
+    }
+    match r {
+        .Ok(s) => s.clone(),
+        .Err(e) => "checking $what: ${e.code} ${e.msg}",
+    }
+}
+
+fn shown(mut w: salt.World, o: Outcome) -> str {
+    let k = w.st.len()
+    w.load(o.val)
+    let s = w.serialize(k, salt.OutProps { method: "adaptive", separator: .Some(", ") }) ?? "?"
+    w.st.truncate(k)
+    salt.show_short(s)
+}
+
+fn text_of(w: salt.World, n: u32) -> str {
+    let out: str = ""
+    for i in n + 1..w.nodes[n].end {
+        if w.nodes[i].kind is .Text { out.push(w.view(w.nodes[i].at, w.nodes[i].n)) }
+    }
+    out
+}
+
+/// What a test asks of the processor's configuration, as Saxon's driver sets it.
+fn switches(cat: salt.World, t: u32, mut w: salt.World, mut c: salt.Comp) {
+    let list = elems(cat, t, "dependency")
+    list.append_move(elems(cat, w_parent(cat, t), "dependency"))
+    for d in list {
+        let ty = attr(cat, d, "type") ?? ""
+        let v = attr(cat, d, "value") ?? ""
+        if attr(cat, d, "satisfied") is .Some(s) && s == "false" { continue }
+        if ty == "xsd-version" && v == "1.0" { w.xsd10 = true }
+        if ty == "xml-version" && v == "1.1" { w.xml11 = true }
+        if ty == "feature" && v == "xpath-1.0-compatibility" { c.sc.v1 = true }
+    }
+}
+
+fn w_parent(w: salt.World, n: u32) -> u32 { w.nodes[n].parent }
+
+/// Runs one test case.
+fn run_case(cat: salt.World, t: u32, env: u32, env_dir: str, dir: str, set_file: str) -> str needs { std.sys.Fs, std.sys.Clock } {
+    let places = places_of(cat, env, env_dir)
+    provide { Disk(move places) } {
+        let w = salt.World.new()
+        set_clock(mut w)
+        let c = salt.Comp {}
+        c.sc.base = w.sym(to_uri(set_file))
+        let o = Outcome {}
+        let q = elem(cat, t, "test")
+        let m = w.save()
+        let run: Result<salt.Val, salt.Err> = try {
+            switches(cat, t, mut w, mut c)
+            set_up(cat, env, env_dir, mut w, mut c)?
+            let text = match attr(cat, q, "file") {
+                .Some(f) => salt.decode_xml(salt.Outside.fetch(to_uri(std.path.join(dir, f)))?)?,
+                .None => text_of(cat, q),
+            }
+            let e = w.compile(mut c, text)?
+            let k = w.st.len()
+            w.run_expr(e, c.frames[0].slots)?
+            w.keep(k)
+        }
+        match run {
+            .Ok(v) => {
+                o.val = v
+                bind(mut w, mut c, "result", v)
+            },
+            .Err(e) => {
+                o.error = .Some(e.clone())
+                w.restore(m)
+            },
+        }
+        let kids = elems(cat, elem(cat, t, "result"), "")
+        if kids.len() == 0 { "no expected result" } else { check(cat, kids[0], dir, mut w, mut c, o) }
+    }
+}
+
+/// Gives a run the time of day.
+pub fn set_clock(mut w: salt.World) needs { std.sys.Clock } {
+    let ns: i64 = std.sys.Clock.wall().ns
+    w.now = .Dt { t: .DateTime, tz: 0, ns: (ns % 1_000_000_000).to_u32() / 1_000_000 * 1_000_000, s: ns / 1_000_000_000 }
+}
+
+/// Runs the test cases of one set that are wanted, and prints a line for each.
+pub fn run_qt3(root: str, set: str, wanted: Set<str>) needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { salt.Err, std.sys.IoError } {
+    let top = salt.World.new()
+    let main = std.path.join(root, "catalog.xml")
+    let d = read_catalog(mut top, main)?
+    let croot = root_elem(top, d)
+    let cat = salt.World.new()
+    for s in elems(top, croot, "test-set") {
+        if (attr(top, s, "name") ?? "") != set { continue }
+        let file = std.path.join(root, attr(top, s, "file") ?? "")
+        let dir = dir_of(file)
+        let doc = read_catalog(mut cat, file)?
+        let r = root_elem(cat, doc)
+        for t in elems(cat, r, "test-case") {
+            let name = attr(cat, t, "name") ?? ""
+            if !wanted.contains(name) { continue }
+            std.sys.Stdio.write_out("> $name\n")?
+            let e = elem(cat, t, "environment")
+            let ref_name = if e == salt.NONE { "" } else { attr(cat, e, "ref") ?? "" }
+            let env = e
+            let why: str = ""
+            if ref_name != "" {
+                env = salt.NONE
+                for x in elems(cat, r, "environment") { if (attr(cat, x, "name") ?? "") == ref_name { env = x } }
+                if env == salt.NONE {
+                    // A shared environment in the main catalog.
+                    let g = salt.NONE
+                    for x in elems(top, croot, "environment") { if (attr(top, x, "name") ?? "") == ref_name { g = x } }
+                    if g != salt.NONE {
+                        why = run_shared(top, g, root, cat, t, dir, file)
+                        std.sys.Stdio.write_out(if why == "" { "+\n" } else { "- ${why.replace("\n", " ")}\n" })?
+                        continue
+                    }
+                }
+            }
+            why = run_case(cat, t, env, dir, dir, file)
+            std.sys.Stdio.write_out(if why == "" { "+\n" } else { "- ${why.replace("\n", " ")}\n" })?
+        }
+    }
+}
+
+/// The same as [[run_case]], with an environment that is in another file.
+fn run_shared(top: salt.World, env: u32, root: str, cat: salt.World, t: u32, dir: str, file: str) -> str needs { std.sys.Fs, std.sys.Clock } {
+    let places = places_of(top, env, root)
+    provide { Disk(move places) } {
+        let w = salt.World.new()
+        set_clock(mut w)
+        let c = salt.Comp {}
+        c.sc.base = w.sym(to_uri(file))
+        let o = Outcome {}
+        let q = elem(cat, t, "test")
+        let m = w.save()
+        let run: Result<salt.Val, salt.Err> = try {
+            switches(cat, t, mut w, mut c)
+            set_up(top, env, root, mut w, mut c)?
+            let text = match attr(cat, q, "file") {
+                .Some(f) => salt.decode_xml(salt.Outside.fetch(to_uri(std.path.join(dir, f)))?)?,
+                .None => text_of(cat, q),
+            }
+            let e = w.compile(mut c, text)?
+            let k = w.st.len()
+            w.run_expr(e, c.frames[0].slots)?
+            w.keep(k)
+        }
+        match run {
+            .Ok(v) => {
+                o.val = v
+                bind(mut w, mut c, "result", v)
+            },
+            .Err(e) => {
+                o.error = .Some(e.clone())
+                w.restore(m)
+            },
+        }
+        let kids = elems(cat, elem(cat, t, "result"), "")
+        if kids.len() == 0 { "no expected result" } else { check(cat, kids[0], dir, mut w, mut c, o) }
+    }
+}

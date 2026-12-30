@@ -1,0 +1,154 @@
+namespace salt
+
+// Unicode properties, normalization, and case mapping over the generated tables.
+
+pub const CATEGORIES: [str; 30] = [
+    "Lu", "Ll", "Lt", "Lm", "Lo", "Mn", "Mc", "Me", "Nd", "Nl", "No", "Pc", "Pd", "Ps", "Pe", "Pi", "Pf", "Po", "Sm",
+    "Sc", "Sk", "So", "Zs", "Zl", "Zp", "Cc", "Cf", "Cs", "Co", "Cn",
+]
+
+/// The last index in a sorted table whose value is not above `x`; 0 if all are.
+priv fn floor_index(t: [u32], x: u32, mask: u32) -> u64 {
+    let lo: u64 = 0
+    let hi = t.len()
+    while lo + 1 < hi {
+        let mid = (lo + hi) / 2
+        if t[mid] & mask <= x { lo = mid } else { hi = mid }
+    }
+    lo
+}
+
+/// The general category, an index into [[CATEGORIES]].
+pub fn category(c: u32) -> u32 { GC_RUNS[floor_index(GC_RUNS, c, 0x1F_FFFF)] >> 21 }
+
+/// The value of a decimal digit in any script, or `.None`.
+pub fn digit_value(c: u32) -> Option<u32> {
+    if c >= '0' && c <= '9' { return .Some(c - '0') }
+    if c < 128 { return .None }
+    let z = DIGIT_ZEROS[floor_index(DIGIT_ZEROS, c, 0x1F_FFFF)]
+    if c >= z && c - z < 10 { .Some(c - z) } else { .None }
+}
+
+/// The characters that differ from `c` only in case.
+pub fn case_variants(c: u32) -> Vec<u32> {
+    let out: Vec<u32> = []
+    let i = floor_index(FOLD_A, c, 0x1F_FFFF)
+    while i > 0 && FOLD_A[i - 1] == c { i -= 1 }
+    while i < FOLD_A.len() && FOLD_A[i] == c {
+        out.push(FOLD_B[i])
+        i += 1
+    }
+    out
+}
+
+priv fn compat(c: u32) -> Option<(u64, u64)> {
+    if c < 160 { return .None }
+    let i = floor_index(COMPAT_KEYS, c, 0x1F_FFFF)
+    if COMPAT_KEYS[i] != c { return .None }
+    .Some((COMPAT_STARTS[i].to_u64(), COMPAT_STARTS[i + 1].to_u64()))
+}
+
+priv fn decompose_into(mut out: Vec<u32>, c: u32, k: bool) {
+    if c < 160 {
+        out.push(c)
+        return
+    }
+    if k && compat(c) is .Some(r) {
+        for i in r.0..r.1 { decompose_into(mut out, COMPAT_DATA[i], k) }
+        return
+    }
+    match std.text.decompose(std.text.Char(c)) {
+        .None => out.push(c),
+        .Some(d) => match d {
+            .Single(a) => decompose_into(mut out, a, k),
+            .Pair(a, b) => {
+                decompose_into(mut out, a, k)
+                decompose_into(mut out, b, k)
+            },
+        },
+    }
+}
+
+priv fn ccc(c: u32) -> u8 { std.text.combining_class(std.text.Char(c)) }
+
+/// The full decomposition with marks in canonical order.
+pub fn decomposed(s: str, k: bool) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for c in s.chars() { decompose_into(mut out, c, k) }
+    let i: u64 = 1
+    while i < out.len() {
+        let c = out[i]
+        let x = ccc(c)
+        if x != 0 {
+            let j = i
+            while j > 0 && ccc(out[j - 1]) > x {
+                out[j] = out[j - 1]
+                j -= 1
+            }
+            out[j] = c
+        }
+        i += 1
+    }
+    out
+}
+
+/// `fn:normalize-unicode`. `form` is one of NFC, NFD, NFKC and NFKD.
+pub fn normalize(s: str, form: str) -> str {
+    if std.text.is_ascii(s) { return s.clone() }
+    let cs = decomposed(s, form == "NFKC" || form == "NFKD")
+    if form == "NFC" || form == "NFKC" {
+        let out: Vec<u32> = []
+        let starter: u64 = std.u64.MAX
+        let last: u8 = 0
+        for c in cs {
+            let x = ccc(c)
+            if starter != std.u64.MAX && (last < x || last == 0) && (out.len() == starter + 1 || last < x) {
+                if std.text.compose(std.text.Char(out[starter]), std.text.Char(c)) is .Some(j) {
+                    let u: u32 = j
+                    out[starter] = u
+                    continue
+                }
+            }
+            if x == 0 {
+                starter = out.len()
+                last = 0
+            } else {
+                last = x
+            }
+            out.push(c)
+        }
+        cs = out
+    }
+    let r: str = ""
+    for c in cs { r.push_scalar(c) }
+    r
+}
+
+/// The characters of a block, by its name after `Is`.
+pub fn block(name: str) -> Vec<(u32, u32)> {
+    let out: Vec<(u32, u32)> = []
+    for i in 0..BLOCK_NAMES.len() {
+        if BLOCK_NAMES[i] == name { out.push((BLOCK_BOUNDS[i * 2], BLOCK_BOUNDS[i * 2 + 1] + 1)) }
+    }
+    out
+}
+
+/// `fn:upper-case` and `fn:lower-case`: full mappings, so one character can become several.
+pub fn change_case(s: str, upper: bool) -> str {
+    if std.text.is_ascii(s) { return if upper { std.text.ascii_upper_str(s) } else { std.text.ascii_lower_str(s) } }
+    let out = std.bytes.Bytes.with_capacity(s.len())
+    for c in s.chars() {
+        if c < 128 {
+            out.push_byte(if upper { std.text.ascii_upper(c.to_u8()) } else { std.text.ascii_lower(c.to_u8()) })
+            continue
+        }
+        let i = if upper { floor_index(UP_KEYS, c, 0x1F_FFFF) } else { floor_index(LOW_KEYS, c, 0x1F_FFFF) }
+        if (if upper { UP_KEYS[i] } else { LOW_KEYS[i] }) != c {
+            push_char(mut out, c)
+            continue
+        }
+        let (a, b) = if upper { (UP_STARTS[i], UP_STARTS[i + 1]) } else { (LOW_STARTS[i], LOW_STARTS[i + 1]) }
+        for k in a..b { push_char(mut out, if upper { UP_DATA[k] } else { LOW_DATA[k] }) }
+    }
+    out.to_str() ?? ""
+}

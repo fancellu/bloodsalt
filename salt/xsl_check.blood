@@ -1,0 +1,176 @@
+namespace salt
+
+// What may be where in a stylesheet: the attributes and the content of every XSLT element.
+
+/// `name|attributes, ! after required ones|content`. The content is `empty`, `seq` (a sequence constructor), `text`, or
+/// `only:` and the elements that may be there.
+const ELEMENTS: [str; 78] = [
+    "accept|component! names! visibility!|empty",
+    "accumulator|name! initial-value! as streamable|only:accumulator-rule",
+    "accumulator-rule|match! phase select|seq",
+    "analyze-string|select! regex! flags|only:matching-substring non-matching-substring fallback",
+    "apply-imports||only:with-param",
+    "apply-templates|select mode|only:sort with-param",
+    "assert|test! select error-code|seq",
+    "attribute|name! namespace select separator type validation|seq",
+    "attribute-set|name! use-attribute-sets visibility streamable|only:attribute",
+    "break|select|seq",
+    "call-template|name!|only:with-param",
+    "catch|errors select|seq",
+    "character-map|name! use-character-maps|only:output-character",
+    "choose||only:when otherwise",
+    "comment|select|seq",
+    "context-item|as use|empty",
+    "copy|select copy-namespaces inherit-namespaces use-attribute-sets type validation|seq",
+    "copy-of|select! copy-accumulators copy-namespaces type validation|empty",
+    "decimal-format|name decimal-separator grouping-separator infinity minus-sign exponent-separator NaN percent per-mille zero-digit digit pattern-separator|empty",
+    "document|validation type|seq",
+    "element|name! namespace inherit-namespaces use-attribute-sets type validation|seq",
+    "evaluate|xpath! as base-uri with-params context-item namespace-context schema-aware|only:with-param fallback",
+    "expose|component! names! visibility!|empty",
+    "fallback||seq",
+    "for-each|select!|seq",
+    "for-each-group|select! group-by group-adjacent group-starting-with group-ending-with composite collation|seq",
+    "fork||only:sequence for-each-group fallback",
+    "function|name! as visibility streamability override override-extension-function identity-sensitive new-each-time cache|seq",
+    "global-context-item|as use|empty",
+    "if|test!|seq",
+    "import|href!|empty",
+    "import-schema|namespace schema-location|only:schema",
+    "include|href!|empty",
+    "iterate|select!|seq",
+    "key|name! match! use composite collation|seq",
+    "map||seq",
+    "map-entry|key! select|seq",
+    "matching-substring||seq",
+    "merge||only:merge-source merge-action fallback",
+    "merge-action||seq",
+    "merge-key|select lang order collation case-order data-type|seq",
+    "merge-source|name for-each-item for-each-source select! streamable use-accumulators sort-before-merge validation type|only:merge-key",
+    "message|select terminate error-code|seq",
+    "mode|name streamable use-accumulators on-no-match on-multiple-match warning-on-no-match warning-on-multiple-match typed visibility|empty",
+    "namespace|name! select|seq",
+    "namespace-alias|stylesheet-prefix! result-prefix!|empty",
+    "next-iteration||only:with-param",
+    "next-match||only:with-param fallback",
+    "non-matching-substring||seq",
+    "number|value select level count from format lang letter-value ordinal start-at grouping-separator grouping-size|empty",
+    "on-completion|select|seq",
+    "on-empty|select|seq",
+    "on-non-empty|select|seq",
+    "otherwise||seq",
+    "output|name method allow-duplicate-names build-tree byte-order-mark cdata-section-elements doctype-public doctype-system encoding escape-uri-attributes html-version include-content-type indent item-separator json-node-output-method media-type normalization-form omit-xml-declaration parameter-document standalone suppress-indentation undeclare-prefixes use-character-maps version|empty",
+    "output-character|character! string!|empty",
+    "override||only:template function variable param attribute-set",
+    "package|id name package-version input-type-annotations declared-modes|top",
+    "param|name! select as required tunnel static|seq",
+    "perform-sort|select|seq",
+    "preserve-space|elements!|empty",
+    "processing-instruction|name! select|seq",
+    "result-document|format href validation type method allow-duplicate-names build-tree byte-order-mark cdata-section-elements doctype-public doctype-system encoding escape-uri-attributes html-version include-content-type indent item-separator json-node-output-method media-type normalization-form omit-xml-declaration parameter-document standalone suppress-indentation undeclare-prefixes use-character-maps output-version|seq",
+    "sequence|select|seq",
+    "sort|select lang order collation stable case-order data-type|seq",
+    "source-document|href! streamable use-accumulators validation type|seq",
+    "strip-space|elements!|empty",
+    "stylesheet|id input-type-annotations|top",
+    "template|match name priority mode as visibility|seq",
+    "text|disable-output-escaping|text",
+    "transform|id input-type-annotations|top",
+    "try|select rollback-output|seq",
+    "use-package|name! package-version|only:accept override",
+    "value-of|select separator disable-output-escaping|seq",
+    "variable|name! select as static visibility|seq",
+    "when|test!|seq",
+    "where-populated||seq",
+    "with-param|name! select as tunnel|seq",
+]
+
+const STANDARD: [str; 9] = [
+    "default-collation", "default-mode", "default-validation", "exclude-result-prefixes", "expand-text", "extension-element-prefixes",
+    "use-when", "version", "xpath-default-namespace",
+]
+
+/// Elements that can be instructions in a sequence constructor.
+const INSTRUCTIONS: [str; 42] = [
+    "analyze-string", "apply-imports", "apply-templates", "assert", "attribute", "break", "call-template", "choose", "comment", "copy",
+    "copy-of", "document", "element", "evaluate", "fallback", "for-each", "for-each-group", "fork", "if", "iterate", "map", "map-entry",
+    "merge", "message", "namespace", "next-iteration", "next-match", "number", "on-empty", "on-non-empty", "perform-sort",
+    "processing-instruction", "result-document", "sequence", "source-document", "text", "try", "value-of", "variable", "where-populated",
+    "param", "sort",
+]
+
+const DECLARATIONS: [str; 23] = [
+    "accumulator", "attribute-set", "character-map", "decimal-format", "function", "global-context-item", "import", "import-schema", "include",
+    "key", "mode", "namespace-alias", "output", "param", "preserve-space", "strip-space", "template", "use-package", "variable", "expose",
+    "package", "stylesheet", "transform",
+]
+
+pub fn is_instruction(s: str) -> bool { in_list(s, INSTRUCTIONS) && s != "param" && s != "sort" }
+
+fn element_row(name: str) -> Option<Vec<str>> {
+    for r in ELEMENTS {
+        if r.starts_with(name) && r.len() > name.len() && r.byte(name.len()) == '|' { return .Some(r.split("|")) }
+    }
+    .None
+}
+
+/// Checks the attributes and the kind of children of an XSLT element.
+fn World.check_elem(mut w: World, mut x: Xc, n: u32) fails { Err } {
+    let l: str = w.local(w.nodes[n].name).to_owned()
+    let row = element_row(l) ?? { fail w.at_node("XTSE0010", n, "xsl:$l is not an element of XSLT") }
+    let forward = x.version > 3.0
+    let words = row[1].split(" ")
+    let i = n + 1
+    while i < w.nodes[n].end && w.nodes[i].kind is .Attr {
+        let a = w.nodes[i]
+        let k: str = w.local(a.name).to_owned()
+        let u: str = w.uri(a.name).to_owned()
+        i += 1
+        if u == NS_XSL { fail w.at_node("XTSE0090", n, "xsl:$k on an XSLT element") }
+        if u != "" { continue }
+        if k.starts_with("_") { k = k[1..].clone() }
+        if in_list(k, STANDARD) { continue }
+        let known = false
+        for z in words { if z == k || z == "$k!" { known = true } }
+        if !known && !forward { fail w.at_node("XTSE0090", n, "xsl:$l has no attribute $k") }
+    }
+    for z in words {
+        if z.ends_with("!") && w.xa(x, n, z[..z.len() - 1]) is .None { fail w.at_node(if w.xa(x, n, "type") is .Some(_) && in_list("type", words) { "XTSE1660" } else { "XTSE0010" }, n, "xsl:$l needs the attribute ${z[..z.len() - 1]}") }
+    }
+    let content = row[2].clone()
+    if content == "seq" || content == "top" { return }
+    let only: Vec<str> = if content.starts_with("only:") { content.replace("only:", "").split(" ") } else { [] }
+    let c = w.first_child(n)
+    while c != NONE {
+        let y = w.nodes[c]
+        if y.kind is .Text && content != "text" {
+            if !all_ws(w.view(y.at, y.n)) || w.keeps_space(c) && content == "empty" {
+                fail w.at_node(if content == "empty" { "XTSE0260" } else { "XTSE0010" }, n, "text is not allowed in xsl:$l")
+            }
+        }
+        if y.kind is .Elem && !x.gone.contains(c) {
+            if content == "empty" { fail w.at_node("XTSE0260", n, "xsl:$l must be empty") }
+            if content == "text" { fail w.at_node("XTSE0010", n, "xsl:$l holds only text") }
+            let k: str = w.local(y.name).to_owned()
+            if !(w.in_xsl(c) && only.contains(k)) && !(l == "import-schema") {
+                let unknown = w.in_xsl(c) && element_row(k) is .None
+                if !(unknown && forward) { fail w.at_node("XTSE0010", c, "<${w.qname(y.name, y.pfx)}> is not allowed in xsl:$l") }
+            }
+        }
+        c = w.next_sibling(c)
+    }
+}
+
+/// Does `xml:space="preserve"` hold for this node?
+fn World.keeps_space(mut w: World, n: u32) -> bool {
+    let k = w.name_of(NS_XML, "space")
+    let i = w.nodes[n].parent
+    while i != NONE {
+        if w.nodes[i].kind is .Elem && w.attr_of(i, k) is .Some(a) {
+            let v = w.view(w.nodes[a].at, w.nodes[a].n)
+            return trim_ws(v) == "preserve"
+        }
+        i = w.nodes[i].parent
+    }
+    false
+}

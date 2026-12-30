@@ -1,0 +1,418 @@
+namespace salt
+
+// Compiling a stylesheet and running it: what the command line, fn:transform and the test driver use.
+
+/// How to start a transformation. Everything is optional.
+pub struct Run {
+    pub template: u32 = NONE
+    /// The initial mode by name; `.None` is the default mode.
+    pub mode: Option<u32> = .None
+    /// What templates are applied to; by default the global context item.
+    pub select: Option<Val> = .None
+    pub function: u32 = NONE
+    pub args: Vec<Val> = []
+    /// Stylesheet parameters, and parameters for the initial template or mode.
+    pub params: Vec<(u32, Val)> = []
+    pub passed: Vec<Passed> = []
+    pub context: Option<Item> = .None
+    pub base_out: str = ""
+    /// Give the items as they are, without a document around them.
+    pub raw: bool = false
+}
+
+/// Compiles the stylesheet with its top element in `top`. It becomes the one that runs.
+pub fn World.compile_sheet(mut w: World, mut x: Xc, uri: str, top: u32) needs { Outside } fails { Err } {
+    w.pr = Prog {}
+    let none: Map<CKey, u32> = Map.new()
+    w.pr.main = 1
+    let p = w.compile_package(mut x, top, uri, none)?
+    w.pr.main = p
+    // Nothing abstract may be left in what is run.
+    for c in w.pr.pkgs[p].comps.values() {
+        if c.vis is .Abstract { fail err("XTSE3080", "${w.eqname(c.key.name)} is abstract, so this package cannot be run") }
+    }
+    w.is_xslt = true
+}
+
+/// The top element of a stylesheet at a URI.
+pub fn World.open_sheet(mut w: World, uri: str) -> u32 needs { Outside } fails { Err } {
+    let d = w.load_sheet(uri) catch { Err { code, msg, .. } => { fail err(if code == "FODC0002" { "XTSE0165" } else { code }, msg) } }
+    let n = w.sheet_root(d, uri)?
+    if n == NONE { fail err("XTSE0150", "there is no stylesheet in $uri") }
+    n
+}
+
+/// Does this declaration have a visibility attribute?
+fn World.says_visibility(w: World, n: u32) -> bool {
+    let i = n + 1
+    while i < w.nodes[n].end && w.nodes[i].kind is .Attr {
+        if w.names[w.nodes[i].name].ns == 0 && w.local(w.nodes[i].name) == "visibility" { return true }
+        i += 1
+    }
+    false
+}
+
+/// Finds a component to start from; it must be public when the top is a package.
+fn World.start_at(w: World, k: CKey, code: str, what: str) -> u32 fails { Err } {
+    let p = w.pr.main
+    let c = w.pr.pkgs[p].comps.get_cloned(k) ?? { fail err(code, "there is no $what ${w.eqname(k.name)}") }
+    let said = k.kind == .Function && c.node != NONE && w.says_visibility(c.node)
+    if (w.pr.pkgs[p].is_pkg || said) && !(c.vis is .Public | .Final) { fail err(code, "the $what ${w.eqname(k.name)} is not public") }
+    c.at
+}
+
+/// Runs the stylesheet. The answer is the principal result: a document, or items when nothing builds a tree.
+pub fn World.run_sheet(mut w: World, r: Run) -> Val needs { Outside } fails { Err } {
+    let p = w.pr.main
+    w.pr.base_out = r.base_out.clone()
+    // The global context item.
+    w.gcx = Focus {}
+    if r.context is .Some(it) { w.gcx = Focus { it, has: true } }
+    let use_ = w.pr.pkgs[p].gci_use.clone()
+    if use_ == "required" && !w.gcx.has { fail err("XTDE3086", "the stylesheet needs a global context item") }
+    if use_ == "absent" { w.gcx = Focus {} }
+    if w.gcx.has && w.pr.pkgs[p].gci_type != NONE {
+        let t = w.pr.pkgs[p].gci_type
+        if !w.item_is(w.gcx.it, w.stys[t].it) { fail err("XTTE0590", "the global context item must be ${w.show_sty(t)}, not ${w.show_kind(w.gcx.it)}") }
+    }
+    for i in 0..w.pr.pkgs.len() { if i.to_u32() != p && w.pr.pkgs[i].gci_use == "required" { fail err("XTTE0590", "the package ${w.pr.pkgs[i].name} needs a global context item, but only the package at the top has one") } }
+    for q in r.params {
+        let c = w.pr.pkgs[p].comps.get_cloned(CKey { kind: .Variable, name: q.0 }) ?? continue
+        if !w.globals[c.at].param { continue }
+        if w.globals[c.at].state == .Done { continue }
+        let b = w.st.len()
+        w.load(q.1)
+        let role = w.sym("XTTE0590|the parameter $$${w.eqname(q.0)}")
+        w.convert(b, w.globals[c.at].ty, role)?
+        let v = w.keep(b)
+        w.globals[c.at].val = v
+        w.globals[c.at].state = .Done
+        w.globals[c.at].required = false
+    }
+    for c in w.pr.pkgs[p].comps.values() {
+        if c.key.kind == .Variable && w.globals[c.at].required { fail err("XTDE0050", "the parameter $$${w.eqname(c.key.name)} has no value") }
+    }
+    w.xc = XCx { out: w.sym(r.base_out) + 1 }
+    w.cx = Focus {}
+    let b = w.st.len()
+    let passed: Vec<Passed> = [q for q in r.passed if !q.tunnel]
+    let tunnel: Vec<Passed> = [q for q in r.passed if q.tunnel]
+    if tunnel.len() > 0 {
+        w.tunnels.push(tunnel)
+        w.xc.tun = (w.tunnels.len() - 1).to_u32()
+    }
+    let props: OutProps = w.pr.pkgs[p].outputs.get_cloned(NONE) ?? OutProps {}
+    let plain = r.raw || props.build_tree == "no" || props.build_tree == "" && (props.method == "json" || props.method == "adaptive")
+    if r.function != NONE {
+        let f = w.start_at(CKey { kind: .Function, name: r.function, n: r.args.len().to_u32() }, "XTDE0041", "function")?
+        let g = w.fns[f]
+        w.funs.push(FunVal { kind: .User { f, at: 0 }, arity: g.arity, name: g.name, params: g.params, ret: g.ret })
+        w.call_item(.Fun((w.funs.len() - 1).to_u32()), r.args)?
+        w.expand(b)?
+        return w.finish_run(b, props, plain)?
+    }
+    let start = r.template
+    let initial = w.name_of(NS_XSL, "initial-template")
+    if start == NONE && r.mode is .None && r.select is .None && r.context is .None {
+        // Without anything to work on, xsl:initial-template is where to begin.
+        if !w.pr.pkgs[p].comps.contains(CKey { kind: .Template, name: initial }) { fail err("XTDE0040", "there is no source document, and no template to start with") }
+        start = initial
+    }
+    if !plain && props.separator is .None {
+        w.begin(w.sym(r.base_out))
+        w.start_doc(NONE)
+        w.tree = true
+    }
+    if start != NONE {
+        let t = w.start_at(CKey { kind: .Template, name: start }, "XTDE0040", "template")?
+        for q in w.pr.tpls[t].params {
+            if q.required && !q.tunnel {
+                let given = false
+                for z in passed { if z.name == q.name { given = true } }
+                if !given { fail err("XTDE0700", "the initial template needs the parameter $$${w.eqname(q.name)}") }
+            }
+        }
+        w.cx = w.gcx
+        w.run_template(t, passed)?
+    } else {
+        let name: u32 = match r.mode { .Some(m) => m, .None => w.pr.pkgs[p].default_mode }
+        let m = w.pr.pkgs[p].modes.get_cloned(name) ?? NONE
+        if m == NONE || r.mode is .Some(_) && name != NONE && name != w.pr.pkgs[p].default_mode && w.pr.modes[m].rules.len() == 0 && !w.pr.pkgs[p].comps.contains(CKey { kind: .Mode, name }) {
+            if name == NONE || r.mode is .None || name == w.pr.pkgs[p].default_mode { m = w.mode_of(p, name) } else { fail err("XTDE0045", "there is no mode ${w.eqname(name)}") }
+        }
+        if r.mode is .Some(_) && name != NONE && w.pr.pkgs[p].comps.get_cloned(CKey { kind: .Mode, name }) is .Some(c) && !(c.vis is .Public | .Final) {
+            // A mode that says it is private; in a package, that is also what saying nothing means.
+            let said = c.node != NONE && w.says_visibility(c.node)
+            if !c.implicit && (said || w.pr.pkgs[p].is_pkg) && name != w.pr.pkgs[p].default_mode { fail err("XTDE0045", "the mode ${w.eqname(name)} is not public") }
+        }
+        match r.select {
+            .Some(v) => w.load(v),
+            .None => {
+                if r.context is .Some(it) { w.st.push(it) } else { fail err("XTDE0044", "there is nothing to apply templates to") }
+            },
+        }
+        w.expand(b)?
+        if !w.pr.modes[m].accs_all {
+            w.acc_lists.push(w.pr.modes[m].accs.clone())
+            let l = (w.acc_lists.len() - 1).to_u32()
+            for i in b..w.st.len() { if w.st[i] is .Node(n) { let d = w.root_of(n); w.limit_accs(d, l) } }
+        }
+        w.xc.mode = m
+        w.apply_all(b, m, passed)?
+    }
+    w.expand(b)?
+    if !plain && props.separator is .None {
+        w.tree = false
+        w.end_node()
+        let d = w.finish()
+        w.st.push(.Node(d))
+        return w.principal(b)?
+    }
+    w.finish_run(b, props, plain)?
+}
+
+/// Builds the document of the principal result from items.
+fn World.finish_run(mut w: World, b: u64, p: OutProps, plain: bool) -> Val fails { Err } {
+    if !plain {
+        let items: Vec<Item> = [w.st[i] for i in b..w.st.len()]
+        w.st.truncate(b)
+        let flat = w.st.len()
+        for x in items { w.push_flat(x) }
+        let list: Vec<Item> = [w.st[i] for i in flat..w.st.len()]
+        w.st.truncate(b)
+        w.begin(w.sym(w.pr.base_out))
+        w.start_doc(NONE)
+        for i in 0..list.len() {
+            let k = w.bs.len() - 1
+            if p.separator is .Some(s) {
+                w.bs[k].atom = false
+                if i > 0 { w.write_text(s) }
+                w.bs[k].atom = false
+            }
+            w.put_item(list[i], true)?
+        }
+        w.end_node()
+        let d = w.finish()
+        w.st.push(.Node(d))
+    }
+    w.principal(b)?
+}
+
+/// Settles which result is the principal one: xsl:result-document can write it too.
+fn World.principal(mut w: World, b: u64) -> Val fails { Err } {
+    let empty = w.st.len() == b || w.st.len() == b + 1 && w.st[b] is .Node(d) && w.nodes[d].kind is .Doc && w.first_child(d) == NONE
+    let v = w.keep(b)
+    for i in 0..w.pr.results.len() {
+        if w.pr.results[i].uri == w.pr.base_out {
+            if !empty { fail err("XTDE1490", "the principal result is written twice") }
+            w.pr.main_props = .Some(w.pr.results[i].props.clone())
+            v = w.pr.results[i].val
+            w.pr.results.swap_remove(i) ?? { return v }
+            return v
+        }
+    }
+    v
+}
+
+/// How the principal result is to be written.
+pub fn World.main_props(w: World) -> OutProps {
+    if w.pr.main_props is .Some(p) { return p.clone() }
+    let p: OutProps = w.pr.pkgs[w.pr.main].outputs.get_cloned(NONE) ?? OutProps {}
+    p.v1 = w.pr.pkgs[w.pr.main].v1
+    p
+}
+
+/// Serializes a value.
+pub fn World.write(mut w: World, v: Val, p: OutProps) -> str fails { Err } {
+    let b = w.st.len()
+    w.load(v)
+    let s = w.serialize(b, p)?
+    w.st.truncate(b)
+    s
+}
+
+// ---- fn:transform ---------------------------------------------------------------------------------------------------
+
+fn World.opt_str(mut w: World, m: u32, name: str) -> Option<str> fails { Err } {
+    let v = w.option(m, name) ?? { return .None }
+    if v.n != 1 { fail err("FOXT0002", "the option $name of transform() must be one value") }
+    let x = w.val_at(v, 0)
+    if is_node(x) { return .Some(w.string_fn(x)?) }
+    if !(x is .Str { .. }) { fail err("FOXT0002", "the option $name of transform() must be a string") }
+    .Some(w.atom_str(x))
+}
+
+fn World.opt_name(mut w: World, m: u32, name: str) -> Option<u32> fails { Err } {
+    let v = w.option(m, name) ?? { return .None }
+    if v.n == 1 && w.val_at(v, 0) is .QName { name: q, .. } { return .Some(q) }
+    fail err("FOXT0002", "the option $name of transform() must be a QName")
+}
+
+/// A map from names to values.
+fn World.opt_params(mut w: World, m: u32, name: str) -> Vec<(u32, Val)> fails { Err } {
+    let out: Vec<(u32, Val)> = []
+    let v = w.option(m, name) ?? { return out }
+    if v.n != 1 { fail err("FOXT0002", "the option $name of transform() must be a map") }
+    let .Map(q) = w.val_at(v, 0) else { fail err("FOXT0002", "the option $name of transform() must be a map") }
+    for e in w.map_entries(q) {
+        let z = w.entries[e]
+        let .QName { name: k, .. } = z.key else { fail err("FOXT0002", "the keys of $name are QNames") }
+        out.push((k, z.val))
+    }
+    out
+}
+
+fn World.fn_transform(mut w: World, sc: u32, a: Args) needs { Outside } fails { Err } {
+    let m = w.arg_map(a, 0)
+    let base = own(w.symv(w.scs[sc].base))
+    let ways: u64 = 0
+    for o in ["stylesheet-location", "stylesheet-node", "stylesheet-text", "package-name", "package-node", "package-text", "package-location"] { if w.option(m, o) is .Some(_) { ways += 1 } }
+    if ways != 1 { fail err("FOXT0002", "transform() needs exactly one stylesheet, not $ways") }
+    if w.opt_str(m, "delivery-format")? is .Some(d) && !in_list(d, ["document", "serialized", "raw"]) { fail err("FOXT0002", "unknown delivery-format ${show_short(d)}") }
+    if w.option(m, "xslt-version") is .Some(v) && v.n == 1 && num_kind(w.val_at(v, 0)) != .Not && w.to_dbl(w.val_at(v, 0)) > 3.0 { fail err("FOXT0001", "there is no processor for that version of XSLT") }
+    if w.option(m, "requested-properties") is .Some(v) && v.n == 1 && w.val_at(v, 0) is .Map(q) {
+        for e in w.map_entries(q) {
+            let z = w.entries[e]
+            if z.key is .QName { name, .. } && w.uri(name) == NS_XSL && z.val.n == 1 {
+                let want = w.atom_str(w.val_at(z.val, 0))
+                if want == "true" { want = "yes" } else if want == "false" { want = "no" }
+                for q in PROPERTIES { if q.0 == w.local(name) && q.1 != want && !in_list(q.0, ["vendor", "vendor-url", "product-name", "product-version"]) { fail err("FOXT0001", "no processor has the property ${q.0} = $want") } }
+            }
+        }
+    }
+    // Everything that belongs to the running stylesheet is put aside.
+    let old_pr = std.mem.replace(mut w.pr, Prog {})
+    let mark = w.save()
+    let gcx = w.gcx
+    let xslt = w.is_xslt
+    let loaded = std.mem.replace(mut w.loaded, Map.new())
+    let formats = std.mem.replace(mut w.formats, [])
+    w.tree = false
+    let r: Result<Vec<(str, Val)>, Err> = try { w.transform_with(m, base)? }
+    w.pr = old_pr
+    w.restore(mark)
+    w.gcx = gcx
+    w.is_xslt = xslt
+    w.loaded = loaded
+    w.formats = formats
+    let list: Vec<(str, Val)> = match r { .Ok(l) => l, .Err(e) => { fail e } }
+    // The function that looks at each result belongs to the stylesheet that called, so it runs when that is back.
+    let post: Option<Item> = .None
+    if w.option(m, "post-process") is .Some(z) && z.n == 1 { post = .Some(w.val_at(z, 0)) }
+    let q = w.new_map()
+    for z in list {
+        let key = w.str(z.0)
+        let val = z.1
+        if post is .Some(f) {
+            let b = w.st.len()
+            let kv = w.keep_one(key)
+            w.call_item(f, [kv, val])?
+            w.expand(b)?
+            val = w.keep(b)
+        }
+        let _ = w.map_set(q, key, val, w.fresh())
+    }
+    w.st.push(.Map(q))
+}
+
+/// The results by URI, each as the delivery format wants it.
+fn World.transform_with(mut w: World, m: u32, base: str) -> Vec<(str, Val)> needs { Outside } fails { Err } {
+    let x = Xc { c: Comp {} }
+    x.library = w.library.clone()
+    for q in w.opt_params(m, "static-params")? { x.statics.insert(q.0, q.1) }
+    let uri: str = ""
+    let top = NONE
+    if w.opt_str(m, "stylesheet-location")? is .Some(u) {
+        uri = resolve_uri(base, u)
+        top = w.open_sheet(uri) catch { Err { code, msg, .. } => { fail err(if code == "XTSE0165" { "FOXT0002" } else { code }, msg) } }
+    }
+    if w.opt_str(m, "package-location")? is .Some(u) {
+        uri = resolve_uri(base, u)
+        top = w.open_sheet(uri)?
+    }
+    if w.opt_str(m, "package-name")? is .Some(n) {
+        let range = w.opt_str(m, "package-version")? ?? "*"
+        for k in x.library { if k.name == n && version_fits(k.version, range) { uri = k.uri.clone() } }
+        if uri == "" { fail err("FOXT0002", "there is no package $n") }
+        top = w.open_sheet(uri)?
+    }
+    for o in ["stylesheet-node", "package-node"] {
+        if w.option(m, o) is .Some(v) {
+            if v.n != 1 || !(w.val_at(v, 0) is .Node(_)) { fail err("FOXT0002", "the option $o of transform() must be one node") }
+            if w.val_at(v, 0) is .Node(n) {
+                uri = w.base_uri(n)
+                top = if w.nodes[n].kind is .Doc { w.sheet_root(n, "")? } else { n }
+                if top == NONE { fail err("XTSE0150", "the node has no stylesheet") }
+            }
+        }
+    }
+    for o in ["stylesheet-text", "package-text"] {
+        if w.opt_str(m, o)? is .Some(t) {
+            uri = w.opt_str(m, "stylesheet-base-uri")? ?? base
+            let d = w.parse_xml(line_ends(t), XmlOpts { base: uri.clone(), drop_ignorable: false, sheet: true, external: w.external })?
+            top = w.sheet_root(d, "")?
+        }
+    }
+    w.compile_sheet(mut x, uri, top)?
+    let r = Run {}
+    r.params = w.opt_params(m, "stylesheet-params")?
+    for q in w.opt_params(m, "template-params")? { r.passed.push(Passed { name: q.0, val: q.1, tunnel: false }) }
+    for q in w.opt_params(m, "tunnel-params")? { r.passed.push(Passed { name: q.0, val: q.1, tunnel: true }) }
+    if w.opt_name(m, "initial-template")? is .Some(q) { r.template = q }
+    if w.opt_name(m, "initial-mode")? is .Some(q) { r.mode = .Some(q) }
+    if w.opt_name(m, "initial-function")? is .Some(q) {
+        r.function = q
+        let v = w.option(m, "function-params") ?? { fail err("FOXT0002", "initial-function needs function-params") }
+        if v.n != 1 || !(w.val_at(v, 0) is .Arr(_)) { fail err("FOXT0002", "function-params must be an array") }
+        if w.val_at(v, 0) is .Arr(z) { r.args = w.arr_members(z) }
+    }
+    if w.option(m, "source-node") is .Some(v) {
+        if v.n != 1 || !(w.val_at(v, 0) is .Node(_)) { fail err("FOXT0002", "source-node must be one node") }
+        if w.val_at(v, 0) is .Node(n) {
+            r.select = .Some(v)
+            r.context = .Some(.Node(w.root_of(n)))
+        }
+    }
+    if w.opt_str(m, "source-location")? is .Some(u) {
+        let d = w.load_doc(resolve_uri(base, u))?
+        r.context = .Some(.Node(d))
+    }
+    if w.option(m, "initial-match-selection") is .Some(v) {
+        if r.select is .Some(_) { fail err("FOXT0002", "both source-node and initial-match-selection") }
+        r.select = .Some(v)
+    }
+    if w.option(m, "global-context-item") is .Some(v) && v.n == 1 { r.context = .Some(w.val_at(v, 0)) }
+    let out_uri = w.opt_str(m, "base-output-uri")?
+    r.base_out = match out_uri { .Some(u) => resolve_uri(base, u), .None => "" }
+    let format = w.opt_str(m, "delivery-format")? ?? "document"
+    r.raw = format == "raw"
+    let v = w.run_sheet(r) catch { e => { fail e } }
+    let extra: Option<Val> = w.option(m, "serialization-params")
+    let done: Vec<(str, Val)> = []
+    let list: Vec<(str, Val, OutProps)> = [(match out_uri { .Some(_) => r.base_out.clone(), .None => "output" }, v, w.main_props())]
+    for z in w.pr.results { list.push((z.uri.clone(), z.val, z.props.clone())) }
+    for z in list {
+        let val = z.1
+        if format == "serialized" {
+            let p = z.2.clone()
+            if extra is .Some(e) && e.n == 1 {
+                if w.val_at(e, 0) is .Map(k) { for en in w.map_entries(k) { let ez = w.entries[en]; if ez.key is .Str { .. } && ez.val.n > 0 { w.set_map_param(mut p, w.atom_str(ez.key), ez.val)? } } }
+            }
+            let s = w.write(val, p)?
+            val = w.keep_one(w.str(s))
+        }
+        done.push((z.0.clone(), val))
+    }
+    done
+}
+
+/// The name and version that the package with this top element gives itself.
+pub fn World.package_id(mut w: World, top: u32) -> (str, str) {
+    let get: [str; 2] = ["name", "package-version"]
+    let out: Vec<str> = []
+    for g in get {
+        let k = w.name_of("", g)
+        out.push(match w.attr_of(top, k) { .Some(a) => own(trim_ws(w.view(w.nodes[a].at, w.nodes[a].n))), .None => if g == "name" { "" } else { "1" } })
+    }
+    (out[0].clone(), out[1].clone())
+}

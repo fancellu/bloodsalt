@@ -1,0 +1,94 @@
+# Working on Bloodsalt
+
+An XSLT 3.0 and XPath 3.1 processor in Blood 0.0.28. [README.md](README.md) says what it does, [docs/PLAN.md](docs/PLAN.md)
+how it is built and why. This file is about working on it, and what we learned the hard way.
+
+## The loop
+
+```sh
+sh tools/dev.sh                      # build, both W3C suites, unit tests, command line program: about 15 s
+sh tools/dev.sh --save               # the same, and raise the floor
+python tools/suite.py xslt --fails   # what fails, with the reason (also in suite/out/xslt-fails.tsv)
+python tools/show.py match-266       # a W3C test with its stylesheet
+python tools/differential.py -v      # the command line program against Saxon: about 20 s
+build/bloodsalt -xpath:"1 + 1"       # try something
+```
+
+1. Start from a failing test. For something the W3C suites do not have, write one in `salt/xslt_tests.blood`.
+2. Find out what Saxon does: read the Java in `../saxon-he/work/src`, or run the jar. Do not guess from the
+   specification alone. Where they differ, Saxon wins, because Saxon is the measure.
+3. Fix it, run `tools/dev.sh`, and look at the lines that start with `LOST`: those tests passed before. Never save a
+   lower floor to get rid of them.
+4. At the end: `blood check`, `blood lint`, `python tools/differential.py`.
+
+What is next to this folder: `saxon-he` (sources, jar and its results in `work/`), `xslt30-test`, `qt3tests`,
+`saxonc-resources`, `blood-src`. `suite/golden/*.tsv` has Saxon's result for each test, made by `tools/make_golden.py`.
+
+## Where things are
+
+| Folder | What |
+| --- | --- |
+| `salt/` | the engine. `world` and `build` are the data, `xpath` the compiler, `eval` the evaluator, `fn_*` the functions, `xsl_*` everything about stylesheets |
+| `cli/` | the command line program |
+| `suite/` | the driver for the W3C suites |
+| `tools/` | scripts around them |
+
+Within XSLT: `xsl_load` reads modules, `xsl_decl` settles declarations and packages, `xsl_body` compiles instructions,
+`xsl_run`, `xsl_loops`, `xsl_number` and `xsl_dyn` run them, `xsl_api` starts everything.
+
+## Rules of the engine
+
+* **Everything is an index into `World`**, and `World` is passed as `mut w`. Copy what you need out of a `Vec` first
+  (`let x = w.nodes[n]`), then change `w`.
+* **Operand stack.** An evaluation pushes its result on `w.st`. The caller remembers `let b = w.st.len()` before and
+  truncates after. A value that has to survive goes to the variable stack (`to_vars`, gone when the block ends) or the
+  heap (`keep`). When in doubt, `keep`.
+* **`w.tree`** says where instructions write: to the builder on top, or as items on the stack. Whoever changes it puts
+  it back. `w.xc.temp` says that this is a temporary output state, where `xsl:result-document` is an error.
+* **Errors.** `w.save()` and `w.restore(m)` put the stacks back; only code that catches an error needs them. Code between
+  the two may leave everything in disorder. An error gets its line from the innermost instruction (`World.placed`).
+* **Ranges.** `Item.Range` stands for more than 100,000 integers, alone on the stack. Call `w.expand(b)` before you count
+  or index items, or handle it.
+* **Namespaces** of an element are complete: an index to all prefixes in scope. A copy brings its own and adds what the
+  new parent passes on.
+* **Traps kill the process.** Arithmetic on values from outside needs `checked_*`, and a slice of a string must start and
+  end between characters.
+* **No quadratic surprises.** `base_uri`, `root_of` and `path_of` walk up the tree. Calling one for each node made the
+  identity transform quadratic in depth once.
+
+## Checking ourselves
+
+* The score counts only tests that Saxon-HE passes. Codes must match exactly.
+* The driver evaluates assertions with our own XPath. So `assert-xml` has a comparison of its own (`suite/check.blood`),
+  and `tools/differential.py` compares the program's output with Saxon's.
+* As Saxon's driver does, `assert-xml` ignores text that is only whitespace, and `as` on a parameter in the catalog
+  does not fail a test.
+* Some failures are not ours to fix: tests that read from the web, and pairs of tests that want opposite results.
+
+## What we learned about Blood 0.0.28
+
+* **Views escape.** `.clone()` of a borrowed `str` or of a slice can still be a view, and then storing it is refused
+  (`view_escapes`). `own(s)` in `chars.blood` makes a copy for certain. The same goes for `s[a..b].split(..)`.
+* **`$`** starts an interpolation in every string. A dollar is `$$`, and before an interpolation `$$${name}`.
+* **`is` binds only on the straight path**: `x is .Some(v) && f(v)` works, `x is .None || f(v)` does not bind.
+* **`test` is a keyword**: write `r#test`.
+* **Parameters do not change.** `let v = v` makes a copy that can. `blood lint` calls that shadowing, as advice.
+* **Constant arrays need their exact length.** Functions that take `[str]` accept them.
+* **Characters** from `.chars()` need `let u: u32 = c` before arithmetic.
+* **Closures that capture cannot be stored**, so an evaluator made of closures is out. A `Copy` enum of operations in one
+  `Vec` is what works, at about 5 ns for each.
+* **Tail calls are not promised.** We have our own: a pending call that the caller's loop makes.
+* **The main stack is 8 MB on Windows** and nothing in the language changes that. `tools/stack.py` changes the header of
+  the finished program. The limit `MAX_DEPTH` is set for the 1 GB that it gives. Unit tests run with the small stack, so
+  recursion in them must stay shallow.
+* **`std.sys.cwd` needs FFI**, so `cli/package.blood` has an `ffi` entry although nothing else there needs one.
+* **`pkg/xml`** is a tokenizer. It has no namespaces, no DTDs and no tree, which is most of the work, so it is not used.
+* `blood build --lto thin` takes 5 to 15 seconds and gives a program that is fast enough to run 8,000 tests in 7 seconds.
+  There is no reason to test with a debug build.
+* `blood test` runs only the tests that a change can reach. After a change in `world.blood` that is all of them.
+
+## Style
+
+Follow `blood guide style`. Comments say what the reader cannot see: why, a rule of the specification, a trap. Error
+messages are for the author of the stylesheet, in plain words, with what was found and what was wanted.
+Commit messages have no attribution lines.

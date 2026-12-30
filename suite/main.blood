@@ -1,0 +1,49 @@
+/// Runs test sets of the W3C suites. For each test it prints `> name` before it starts, then `+`, or `- why`.
+/// `tools/suite.py` runs many of these at once, and goes on after a crash.
+namespace suite
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        if args.len() > 1 && args[0] == "xpath" { return show_xpath(args[1]) }
+        if args.len() < 4 {
+            std.sys.Stdio.eprintln("suite qt3|xslt CATALOG_DIR SET NAMES_FILE")
+            return 2
+        }
+        try {
+            let wanted: Set<str> = Set.new()
+            for x in std.sys.Fs.read_text(args[3])?.lines() { if x != "" { let _ = wanted.insert(x.clone()) } }
+            if args[0] == "qt3" { run_qt3(args[1], args[2], wanted)? } else { run_xslt(args[1], args[2], wanted)? }
+            0
+        } catch {
+            salt.Err { code, msg, .. } => {
+                std.sys.Stdio.eprintln("$code $msg")
+                1
+            },
+            std.sys.IoError { path, .. } => {
+                std.sys.Stdio.eprintln("cannot use $path")
+                1
+            },
+            Malformed { .. } => 1,
+        }
+    }
+}
+
+/// `suite xpath EXPR`: evaluates an expression, for finding out what went wrong.
+fn show_xpath(text: str) -> u8 needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio } {
+    provide { Disk(Places {}) } {
+        let w = salt.World.new()
+        set_clock(mut w)
+        let c = salt.Comp {}
+        let r: Result<str, salt.Err> = try {
+            set_up(w.clone(), salt.NONE, "", mut w, mut c)?
+            let e = w.compile(mut c, text)?
+            w.run_expr(e, c.frames[0].slots)?
+            w.serialize(0, salt.OutProps { method: "adaptive" })?
+        }
+        match r {
+            .Ok(s) => { let _ = try std.sys.Stdio.write_out("$s\n"); 0 },
+            .Err(e) => { std.sys.Stdio.eprintln("${e.code}: ${e.msg}"); 1 },
+        }
+    }
+}

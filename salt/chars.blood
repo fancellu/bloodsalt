@@ -1,0 +1,393 @@
+namespace salt
+
+// Character classes of XML, decoding, and URIs.
+
+pub fn is_ws(c: u8) -> bool { c == ' ' || c == '\n' || c == '\t' || c == '\r' }
+
+pub fn all_ws(s: str) -> bool {
+    let b: [u8] = s
+    for c in b {
+        if !is_ws(c) { return false }
+    }
+    true
+}
+
+pub fn is_name_start(c: u32) -> bool {
+    if c < 128 {
+        return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c == '_' || c == ':'
+    }
+    c >= 0xC0 && c != 0xD7 && c != 0xF7 && c <= 0x2FF || c >= 0x370 && c != 0x37E && c <= 0x1FFF || c == 0x200C
+        || c == 0x200D || c >= 0x2070 && c <= 0x218F || c >= 0x2C00 && c <= 0x2FEF || c >= 0x3001 && c <= 0xD7FF
+        || c >= 0xF900 && c <= 0xFDCF || c >= 0xFDF0 && c <= 0xFFFD || c >= 0x10000 && c <= 0xEFFFF
+}
+
+pub fn is_name_char(c: u32) -> bool {
+    if c < 128 {
+        return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' || c == ':' || c == '-'
+            || c == '.'
+    }
+    is_name_start(c) || c == 0xB7 || c >= 0x300 && c <= 0x36F || c == 0x203F || c == 0x2040
+}
+
+/// A character that XML 1.0 allows in a document.
+pub fn is_xml_char(c: u32) -> bool {
+    c >= 0x20 && c <= 0xD7FF || c == 9 || c == 10 || c == 13 || c >= 0xE000 && c <= 0xFFFD || c >= 0x10000 && c <= 0x10FFFF
+}
+
+/// Where the name that starts at `at` ends; `at` itself when none does.
+pub fn name_end(s: str, at: u64) -> u64 {
+    let b: [u8] = s
+    let i = at
+    while i < b.len() {
+        let c = b[i]
+        if c < 128 {
+            let ok = if i == at { is_name_start(c.to_u32()) } else { is_name_char(c.to_u32()) }
+            if !ok { break }
+            i += 1
+        } else {
+            let d = std.text.decode_char(s, i)
+            let ok = if i == at { is_name_start(d.c) } else { is_name_char(d.c) }
+            if !ok { break }
+            i += d.len
+        }
+    }
+    i
+}
+
+pub fn is_ncname(s: str) -> bool { s.len() > 0 && name_end(s, 0) == s.len() && !s.contains(":") }
+
+pub fn is_qname(s: str) -> bool {
+    match (try s.find(":")).ok() {
+        .None => is_ncname(s),
+        .Some(i) => is_ncname(s[..i]) && is_ncname(s[i + 1..]),
+    }
+}
+
+/// The parts of `prefix:local`. The prefix is empty when there is none.
+pub fn split_qname(s: str) -> (str, str) {
+    match (try s.find(":")).ok() {
+        .None => ("", s.clone()),
+        .Some(i) => (s[..i].clone(), s[i + 1..].clone()),
+    }
+}
+
+/// Without XML whitespace at both ends. (`str.trim` takes away more.)
+pub fn trim_ws(s: str) -> view str from { s } {
+    let b: [u8] = s
+    let i: u64 = 0
+    let j = b.len()
+    while i < j && is_ws(b[i]) { i += 1 }
+    while j > i && is_ws(b[j - 1]) { j -= 1 }
+    s[i..j]
+}
+
+/// The words of a whitespace-separated list.
+pub fn words(s: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let b: [u8] = s
+    let i: u64 = 0
+    while i < b.len() {
+        while i < b.len() && is_ws(b[i]) { i += 1 }
+        let from = i
+        while i < b.len() && !is_ws(b[i]) { i += 1 }
+        if i > from { out.push(s[from..i].clone()) }
+    }
+    out
+}
+
+/// Runs of whitespace become one space, and none at the ends.
+pub fn collapse_ws(s: str) -> str {
+    let out: str = ""
+    let b: [u8] = s
+    let i: u64 = 0
+    while i < b.len() {
+        while i < b.len() && is_ws(b[i]) { i += 1 }
+        let from = i
+        while i < b.len() && !is_ws(b[i]) { i += 1 }
+        if i > from {
+            if out.len() > 0 { out.push(" ") }
+            out.push(s[from..i])
+        }
+    }
+    out
+}
+
+pub fn char_count(s: str) -> u64 {
+    let b: [u8] = s
+    let n: u64 = 0
+    for c in b {
+        if c & 0xC0 != 0x80 { n += 1 }
+    }
+    n
+}
+
+// ---- Decoding -------------------------------------------------------------------------------------------------------
+
+/// Bytes to text. `declared` is the encoding someone told us; a byte order mark wins over it.
+pub fn decode(b: [u8], declared: str) -> str fails { Err } {
+    if b.len() >= 3 && b[0] == 0xEF && b[1] == 0xBB && b[2] == 0xBF { return utf8(b[3..])? }
+    if b.len() >= 2 && b[0] == 0xFE && b[1] == 0xFF { return utf16(b[2..], true)? }
+    if b.len() >= 2 && b[0] == 0xFF && b[1] == 0xFE { return utf16(b[2..], false)? }
+    let enc = std.text.ascii_lower_str(declared)
+    match enc {
+        "" | "utf-8" | "utf8" => utf8(b)?,
+        "us-ascii" | "ascii" => {
+            for c in b {
+                if c >= 128 { fail err("FOUT1190", "a byte that is not ASCII") }
+            }
+            utf8(b)?
+        },
+        "utf-16" | "utf-16be" => utf16(b, true)?,
+        "utf-16le" => utf16(b, false)?,
+        "iso-8859-1" | "latin1" | "latin-1" | "iso8859-1" => {
+            let s: str = ""
+            for c in b { s.push_scalar(c.to_u32()) }
+            s
+        },
+        "windows-1252" | "cp1252" => {
+            let s: str = ""
+            s.push_windows_1252(b)
+            s
+        },
+        _ => { fail err("FOUT1190", "unknown encoding $declared") },
+    }
+}
+
+priv fn utf8(b: [u8]) -> str fails { Err } {
+    try { std.text.from_utf8_slice(b)? } catch { std.Malformed { .. } => { fail err("FOUT1190", "the bytes are not UTF-8") } }
+}
+
+priv fn utf16(b: [u8], big: bool) -> str fails { Err } {
+    let s: str = ""
+    let i: u64 = 0
+    if b.len() % 2 != 0 { fail err("FOUT1190", "half a UTF-16 unit") }
+    while i < b.len() {
+        let u = unit(b, i, big)
+        i += 2
+        if u >= 0xD800 && u < 0xDC00 {
+            if i >= b.len() { fail err("FOUT1190", "a lone surrogate") }
+            let v = unit(b, i, big)
+            if v < 0xDC00 || v > 0xDFFF { fail err("FOUT1190", "a lone surrogate") }
+            i += 2
+            s.push_scalar(0x10000 + ((u - 0xD800) << 10) + (v - 0xDC00))
+        } else if u >= 0xDC00 && u < 0xE000 {
+            fail err("FOUT1190", "a lone surrogate")
+        } else {
+            s.push_scalar(u)
+        }
+    }
+    s
+}
+
+priv fn unit(b: [u8], i: u64, big: bool) -> u32 {
+    let x = b[i].to_u32()
+    let y = b[i + 1].to_u32()
+    if big { x << 8 | y } else { y << 8 | x }
+}
+
+/// The text of an XML entity: the encoding comes from its own declaration, and line ends become `\n`.
+pub fn decode_xml(b: [u8]) -> str fails { Err } {
+    let enc: str = ""
+    if b.len() >= 4 && b[0] == 0 && b[1] == '<' { return line_ends(utf16(b, true)?) }
+    if b.len() >= 4 && b[0] == '<' && b[1] == 0 { return line_ends(utf16(b, false)?) }
+    if b.len() > 5 && b[0] == '<' && b[1] == '?' && b[2] == 'x' && b[3] == 'm' && b[4] == 'l' {
+        let head: str = ""
+        let i: u64 = 0
+        while i < b.len() && b[i] != '>' && b[i] < 128 {
+            head.push_byte(b[i])
+            i += 1
+        }
+        if (try head.find("encoding")).ok() is .Some(p) {
+            let h: [u8] = head
+            let j = p + 8
+            while j < h.len() && h[j] != '"' && h[j] != '\'' { j += 1 }
+            if j < h.len() {
+                let q = h[j]
+                let k = j + 1
+                while k < h.len() && h[k] != q { k += 1 }
+                enc = head[j + 1..k].clone()
+            }
+        }
+    }
+    line_ends(decode(b, enc)?)
+}
+
+pub fn line_ends(s: str) -> str {
+    if !s.contains("\r") { return s.clone() }
+    let out = std.bytes.Bytes.with_capacity(s.len())
+    let b: [u8] = s
+    let i: u64 = 0
+    while i < b.len() {
+        if b[i] == '\r' {
+            out.push_byte('\n')
+            if i + 1 < b.len() && b[i + 1] == '\n' { i += 1 }
+        } else {
+            out.push_byte(b[i])
+        }
+        i += 1
+    }
+    out.to_str() ?? ""
+}
+
+// ---- URIs (RFC 3986) ------------------------------------------------------------------------------------------------
+
+pub struct Uri {
+    pub scheme: str = ""
+    pub auth: str = ""
+    pub has_auth: bool = false
+    pub path: str = ""
+    pub query: str = ""
+    pub has_query: bool = false
+    pub frag: str = ""
+    pub has_frag: bool = false
+}
+
+pub fn Uri.split(s: str) -> Uri {
+    let u = Uri {}
+    let b: [u8] = s
+    let i: u64 = 0
+    let j: u64 = 0
+    while j < b.len() && (std.text.is_ascii_alnum(b[j]) || j > 0 && (b[j] == '+' || b[j] == '-' || b[j] == '.')) { j += 1 }
+    if j > 0 && j < b.len() && b[j] == ':' && std.text.is_ascii_alpha(b[0]) {
+        u.scheme = s[..j].clone()
+        i = j + 1
+    }
+    if i + 1 < b.len() && b[i] == '/' && b[i + 1] == '/' {
+        let k = i + 2
+        while k < b.len() && b[k] != '/' && b[k] != '?' && b[k] != '#' { k += 1 }
+        u.auth = s[i + 2..k].clone()
+        u.has_auth = true
+        i = k
+    }
+    let k = i
+    while k < b.len() && b[k] != '?' && b[k] != '#' { k += 1 }
+    u.path = s[i..k].clone()
+    if k < b.len() && b[k] == '?' {
+        let q = k + 1
+        while q < b.len() && b[q] != '#' { q += 1 }
+        u.query = s[k + 1..q].clone()
+        u.has_query = true
+        k = q
+    }
+    if k < b.len() {
+        u.frag = s[k + 1..].clone()
+        u.has_frag = true
+    }
+    u
+}
+
+pub fn Uri.join(u: Uri) -> str {
+    let s: str = ""
+    if u.scheme != "" { s.push("${u.scheme}:") }
+    if u.has_auth { s.push("//${u.auth}") }
+    s.push(u.path)
+    if u.has_query { s.push("?${u.query}") }
+    if u.has_frag { s.push("#${u.frag}") }
+    s
+}
+
+priv fn remove_dots(path: str) -> str {
+    let abs = path.starts_with("/")
+    let parts = path.split("/")
+    let out: Vec<str> = []
+    let from: u64 = if abs { 1 } else { 0 }
+    for i in from..parts.len() {
+        let last = i + 1 == parts.len()
+        let p: view str = parts[i]
+        if p == "." {
+            if last { out.push("") }
+        } else if p == ".." {
+            if out.len() > 0 { out.truncate(out.len() - 1) }
+            if last { out.push("") }
+        } else {
+            out.push(p.to_owned())
+        }
+    }
+    let r = std.text.join(out, "/")
+    if abs { "/$r" } else { r }
+}
+
+/// A copy that shares nothing. `.clone()` on a borrowed `str` can keep a view of its owner alive.
+pub fn own(s: str) -> str {
+    let t: str = ""
+    t.push(s)
+    t
+}
+
+/// `rel` as seen from `base`.
+pub fn resolve_uri(base: str, rel: str) -> str {
+    let r = Uri.split(rel)
+    if r.scheme != "" || base == "" { return own(rel) }
+    let b = Uri.split(base)
+    let u = Uri { scheme: b.scheme.clone(), frag: r.frag.clone(), has_frag: r.has_frag }
+    if r.has_auth {
+        u.auth = r.auth.clone()
+        u.has_auth = true
+        u.path = remove_dots(r.path)
+        u.query = r.query.clone()
+        u.has_query = r.has_query
+        return u.join()
+    }
+    u.auth = b.auth.clone()
+    u.has_auth = b.has_auth
+    if r.path == "" {
+        u.path = b.path.clone()
+        u.query = if r.has_query { r.query.clone() } else { b.query.clone() }
+        u.has_query = r.has_query || b.has_query
+        return u.join()
+    }
+    u.query = r.query.clone()
+    u.has_query = r.has_query
+    if r.path.starts_with("/") {
+        u.path = remove_dots(r.path)
+    } else {
+        let cut: u64 = 0
+        let p: [u8] = b.path
+        for i in 0..p.len() {
+            if p[i] == '/' { cut = i + 1 }
+        }
+        let dir: str = if b.has_auth && b.path == "" { "/" } else { b.path[..cut].clone() }
+        u.path = remove_dots("$dir${r.path}")
+    }
+    u.join()
+}
+
+/// Text as bytes in an encoding that [[World.serialize]] has written it for: it holds only characters that are there.
+pub fn encode(s: str, encoding: str) -> Vec<u8> {
+    let e = std.text.ascii_lower_str(encoding)
+    let out: Vec<u8> = []
+    if e.starts_with("utf-16") || e == "utf-32" {
+        let wide = e == "utf-32"
+        let little = e == "utf-16le"
+        let units: Vec<u32> = []
+        if e == "utf-16" || wide { units.push(0xFEFF) }
+        for c in s.chars() {
+            let u: u32 = c
+            if u > 0xFFFF && !wide {
+                units.push(0xD800 + (u - 0x1_0000) / 1024)
+                units.push(0xDC00 + (u - 0x1_0000) % 1024)
+            } else { units.push(u) }
+        }
+        for u in units {
+            if wide {
+                out.push((u >> 24).to_u8())
+                out.push((u >> 16 & 255).to_u8())
+            }
+            let hi = (u >> 8 & 255).to_u8()
+            let lo = (u & 255).to_u8()
+            out.push(if little { lo } else { hi })
+            out.push(if little { hi } else { lo })
+        }
+        return out
+    }
+    let b: [u8] = s
+    if in_list(e, ["iso-8859-1", "latin1", "windows-1252", "cp1252"]) {
+        for c in s.chars() {
+            let u: u32 = c
+            out.push(if u < 256 { u.to_u8() } else { '?' })
+        }
+        return out
+    }
+    for c in b { out.push(c) }
+    out
+}

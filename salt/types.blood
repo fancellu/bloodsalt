@@ -1,0 +1,551 @@
+namespace salt
+
+// The type hierarchy: atomic types, item types and sequence types.
+
+/// The type that a type is derived from.
+pub fn T.up(t: T) -> T {
+    match t {
+        .NormStr => .Str,
+        .Token => .NormStr,
+        .Language | .Nmtoken | .NameT => .Token,
+        .Ncname => .NameT,
+        .Id | .Idref | .Entity => .Ncname,
+        .Int => .Dec,
+        .NonPos | .Long | .NonNeg => .Int,
+        .Neg => .NonPos,
+        .IntT => .Long,
+        .Short => .IntT,
+        .Byte => .Short,
+        .ULong | .Pos => .NonNeg,
+        .UInt => .ULong,
+        .UShort => .UInt,
+        .UByte => .UShort,
+        .Ymd | .Dtd => .Dur,
+        .Stamp => .DateTime,
+        .Any | .Nmtokens | .Idrefs | .Entities => .AnySimple,
+        .Numeric | .AnySimple | .UntypedNode => .AnyType,
+        .AnyType => .AnyType,
+        .Error => .AnySimple,
+        _ => .Any,
+    }
+}
+
+pub fn T.is_a(t: T, of: T) -> bool {
+    if t == of { return true }
+    if of == .Numeric { return t.is_a(.Dec) || t == .Dbl || t == .Flt }
+    let x = t
+    while x != .AnyType {
+        x = x.up()
+        if x == of { return true }
+    }
+    false
+}
+
+/// The primitive type (with integer counted as one, as casting does).
+pub fn T.prim(t: T) -> T {
+    let x = t
+    while !(x is .Int | .Ymd | .Dtd) && x.up() != .Any && x.up() != .AnyType && x.up() != .AnySimple { x = x.up() }
+    x
+}
+
+pub fn T.name(t: T) -> str {
+    match t {
+        .Untyped => "untypedAtomic",
+        .Str => "string",
+        .NormStr => "normalizedString",
+        .Token => "token",
+        .Language => "language",
+        .Nmtoken => "NMTOKEN",
+        .NameT => "Name",
+        .Ncname => "NCName",
+        .Id => "ID",
+        .Idref => "IDREF",
+        .Entity => "ENTITY",
+        .Uri => "anyURI",
+        .Bool => "boolean",
+        .Dec => "decimal",
+        .Int => "integer",
+        .NonPos => "nonPositiveInteger",
+        .Neg => "negativeInteger",
+        .Long => "long",
+        .IntT => "int",
+        .Short => "short",
+        .Byte => "byte",
+        .NonNeg => "nonNegativeInteger",
+        .ULong => "unsignedLong",
+        .UInt => "unsignedInt",
+        .UShort => "unsignedShort",
+        .UByte => "unsignedByte",
+        .Pos => "positiveInteger",
+        .Dbl => "double",
+        .Flt => "float",
+        .Dur => "duration",
+        .Ymd => "yearMonthDuration",
+        .Dtd => "dayTimeDuration",
+        .DateTime => "dateTime",
+        .Stamp => "dateTimeStamp",
+        .Date => "date",
+        .Time => "time",
+        .GYearMonth => "gYearMonth",
+        .GYear => "gYear",
+        .GMonthDay => "gMonthDay",
+        .GDay => "gDay",
+        .GMonth => "gMonth",
+        .Hex => "hexBinary",
+        .B64 => "base64Binary",
+        .QName => "QName",
+        .Notation => "NOTATION",
+        .Any => "anyAtomicType",
+        .Numeric => "numeric",
+        .AnySimple => "anySimpleType",
+        .AnyType => "anyType",
+        .UntypedNode => "untyped",
+        .Error => "error",
+        .Nmtokens => "NMTOKENS",
+        .Idrefs => "IDREFS",
+        .Entities => "ENTITIES",
+    }
+}
+
+pub const ALL_TYPES: [T; 52] = [
+    .Untyped, .Str, .NormStr, .Token, .Language, .Nmtoken, .NameT, .Ncname, .Id, .Idref, .Entity, .Uri, .Bool, .Dec,
+    .Int, .NonPos, .Neg, .Long, .IntT, .Short, .Byte, .NonNeg, .ULong, .UInt, .UShort, .UByte, .Pos, .Dbl, .Flt, .Dur,
+    .Ymd, .Dtd, .DateTime, .Stamp, .Date, .Time, .GYearMonth, .GYear, .GMonthDay, .GDay, .GMonth, .Hex, .B64, .QName,
+    .Notation, .Any, .Numeric, .AnySimple, .AnyType, .UntypedNode, .Error, .Nmtokens,
+]
+
+/// A built-in type by its local name.
+pub fn type_named(name: str) -> Option<T> {
+    for t in ALL_TYPES {
+        if t.name() == name { return .Some(t) }
+    }
+    if name == "IDREFS" { return .Some(.Idrefs) }
+    if name == "ENTITIES" { return .Some(.Entities) }
+    .None
+}
+
+/// The atomic type of an item; `.AnyType` for what is not atomic.
+pub fn type_of(x: Item) -> T {
+    match x {
+        .Str { t, .. } | .Int { t, .. } | .BigInt { t, .. } | .QName { t, .. } | .Dt { t, .. } | .Dur { t, .. } | .Bin { t, .. } => t,
+        .Range { .. } => .Int,
+        .Dec { .. } | .BigDec(_) => .Dec,
+        .Dbl(_) => .Dbl,
+        .Flt(_) => .Flt,
+        .Bool(_) => .Bool,
+        .Node(_) | .Ns { .. } | .Map(_) | .Arr(_) | .Fun(_) => .AnyType,
+    }
+}
+
+pub fn is_node(x: Item) -> bool { x is .Node(_) | .Ns { .. } }
+pub fn is_atomic(x: Item) -> bool { !(x is .Node(_) | .Ns { .. } | .Map(_) | .Arr(_) | .Fun(_)) }
+
+// ---- Item types -----------------------------------------------------------------------------------------------------
+
+/// Bits for the kinds of node a test accepts.
+pub const K_DOC: u8 = 1
+pub const K_ELEM: u8 = 2
+pub const K_ATTR: u8 = 4
+pub const K_TEXT: u8 = 8
+pub const K_COMMENT: u8 = 16
+pub const K_PI: u8 = 32
+pub const K_NS: u8 = 64
+pub const K_ANY: u8 = 127
+
+@derive(Copy, Eq)
+pub enum NameTest {
+    Any
+    /// Exactly this name.
+    Is(u32)
+    /// `p:*`: any name in the namespace with this symbol.
+    InNs(u32)
+    /// `*:l`: any name with this local part.
+    Local(u32)
+}
+
+/// `element(a)`, `text()`, `*` and so on.
+@derive(Copy, Eq)
+pub struct NodeTest {
+    pub kinds: u8
+    pub name: NameTest = .Any
+    /// `document-node(element(x))`: the element it must hold, an index into `tests`.
+    pub inner: u32 = NONE
+    /// The type in `element(*, T)`.
+    pub ty: T = .AnyType
+}
+
+/// An item type. Parts are indices into `itys` and `stys`.
+@derive(Copy, Eq)
+pub enum ItemType {
+    Any
+    Atom(T)
+    /// A test in `tests`.
+    Node(u32)
+    AnyFun
+    AnyMap
+    AnyArr
+    Map { k: u32, v: u32 }
+    /// The type of its members, in `stys`.
+    Arr(u32)
+    /// `n` parameter types in `kids` from `at`, and the result.
+    Fun { at: u32, n: u32, ret: u32 }
+    /// `n` member types in `kids`.
+    Union { at: u32, n: u32 }
+}
+
+@derive(Copy, Eq)
+pub enum Occ { One, Opt, Star, Plus, Zero }
+
+@derive(Copy, Eq)
+pub struct SeqType {
+    /// An index into `itys`.
+    pub it: u32
+    pub occ: Occ = .One
+}
+
+pub fn Occ.allows(o: Occ, n: u64) -> bool {
+    match o {
+        .One => n == 1,
+        .Opt => n <= 1,
+        .Star => true,
+        .Plus => n >= 1,
+        .Zero => n == 0,
+    }
+}
+
+pub fn World.ity(mut w: World, t: ItemType) -> u32 {
+    for i in 0..w.itys.len() {
+        if w.itys[i] == t { return i.to_u32() }
+    }
+    w.itys.push(t)
+    (w.itys.len() - 1).to_u32()
+}
+
+pub fn World.sty(mut w: World, t: ItemType, occ: Occ) -> u32 {
+    let it = w.ity(t)
+    w.sty_of(SeqType { it, occ })
+}
+
+pub fn World.sty_of(mut w: World, s: SeqType) -> u32 {
+    for i in 0..w.stys.len() {
+        if w.stys[i] == s { return i.to_u32() }
+    }
+    w.stys.push(s)
+    (w.stys.len() - 1).to_u32()
+}
+
+pub fn World.ntest(mut w: World, t: NodeTest) -> u32 {
+    for i in 0..w.tests.len() {
+        if w.tests[i] == t { return i.to_u32() }
+    }
+    w.tests.push(t)
+    (w.tests.len() - 1).to_u32()
+}
+
+pub fn World.name_matches(w: World, t: NameTest, name: u32) -> bool {
+    match t {
+        .Any => true,
+        .Is(n) => n == name,
+        .InNs(u) => name != NONE && w.names[name].ns == u,
+        .Local(l) => name != NONE && w.names[name].loc == l,
+    }
+}
+
+pub fn kind_bit(k: Kind) -> u8 {
+    match k {
+        .Doc => K_DOC,
+        .Elem => K_ELEM,
+        .Attr => K_ATTR,
+        .Text => K_TEXT,
+        .Comment => K_COMMENT,
+        .Pi => K_PI,
+        .Ns => K_NS,
+    }
+}
+
+pub fn World.node_is(w: World, n: u32, nt: u32) -> bool {
+    let t = w.tests[nt]
+    let x = w.nodes[n]
+    if kind_bit(x.kind) & t.kinds == 0 { return false }
+    if !(t.name is .Any) && !w.name_matches(t.name, x.name) { return false }
+    if !(t.ty is .AnyType) {
+        // Nothing here has been validated.
+        let mine: T = if x.kind is .Attr { .Untyped } else { .UntypedNode }
+        if !mine.is_a(t.ty) { return false }
+    }
+    if t.inner != NONE {
+        let found = NONE
+        let i = n + 1
+        while i < x.end {
+            let y = w.nodes[i]
+            if y.kind is .Elem {
+                if found != NONE { return false }
+                found = i
+            } else if y.kind is .Text {
+                return false
+            }
+            i = y.end
+        }
+        return found != NONE && w.node_is(found, t.inner)
+    }
+    true
+}
+
+pub fn World.ns_node_is(w: World, pfx: u32, nt: u32) -> bool {
+    let t = w.tests[nt]
+    if t.kinds & K_NS == 0 { return false }
+    match t.name {
+        .Any => true,
+        .Is(n) => w.names[n].ns == 0 && w.names[n].loc == pfx,
+        .InNs(u) => u == 0,
+        .Local(l) => l == pfx,
+    }
+}
+
+pub fn World.item_is(w: World, x: Item, it: u32) -> bool {
+    match w.itys[it] {
+        .Any => true,
+        .Atom(t) => is_atomic(x) && type_of(x).is_a(t),
+        .Node(nt) => match x {
+            .Node(n) => w.node_is(n, nt),
+            .Ns { pfx, .. } => w.ns_node_is(pfx, nt),
+            _ => false,
+        },
+        .AnyFun => x is .Map(_) | .Arr(_) | .Fun(_),
+        .AnyMap => x is .Map(_),
+        .AnyArr => x is .Arr(_),
+        .Map { k, v } => {
+            let .Map(m) = x else { return false }
+            let list = w.map_entries(m)
+            for e in list {
+                if !w.item_is(w.entries[e].key, k) || !w.val_is(w.entries[e].val, v) { return false }
+            }
+            true
+        },
+        .Arr(m) => {
+            let .Arr(a) = x else { return false }
+            let r = w.arrs[a]
+            for i in r.at..r.at + r.n {
+                if !w.val_is(w.members[i], m) { return false }
+            }
+            true
+        },
+        .Fun { at, n, ret } => match x {
+            .Fun(f) => w.fun_is(f, at, n, ret),
+            // A map is a function from any atomic value to its entry, or nothing.
+            .Map(m) => {
+                if n != 1 || !w.type_within(w.kids[at], w.std_atom) { return false }
+                if w.stys[ret].occ is .One | .Plus { return false }
+                let list = w.map_entries(m)
+                for e in list {
+                    if !w.val_is(w.entries[e].val, ret) { return false }
+                }
+                true
+            },
+            .Arr(a) => {
+                if n != 1 || !w.type_within(w.kids[at], w.std_int) { return false }
+                let r = w.arrs[a]
+                for i in r.at..r.at + r.n {
+                    if !w.val_is(w.members[i], ret) { return false }
+                }
+                true
+            },
+            _ => false,
+        },
+        .Union { at, n } => {
+            for i in at..at + n {
+                if w.item_is(x, w.kids[i]) { return true }
+            }
+            false
+        },
+    }
+}
+
+pub fn World.val_is(w: World, v: Val, sty: u32) -> bool {
+    let s = w.stys[sty]
+    let n = w.val_len(v)
+    if !s.occ.allows(n) { return false }
+    if w.itys[s.it] is .Any { return true }
+    for i in 0..v.n {
+        if !w.item_is(w.val_at(v, i), s.it) { return false }
+    }
+    true
+}
+
+/// Parameters may be wider than asked, the result narrower.
+priv fn World.fun_is(w: World, f: u32, at: u32, n: u32, ret: u32) -> bool {
+    let g = w.funs[f]
+    if g.arity != n { return false }
+    for i in 0..n {
+        let mine = if g.params == NONE { w.std_items } else { w.kids[g.params + i] }
+        if !w.type_within(w.kids[at + i], mine) { return false }
+    }
+    w.type_within(if g.ret == NONE { w.std_items } else { g.ret }, ret)
+}
+
+/// Every value of sequence type `a` is one of `b`.
+pub fn World.type_within(w: World, a: u32, b: u32) -> bool {
+    if a == b { return true }
+    let x = w.stys[a]
+    let y = w.stys[b]
+    let fits = match y.occ {
+        .Star => true,
+        .Plus => x.occ is .One | .Plus,
+        .Opt => x.occ is .One | .Opt | .Zero,
+        .One => x.occ is .One,
+        .Zero => x.occ is .Zero,
+    }
+    if !fits { return false }
+    if x.occ is .Zero { return true }
+    w.item_within(x.it, y.it)
+}
+
+pub fn World.item_within(w: World, a: u32, b: u32) -> bool {
+    if a == b { return true }
+    let y = w.itys[b]
+    if y is .Any { return true }
+    match w.itys[a] {
+        .Any => false,
+        .Atom(t) => {
+            if y is .Atom(u) { return t.is_a(u) }
+            if y is .Union { at, n } {
+                for i in at..at + n {
+                    if w.item_within(a, w.kids[i]) { return true }
+                }
+            }
+            false
+        },
+        .Union { at, n } => {
+            for i in at..at + n {
+                if !w.item_within(w.kids[i], b) { return false }
+            }
+            true
+        },
+        .Node(t) => {
+            let .Node(u) = y else { return false }
+            let p = w.tests[t]
+            let q = w.tests[u]
+            if p.kinds & ~q.kinds != 0 { return false }
+            if q.inner != NONE && (p.inner == NONE || !(w.tests[p.inner].name == w.tests[q.inner].name || w.tests[q.inner].name is .Any)) { return false }
+            if !p.ty.is_a(q.ty) { return false }
+            match q.name {
+                .Any => true,
+                .Is(_) => p.name == q.name,
+                .InNs(ns) => p.name == q.name || p.name is .Is(k) && w.names[k].ns == ns,
+                .Local(l) => p.name == q.name || p.name is .Is(k) && w.names[k].loc == l,
+            }
+        },
+        .AnyFun => y is .AnyFun,
+        .AnyMap => match y {
+            .AnyFun | .AnyMap => true,
+            .Map { k, v } => w.itys[k] is .Atom(.Any) && v == w.std_items,
+            .Fun { at, n, ret } => n == 1 && w.type_within(w.kids[at], w.std_atom) && ret == w.std_items,
+            _ => false,
+        },
+        .AnyArr => match y {
+            .AnyFun | .AnyArr => true,
+            .Arr(m) => m == w.std_items,
+            .Fun { at, n, ret } => n == 1 && w.type_within(w.kids[at], w.std_int) && ret == w.std_items,
+            _ => false,
+        },
+        .Map { k, v } => match y {
+            .AnyFun | .AnyMap => true,
+            .Map { k: k2, v: v2 } => w.item_within(k, k2) && w.type_within(v, v2),
+            .Fun { at, n, ret } => {
+                if n != 1 || !w.type_within(w.kids[at], w.std_atom) { return false }
+                if w.stys[ret].occ is .One | .Plus { return false }
+                let s = w.stys[v]
+                s.occ is .Zero || w.item_within(s.it, w.stys[ret].it) && (w.stys[ret].occ is .Star || s.occ is .One | .Opt)
+            },
+            _ => false,
+        },
+        .Arr(m) => match y {
+            .AnyFun | .AnyArr => true,
+            .Arr(m2) => w.type_within(m, m2),
+            .Fun { at, n, ret } => n == 1 && w.type_within(w.kids[at], w.std_int) && w.type_within(m, ret),
+            _ => false,
+        },
+        .Fun { at, n, ret } => match y {
+            .AnyFun => true,
+            .Fun { at: at2, n: n2, ret: ret2 } => {
+                if n != n2 { return false }
+                for i in 0..n {
+                    if !w.type_within(w.kids[at2 + i], w.kids[at + i]) { return false }
+                }
+                w.type_within(ret, ret2)
+            },
+            _ => false,
+        },
+    }
+}
+
+// ---- Showing types, for messages and fn:type names ------------------------------------------------------------------
+
+pub fn World.show_test(w: World, i: u32) -> str {
+    let t = w.tests[i]
+    let name: str = match t.name {
+        .Any => "",
+        .Is(n) => w.eqname(n),
+        .InNs(u) => "Q{${w.symv(u)}}*",
+        .Local(l) => "*:${w.symv(l)}",
+    }
+    match t.kinds {
+        K_ANY => "node()",
+        K_ELEM => "element($name)",
+        K_ATTR => "attribute($name)",
+        K_TEXT => "text()",
+        K_COMMENT => "comment()",
+        K_PI => "processing-instruction($name)",
+        K_NS => "namespace-node()",
+        K_DOC => if t.inner == NONE { "document-node()" } else { "document-node(${w.show_test(t.inner)})" },
+        _ => "node()",
+    }
+}
+
+pub fn World.show_ity(w: World, i: u32) -> str {
+    match w.itys[i] {
+        .Any => "item()",
+        .Atom(t) => "xs:${t.name()}",
+        .Node(t) => w.show_test(t),
+        .AnyFun => "function(*)",
+        .AnyMap => "map(*)",
+        .AnyArr => "array(*)",
+        .Map { k, v } => "map(${w.show_ity(k)}, ${w.show_sty(v)})",
+        .Arr(m) => "array(${w.show_sty(m)})",
+        .Fun { at, n, ret } => {
+            let ps = std.text.join([w.show_sty(w.kids[at + i]) for i in 0u32..n], ", ")
+            "function($ps) as ${w.show_sty(ret)}"
+        },
+        .Union { at, n } => {
+            let ps = std.text.join([w.show_ity(w.kids[at + i]) for i in 0u32..n], " | ")
+            "($ps)"
+        },
+    }
+}
+
+pub fn World.show_sty(w: World, i: u32) -> str {
+    let s = w.stys[i]
+    if s.occ is .Zero { return "empty-sequence()" }
+    let mark = match s.occ { .Opt => "?", .Star => "*", .Plus => "+", _ => "" }
+    "${w.show_ity(s.it)}$mark"
+}
+
+/// What an item is, for error messages.
+pub fn World.show_kind(w: World, x: Item) -> str {
+    match x {
+        .Node(n) => match w.nodes[n].kind {
+            .Doc => "a document node",
+            .Elem => "an element <${w.eqname(w.nodes[n].name)}>",
+            .Attr => "an attribute ${w.eqname(w.nodes[n].name)}",
+            .Text => "a text node",
+            .Comment => "a comment",
+            .Pi => "a processing instruction",
+            .Ns => "a namespace node",
+        },
+        .Ns { .. } => "a namespace node",
+        .Map(_) => "a map",
+        .Arr(_) => "an array",
+        .Fun(_) => "a function",
+        _ => "an xs:${type_of(x).name()}",
+    }
+}

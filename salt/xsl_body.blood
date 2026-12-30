@@ -1,0 +1,1443 @@
+namespace salt
+
+// Compiling the bodies of templates and functions: instructions become operations.
+
+/// How `xsl:number` counts and formats. Fields are operations, patterns, or [[NONE]].
+@derive(Copy)
+pub struct NumSpec {
+    value: u32 = NONE
+    select: u32 = NONE
+    level: u8 = 0
+    count: u32 = NONE
+    from: u32 = NONE
+    format: u32 = NONE
+    lang: u32 = NONE
+    letter: u32 = NONE
+    ordinal: u32 = NONE
+    start: u32 = NONE
+    gsep: u32 = NONE
+    gsize: u32 = NONE
+    v1: bool = false
+}
+
+@derive(Copy)
+pub struct MergeSource {
+    name: u32 = NONE
+    /// Items or URIs to go through, or [[NONE]] for once.
+    each_item: u32 = NONE
+    each_uri: u32 = NONE
+    select: u32
+    keys: u32 = 0
+    nkeys: u32 = 0
+    sort: bool = false
+    accs: u32 = NONE
+}
+
+pub struct MergeSpec { sources: Vec<MergeSource> = [], action: u32 = NONE }
+
+@derive(Copy)
+pub struct Catch { errors: u32, nerrors: u32, e: u32, slot: u32 }
+
+fn World.do_op(mut w: World, k: I, kids: Vec<u32>, x: u32) -> u32 {
+    let (at, n) = w.list(kids)
+    w.op(.Do { k, at, n, x })
+}
+
+/// An error with the place in the stylesheet, and the codes of XSLT for errors in expressions.
+fn World.expr_at(mut w: World, mut x: Xc, n: u32, text: str) -> u32 fails { Err } {
+    x.c.xslt = true
+    w.compile(mut x.c, text) catch { e => { fail w.with_place(e, n) } }
+}
+
+fn World.type_at(mut w: World, mut x: Xc, n: u32, text: str) -> u32 fails { Err } {
+    w.compile_type(mut x.c, text) catch { e => { fail w.with_place(e, n) } }
+}
+
+/// The expression in an attribute, or [[NONE]].
+fn World.opt_expr(mut w: World, mut x: Xc, n: u32, name: str) -> u32 fails { Err } {
+    match w.xa(x, n, name) { .Some(s) => w.expr_at(mut x, n, s)?, .None => NONE }
+}
+
+/// An attribute value template as an operation that gives a string.
+fn World.avt(mut w: World, mut x: Xc, n: u32, text: str) -> u32 fails { Err } {
+    let parts = split_avt(text) catch { e => { fail w.with_place(e, n) } }
+    let list: Vec<u32> = []
+    for p in parts {
+        match p {
+            .Lit(s) => list.push(w.lit_str(s)),
+            .Code(s) => {
+                if is_blank_xpath(s) { continue }
+                let e = w.expr_at(mut x, n, s)?
+                let sep = w.lit_str(" ")
+                if x.c.sc.v1 { e = w.op(.V1Arg { e, how: 1 }) }
+                list.push(w.do_op(.Join, [e, sep], 0))
+            },
+        }
+    }
+    if list.len() == 0 { return w.lit_str("") }
+    if list.len() == 1 { return list[0] }
+    let (at, m) = w.list(list)
+    w.op(.Concat { at, n: m })
+}
+
+fn World.opt_avt(mut w: World, mut x: Xc, n: u32, name: str) -> u32 fails { Err } {
+    match w.xa(x, n, name) { .Some(s) => w.avt(mut x, n, s)?, .None => NONE }
+}
+
+/// Checks an attribute value template that has no expressions in it at compile time.
+fn World.fixed(w: World, n: u32, e: u32, name: str, good: [str]) fails { Err } {
+    if e == NONE { return }
+    if w.ops[e] is .Lit(x) {
+        let v = w.atom_str(x)
+        if !in_list(trim_ws(v), good) { fail w.at_node("XTSE0020", n, "$name cannot be ${show_short(v)}") }
+    }
+}
+
+const YES_NO: [str; 6] = ["yes", "no", "true", "false", "1", "0"]
+
+/// Runs `body` with the static context of an element, and puts back the old one.
+@derive(Copy)
+struct Ctx { sc: StaticCx, expand: bool, mode: u32, version: f64, nex: u64, nxt: u64 }
+
+fn Xc.keep(x: Xc) -> Ctx { Ctx { sc: x.c.sc, expand: x.expand, mode: x.default_mode, version: x.version, nex: x.excluded.len(), nxt: x.extension.len() } }
+
+fn Xc.back(mut x: Xc, k: Ctx) {
+    x.c.sc = k.sc
+    x.expand = k.expand
+    x.default_mode = k.mode
+    x.version = k.version
+    x.excluded.truncate(k.nex)
+    x.extension.truncate(k.nxt)
+}
+
+/// Text that counts: whitespace alone does not, unless `xml:space` says so, and even then not where only elements can be.
+fn World.text_counts(mut w: World, n: u32) -> bool {
+    let y = w.nodes[n]
+    if !all_ws(w.view(y.at, y.n)) { return true }
+    if !w.keeps_space(n) { return false }
+    if y.parent != NONE && w.in_xsl(y.parent) && element_row(w.local(w.nodes[y.parent].name)) is .Some(r) && r[2].starts_with("only:") { return false }
+    let next = w.next_sibling(n)
+    while next != NONE && w.nodes[next].kind is .Comment | .Pi { next = w.next_sibling(next) }
+    !(next != NONE && w.in_xsl(next) && in_list(w.local(w.nodes[next].name), ["param", "sort", "context-item", "on-completion"]))
+}
+
+/// The children of `n` that count, from `from` on, as one operation.
+fn World.content(mut w: World, mut x: Xc, n: u32, from: u32) -> u32 needs { Outside } fails { Err } {
+    let list: Vec<u32> = []
+    let mark = x.c.mark()
+    let special = false
+    let c = from
+    let ended = false
+    while c != NONE {
+        let y = w.nodes[c]
+        let next = w.next_sibling(c)
+        match y.kind {
+            .Text => {
+                // Comments do not divide text.
+                let s: str = w.view(y.at, y.n).to_owned()
+                while next != NONE && w.nodes[next].kind is .Text | .Comment | .Pi {
+                    if w.nodes[next].kind is .Text { s.push(w.view(w.nodes[next].at, w.nodes[next].n)) }
+                    next = w.next_sibling(next)
+                }
+                if !all_ws(s) || w.text_counts(c) {
+                    if ended { fail w.at_node("XTSE3120", c, "nothing can follow xsl:break or xsl:next-iteration") }
+                    list.push(w.text_op(mut x, n, s, 0)?)
+                }
+            },
+            .Elem => {
+                if !x.gone.contains(c) {
+                    if ended && !w.is_xsl(c, "fallback") { fail w.at_node("XTSE3120", c, "nothing can follow xsl:break or xsl:next-iteration") }
+                    let k = x.keep()
+                    w.enter(mut x, c)?
+                    if w.is_xsl(c, "on-empty") || w.is_xsl(c, "on-non-empty") {
+                        special = true
+                        w.check_elem(mut x, c)?
+                        let v = w.value_of(mut x, c, "XTSE3185")?
+                        let kind: I = if w.is_xsl(c, "on-empty") { .OnEmpty } else { .OnNonEmpty }
+                        if kind == .OnEmpty && w.more_content(x, next) { fail w.at_node("XTSE0010", c, "xsl:on-empty must come last") }
+                        list.push(w.do_op(kind, [v], 0))
+                    } else {
+                        let e = w.instruction(mut x, c)?
+                        if e != NONE { list.push(e) }
+                        if w.is_xsl(c, "break") || w.is_xsl(c, "next-iteration") { ended = true }
+                        if (w.is_xsl(c, "choose") || w.is_xsl(c, "if")) && x.iters.len() > 0 && w.jumps(x, c) && w.more_content(x, next) { fail w.at_node("XTSE3120", c, "xsl:break and xsl:next-iteration must come last") }
+                    }
+                    x.back(k)
+                }
+            },
+            _ => {},
+        }
+        c = next
+    }
+    // A variable that nothing refers to is not worked out.
+    let idle = x.c.unused(mark)
+    if idle.len() > 0 { list.retain { e => !(w.ops[e] is .Do { k: .Set, x: s, .. } && idle.contains(s)) } }
+    x.c.release(mark)
+    if list.len() == 1 && !special {
+        // A body of one instruction needs no wrapping, unless that sets a variable.
+        if !(w.ops[list[0]] is .Do { k: .Set, .. }) { return list[0] }
+    }
+    if list.len() == 0 { return w.op(.Nil) }
+    w.do_op(if special { .BodyIf } else { .Body }, list, 0)
+}
+
+/// Is there anything that counts from `c` on?
+fn World.more_content(mut w: World, x: Xc, c: u32) -> bool {
+    let c = c
+    while c != NONE {
+        if w.nodes[c].kind is .Elem && !x.gone.contains(c) && !w.is_xsl(c, "fallback") && !w.is_xsl(c, "on-empty") && !w.is_xsl(c, "catch") { return true }
+        if w.nodes[c].kind is .Text && w.text_counts(c) { return true }
+        c = w.next_sibling(c)
+    }
+    false
+}
+
+/// Does an `xsl:if` or `xsl:choose` end in `xsl:break` or `xsl:next-iteration` that belongs to the loop around it?
+fn World.jumps(w: World, x: Xc, n: u32) -> bool {
+    let c = w.first_child(n)
+    while c != NONE {
+        if w.nodes[c].kind is .Elem && !x.gone.contains(c) {
+            if w.is_xsl(c, "break") || w.is_xsl(c, "next-iteration") { return true }
+            if (w.is_xsl(c, "if") || w.is_xsl(c, "choose") || w.is_xsl(c, "when") || w.is_xsl(c, "otherwise") || w.is_xsl(c, "try") || w.is_xsl(c, "catch")) && w.jumps(x, c) { return true }
+        }
+        c = w.next_sibling(c)
+    }
+    false
+}
+
+/// A text node, with its text value templates when they are on.
+fn World.text_op(mut w: World, mut x: Xc, n: u32, s: str, raw: u32) -> u32 fails { Err } {
+    let e = if x.expand && (s.contains("{") || s.contains("}")) {
+        let old = x.c.sc.v1
+        x.c.sc.v1 = false
+        let r = w.avt(mut x, n, s)?
+        x.c.sc.v1 = old
+        r
+    } else {
+        w.lit_str(s)
+    }
+    w.do_op(.Text, [e], raw)
+}
+
+/// `select` or content, as a sequence. `code` is for having both.
+fn World.value_of(mut w: World, mut x: Xc, n: u32, code: str) -> u32 needs { Outside } fails { Err } {
+    if w.xa(x, n, "select") is .Some(s) {
+        if !w.empty_but(x, n, "fallback") { fail w.at_node(code, n, "xsl:${w.local(w.nodes[n].name)} has both select and content") }
+        return w.expr_at(mut x, n, s)?
+    }
+    let b = w.content(mut x, n, w.first_child(n))?
+    w.do_op(.Seq, [b], 1)
+}
+
+/// Nothing in `n` that counts, apart from elements with this name.
+fn World.empty_but(mut w: World, x: Xc, n: u32, name: str) -> bool {
+    let c = w.first_child(n)
+    while c != NONE {
+        if w.nodes[c].kind is .Elem && !x.gone.contains(c) && !(name != "" && w.is_xsl(c, name)) { return false }
+        if w.nodes[c].kind is .Text && w.text_counts(c) { return false }
+        c = w.next_sibling(c)
+    }
+    true
+}
+
+/// The string that `select` or content makes for an attribute, comment or the like.
+fn World.string_of(mut w: World, mut x: Xc, n: u32, code: str, sep: u32) -> u32 needs { Outside } fails { Err } {
+    let selected = w.xa(x, n, "select") is .Some(_)
+    let e = w.value_of(mut x, n, code)?
+    if selected && x.c.sc.v1 && sep == NONE { e = w.op(.V1Arg { e, how: 1 }) }
+    let s = if sep != NONE && sep != HEAP { sep } else { w.lit_str(if selected || sep == HEAP { " " } else { "" }) }
+    w.do_op(.Join, [e, s], 0)
+}
+
+/// A name in the stylesheet, for something that must be declared.
+fn World.name_att(mut w: World, x: Xc, n: u32, a: str) -> u32 fails { Err } { w.xname(n, w.xa(x, n, a) ?? "", "XTSE0020")? }
+
+/// `xsl:with-param` children: a range of `wparams`.
+fn World.with_params(mut w: World, mut x: Xc, n: u32) -> (u32, u32) needs { Outside } fails { Err } {
+    let list: Vec<WithParam> = []
+    let c = w.first_child(n)
+    while c != NONE {
+        if w.is_xsl(c, "with-param") && !x.gone.contains(c) {
+            let k = x.keep()
+            w.enter(mut x, c)?
+            w.check_elem(mut x, c)?
+            let name = w.name_att(x, c, "name")?
+            for q in list { if q.name == name { fail w.at_node("XTSE0670", c, "the parameter $$${w.eqname(name)} twice") } }
+            let e = w.var_value(mut x, c, "XTTE0590", name)?
+            list.push(WithParam { name, e, tunnel: w.yes(x, c, "tunnel", false)? })
+            x.back(k)
+        }
+        c = w.next_sibling(c)
+    }
+    let at = w.wparams.len().to_u32()
+    for q in list { w.wparams.push(q) }
+    (at, list.len().to_u32())
+}
+
+/// `xsl:sort` children: a range of `sorts`. Also gives the first child after them.
+fn World.sort_keys(mut w: World, mut x: Xc, n: u32) -> (u32, u32, u32) needs { Outside } fails { Err } {
+    let list: Vec<SortKey> = []
+    let c = w.first_child(n)
+    let rest = c
+    let over = false
+    while c != NONE {
+        let next = w.next_sibling(c)
+        if w.is_xsl(c, "sort") && !x.gone.contains(c) {
+            if over { fail w.at_node("XTSE0010", c, "xsl:sort must come first") }
+            let k = x.keep()
+            w.enter(mut x, c)?
+            w.check_elem(mut x, c)?
+            if list.len() > 0 && w.xa(x, c, "stable") is .Some(_) { fail w.at_node("XTSE1017", c, "stable is only for the first xsl:sort") }
+            list.push(w.sort_key(mut x, c, "XTSE1015")?)
+            x.back(k)
+            rest = next
+        } else if w.nodes[c].kind is .Elem && !x.gone.contains(c) && !w.is_xsl(c, "with-param") || w.nodes[c].kind is .Text && w.text_counts(c) {
+            over = true
+        }
+        c = next
+    }
+    let at = w.sorts.len().to_u32()
+    for q in list { w.sorts.push(q) }
+    (at, list.len().to_u32(), rest)
+}
+
+fn World.sort_key(mut w: World, mut x: Xc, c: u32, code: str) -> SortKey needs { Outside } fails { Err } {
+    let e = if w.xa(x, c, "select") is .None && w.empty_but(x, c, "") { w.op(.Ctx) } else { w.value_of(mut x, c, code)? }
+    if x.c.sc.v1 { e = w.op(.V1Arg { e, how: 0 }) }
+    let sc = w.sc_of(x.c.sc)
+    SortKey {
+        e
+        order: { let e = w.opt_avt(mut x, c, "order")?; w.fixed(c, e, "order", ["ascending", "descending"])?; e }
+        lang: w.opt_avt(mut x, c, "lang")?
+        coll: w.opt_avt(mut x, c, "collation")?
+        case_order: { let e = w.opt_avt(mut x, c, "case-order")?; w.fixed(c, e, "case-order", ["upper-first", "lower-first"])?; e }
+        dtype: w.opt_avt(mut x, c, "data-type")?
+        stable: { let e = w.opt_avt(mut x, c, "stable")?; w.fixed(c, e, "stable", YES_NO)?; e }
+        sc
+    }
+}
+
+/// The value of a variable or parameter: `select`, a tree, or a sequence when there is an `as`.
+fn World.var_value(mut w: World, mut x: Xc, n: u32, code: str, name: u32) -> u32 needs { Outside } fails { Err } {
+    let ty = w.std_items
+    let typed = w.xa(x, n, "as")
+    if typed is .Some(t) { ty = w.type_at(mut x, n, t)? }
+    let role = w.sym("$code|the value of $$${w.eqname(name)}")
+    if w.xa(x, n, "select") is .Some(s) {
+        if !w.empty_but(x, n, "") { fail w.at_node("XTSE0620", n, "$$${w.eqname(name)} has both select and content") }
+        let e = w.expr_at(mut x, n, s)?
+        return w.convert_op(e, ty, role, false)
+    }
+    if typed is .Some(_) {
+        let b = w.content(mut x, n, w.first_child(n))?
+        let e = w.do_op(.Seq, [b], 0)
+        return w.convert_op(e, ty, role, false)
+    }
+    if w.empty_but(x, n, "") { return w.lit_str("") }
+    let b = w.content(mut x, n, w.first_child(n))?
+    let d = w.do_op(.Doc, [b], x.c.sc.base)
+    w.do_op(.Seq, [d], 0)
+}
+
+fn World.no_validation(w: World, x: Xc, n: u32) fails { Err } {
+    let xsl = w.in_xsl(n)
+    let v = if xsl { w.xa(x, n, "validation") } else { w.std_att(x, n, "validation") }
+    if v is .Some(s) {
+        match trim_ws(s) {
+            "preserve" | "strip" => {},
+            "strict" | "lax" => { fail w.at_node("XTSE1660", n, "this processor cannot validate") },
+            _ => { fail w.at_node("XTSE0020", n, "unknown validation ${show_short(s)}") },
+        }
+    }
+    let t = if xsl { w.xa(x, n, "type") } else { w.std_att(x, n, "type") }
+    if t is .Some(_) { fail w.at_node(if v is .Some(_) { "XTSE1505" } else { "XTSE1660" }, n, "this processor cannot validate") }
+}
+
+/// Attribute sets named in `use-attribute-sets`: a range of `kids`.
+fn World.set_names(mut w: World, mut x: Xc, n: u32) -> (u32, u32) fails { Err } {
+    let v = w.std_att(x, n, "use-attribute-sets") ?? { return (0, 0) }
+    let list: Vec<u32> = []
+    for q in words(v) {
+        let m = w.xname(n, q, "XTSE0710")?
+        if w.is_name(m, NS_XSL, "original") && x.orig != NONE {
+            list.push(x.orig)
+            continue
+        }
+        let c = w.pr.pkgs[x.pkg].comps.get_cloned(CKey { kind: .AttSet, name: m }) ?? { fail w.at_node("XTSE0710", n, "there is no attribute set $q") }
+        list.push(c.at)
+    }
+    w.list(list)
+}
+
+fn World.spec(mut w: World, s: ElemSpec) -> u32 {
+    w.specs.push(s)
+    (w.specs.len() - 1).to_u32()
+}
+
+/// A mode in `mode="..."` of an instruction.
+fn World.mode_att(mut w: World, mut x: Xc, n: u32) -> u32 fails { Err } {
+    let v = w.xa(x, n, "mode")
+    let t: str = match v { .Some(s) => own(trim_ws(s)), .None => "#default" }
+    if t == "#current" { return HEAP }
+    let name = if t == "#default" { x.default_mode } else if t == "#unnamed" { NONE } else { w.xname(n, t, "XTSE0020")? }
+    if w.pr.pkgs[x.pkg].declared_modes && !w.pr.pkgs[x.pkg].comps.contains(CKey { kind: .Mode, name }) { fail w.at_node("XTSE3085", n, "the mode $t is not declared") }
+    w.mode_of(x.pkg, name)
+}
+
+/// Content for a processor that does not know an instruction.
+fn World.fallbacks(mut w: World, mut x: Xc, n: u32) -> u32 needs { Outside } fails { Err } {
+    let list: Vec<u32> = []
+    let c = w.first_child(n)
+    while c != NONE {
+        if w.is_xsl(c, "fallback") && !x.gone.contains(c) {
+            let k = x.keep()
+            w.enter(mut x, c)?
+            list.push(w.content(mut x, c, w.first_child(c))?)
+            x.back(k)
+        }
+        c = w.next_sibling(c)
+    }
+    if list.len() == 0 { return NONE }
+    w.do_op(.Body, list, 0)
+}
+
+fn World.raise(mut w: World, e: Err) -> u32 {
+    w.errors.push(e.clone())
+    w.op(.Raise((w.errors.len() - 1).to_u32()))
+}
+
+/// One instruction, literal result element or variable. [[NONE]] when it does nothing.
+fn World.instruction(mut w: World, mut x: Xc, n: u32) -> u32 needs { Outside } fails { Err } {
+    // Only xsl:if, xsl:choose and xsl:try pass on that a loop can be left here.
+    let jump = x.can_jump
+    if !(w.is_xsl(n, "if") || w.is_xsl(n, "choose") || w.is_xsl(n, "try") || w.is_xsl(n, "break") || w.is_xsl(n, "next-iteration")) { x.can_jump = false }
+    let e = w.instruction_of(mut x, n)?
+    x.can_jump = jump
+    if e != NONE { w.marks.insert(e, n) }
+    e
+}
+
+fn World.instruction_of(mut w: World, mut x: Xc, n: u32) -> u32 needs { Outside } fails { Err } {
+    if !w.in_xsl(n) { return w.literal(mut x, n)? }
+    let l: str = w.local(w.nodes[n].name).to_owned()
+    if element_row(l) is .None || !in_list(l, INSTRUCTIONS) {
+        if x.version > 3.0 && element_row(l) is .None {
+            let f = w.fallbacks(mut x, n)?
+            if f != NONE { return f }
+            return w.raise(w.at_node("XTDE1450", n, "xsl:$l is unknown and has no fallback"))
+        }
+        fail w.at_node(if l == "include" { "XTSE0170" } else if l == "import" { "XTSE0190" } else { "XTSE0010" }, n, "xsl:$l is not allowed here")
+    }
+    w.check_elem(mut x, n)?
+    match l {
+        "sequence" => {
+            if w.xa(x, n, "select") is .Some(s) {
+                if !w.empty_but(x, n, "fallback") { fail w.at_node("XTSE3185", n, "xsl:sequence has both select and content") }
+                let e = w.expr_at(mut x, n, s)?
+                return w.do_op(.Emit, [e], 0)
+            }
+            w.content(mut x, n, w.first_child(n))?
+        },
+        "text" => {
+            let raw = w.yes(x, n, "disable-output-escaping", false)?
+            let s: str = ""
+            let c = w.first_child(n)
+            while c != NONE {
+                if w.nodes[c].kind is .Text { s.push(w.view(w.nodes[c].at, w.nodes[c].n)) }
+                c = w.next_sibling(c)
+            }
+            w.text_op(mut x, n, s, if raw { 1 } else { 0 })?
+        },
+        "value-of" => {
+            let raw = w.yes(x, n, "disable-output-escaping", false)?
+            let sep = w.opt_avt(mut x, n, "separator")?
+            let e = w.string_of(mut x, n, "XTSE0870", sep)?
+            w.do_op(.Text, [e], if raw { 1 } else { 0 })
+        },
+        "variable" => {
+            let name = w.name_att(x, n, "name")?
+            w.check_reserved(n, name)?
+            if w.yes(x, n, "static", false)? { fail w.at_node("XTSE0020", n, "a local variable cannot be static") }
+            if w.xa(x, n, "visibility") is .Some(_) { fail w.at_node("XTSE0020", n, "a local variable has no visibility") }
+            let e = w.var_value(mut x, n, "XTTE0570", name)?
+            let slot = x.c.declare(name)
+            w.do_op(.Set, [e], slot)
+        },
+        "param" => { fail w.at_node("XTSE0010", n, "xsl:param is not allowed here") },
+        "sort" => { fail w.at_node("XTSE0010", n, "xsl:sort is not allowed here") },
+        "if" => {
+            let q = w.expr_at(mut x, n, w.xa(x, n, "test") ?? "")?
+            let t = w.content(mut x, n, w.first_child(n))?
+            let e = w.op(.Nil)
+            w.op(.If { c: q, t, e })
+        },
+        "choose" => {
+            let tests: Vec<(u32, u32)> = []
+            let other = NONE
+            let c = w.first_child(n)
+            while c != NONE {
+                if w.nodes[c].kind is .Elem && !x.gone.contains(c) {
+                    let k = x.keep()
+                    w.enter(mut x, c)?
+                    w.check_elem(mut x, c)?
+                    if other != NONE { fail w.at_node("XTSE0010", c, "xsl:otherwise must come last") }
+                    if w.is_xsl(c, "when") {
+                        let q = w.expr_at(mut x, c, w.xa(x, c, "test") ?? "")?
+                        let b = w.content(mut x, c, w.first_child(c))?
+                        tests.push((q, b))
+                    } else {
+                        if tests.len() == 0 { fail w.at_node("XTSE0010", c, "xsl:choose needs an xsl:when") }
+                        other = w.content(mut x, c, w.first_child(c))?
+                    }
+                    x.back(k)
+                }
+                c = w.next_sibling(c)
+            }
+            if tests.len() == 0 { fail w.at_node("XTSE0010", n, "xsl:choose needs an xsl:when") }
+            let e = if other == NONE { w.op(.Nil) } else { other }
+            for i in 0..tests.len() {
+                let t = tests[tests.len() - 1 - i]
+                e = w.op(.If { c: t.0, t: t.1, e })
+            }
+            e
+        },
+        "for-each" => {
+            let sel = w.expr_at(mut x, n, w.xa(x, n, "select") ?? "")?
+            let (at, m, rest) = w.sort_keys(mut x, n)?
+            let b = w.content(mut x, n, rest)?
+            w.do_op(.ForEach, [sel, b, at, m], 0)
+        },
+        "apply-templates" => {
+            let sel = w.opt_expr(mut x, n, "select")?
+            if sel == NONE {
+                let nt = w.ntest(NodeTest { kinds: K_ANY })
+                sel = w.op(.Step { ax: .Child, nt })
+            }
+            let mode = w.mode_att(mut x, n)?
+            let (p, np) = w.with_params(mut x, n)?
+            let (at, m, _) = w.sort_keys(mut x, n)?
+            w.do_op(.Apply, [sel, p, np, at, m], mode)
+        },
+        "call-template" => {
+            let q = own(trim_ws(w.xa(x, n, "name") ?? ""))
+            let name = w.xname(n, q, "XTSE0020")?
+            let t: u32 = if w.is_name(name, NS_XSL, "original") && x.orig != NONE { x.orig } else {
+                match w.pr.pkgs[x.pkg].comps.get_cloned(CKey { kind: .Template, name }) {
+                    .Some(c) => c.at,
+                    .None => { fail w.at_node("XTSE0650", n, "there is no template named $q") },
+                }
+            }
+            let (p, np) = w.with_params(mut x, n)?
+            let ps = w.pr.tpls[t].params.clone()
+            for i in p..p + np {
+                let g = w.wparams[i]
+                if g.tunnel { continue }
+                let known = false
+                for z in ps { if z.name == g.name && !z.tunnel { known = true } }
+                if !known && !x.c.sc.v1 { fail w.at_node("XTSE0680", n, "the template $q has no parameter $$${w.eqname(g.name)}") }
+            }
+            for z in ps {
+                if !z.required || z.tunnel { continue }
+                let given = false
+                for i in p..p + np { if w.wparams[i].name == z.name && !w.wparams[i].tunnel { given = true } }
+                if !given { fail w.at_node("XTSE0690", n, "the template $q needs the parameter $$${w.eqname(z.name)}") }
+            }
+            w.do_op(.Call, [p, np], t)
+        },
+        "next-match" | "apply-imports" => {
+            if l == "apply-imports" {
+                let up = w.nodes[n].parent
+                while up != NONE { if w.is_xsl(up, "override") { fail w.at_node("XTSE3460", n, "a template in xsl:override imports nothing") }; up = w.nodes[up].parent }
+            }
+            if x.in_fn { return w.raise(w.at_node("XTDE0560", n, "there is no current template rule in a function")) }
+            let (p, np) = w.with_params(mut x, n)?
+            w.do_op(if l == "next-match" { .NextMatch } else { .ApplyImports }, [p, np], 0)
+        },
+        "copy" => {
+            w.no_validation(x, n)?
+            let sel = w.opt_expr(mut x, n, "select")?
+            let (sets, nsets) = w.set_names(mut x, n)?
+            let b = w.content(mut x, n, w.first_child(n))?
+            let s = w.spec(ElemSpec { sets, nsets, base: x.c.sc.base, inherit: w.yes(x, n, "inherit-namespaces", true)?, copy_ns: w.yes(x, n, "copy-namespaces", true)? })
+            w.do_op(.Copy, [sel, b], s)
+        },
+        "copy-of" => {
+            w.no_validation(x, n)?
+            let keep: u32 = if w.yes(x, n, "copy-accumulators", false)? { 2 } else { 0 }
+            let e = w.expr_at(mut x, n, w.xa(x, n, "select") ?? "")?
+            w.do_op(.CopyOf, [e, x.c.sc.base], keep + (if w.yes(x, n, "copy-namespaces", true)? { 1 } else { 0 }))
+        },
+        "element" => {
+            w.no_validation(x, n)?
+            let (sets, nsets) = w.set_names(mut x, n)?
+            let name = w.avt(mut x, n, w.xa(x, n, "name") ?? "")?
+            if w.ops[name] is .Lit(v) && !is_qname(trim_ws(w.atom_str(v))) && !w.atom_str(v).starts_with("Q{") {
+                return w.raise(w.at_node("XTDE0820", n, "${show_short(w.atom_str(v))} is not the name of an element"))
+            }
+            let ns = w.opt_avt(mut x, n, "namespace")?
+            let b = w.content(mut x, n, w.first_child(n))?
+            let u = w.ns_get(w.nodes[n].nsm, 0) ?? 0
+            let s = w.spec(ElemSpec { nsm: w.nodes[n].nsm, sets, nsets, base: x.c.sc.base, elem_ns: u, inherit: w.yes(x, n, "inherit-namespaces", true)? })
+            w.do_op(.DynElem, [name, ns, b], s)
+        },
+        "attribute" => {
+            w.no_validation(x, n)?
+            let name = w.avt(mut x, n, w.xa(x, n, "name") ?? "")?
+            let ns = w.opt_avt(mut x, n, "namespace")?
+            let sep = w.opt_avt(mut x, n, "separator")?
+            let v = w.string_of(mut x, n, "XTSE0840", sep)?
+            let s = w.spec(ElemSpec { nsm: w.nodes[n].nsm, base: x.c.sc.base })
+            w.do_op(.DynAttr, [name, ns, v], s)
+        },
+        "namespace" => {
+            if w.xa(x, n, "select") is .None && w.empty_but(x, n, "fallback") { fail w.at_node("XTSE0910", n, "xsl:namespace needs select or content") }
+            let name = w.avt(mut x, n, w.xa(x, n, "name") ?? "")?
+            let v = w.string_of(mut x, n, "XTSE0910", HEAP)?
+            w.do_op(.Ns, [name, v], 0)
+        },
+        "comment" => {
+            let v = w.string_of(mut x, n, "XTSE0940", HEAP)?
+            w.do_op(.Comment, [v], 0)
+        },
+        "processing-instruction" => {
+            let name = w.avt(mut x, n, w.xa(x, n, "name") ?? "")?
+            let v = w.string_of(mut x, n, "XTSE0880", HEAP)?
+            w.do_op(.Pi, [name, v], 0)
+        },
+        "document" => {
+            w.no_validation(x, n)?
+            let b = w.content(mut x, n, w.first_child(n))?
+            w.do_op(.Doc, [b], x.c.sc.base)
+        },
+        "for-each-group" => w.for_each_group(mut x, n)?,
+        "iterate" => w.iterate(mut x, n)?,
+        "break" => {
+            if x.iters.len() == 0 { fail w.at_node("XTSE0010", n, "xsl:break is not in an xsl:iterate") }
+            if !x.can_jump { fail w.at_node("XTSE3120", n, "xsl:break must be the last thing that the loop does") }
+            let v = if w.xa(x, n, "select") is .None && w.empty_but(x, n, "") { NONE } else if w.xa(x, n, "select") is .Some(_) { let e = w.value_of(mut x, n, "XTSE3125")?; w.do_op(.Emit, [e], 0) } else { w.content(mut x, n, w.first_child(n))? }
+            w.do_op(.Break, [v], 0)
+        },
+        "next-iteration" => {
+            if x.iters.len() == 0 { fail w.at_node("XTSE0010", n, "xsl:next-iteration is not in an xsl:iterate") }
+            if !x.can_jump { fail w.at_node("XTSE3120", n, "xsl:next-iteration must be the last thing that the loop does") }
+            let (p, np) = w.with_params(mut x, n)?
+            let known = x.iters[x.iters.len() - 1].clone()
+            for i in p..p + np {
+                let ok = false
+                for z in known { if z.name == w.wparams[i].name { ok = true } }
+                if !ok { fail w.at_node("XTSE3130", n, "the loop has no parameter $$${w.eqname(w.wparams[i].name)}") }
+            }
+            w.do_op(.Next, [p, np], 0)
+        },
+        "merge" => w.merge(mut x, n)?,
+        "analyze-string" => {
+            let e = w.expr_at(mut x, n, w.xa(x, n, "select") ?? "")?
+            let role = w.sym("the select of xsl:analyze-string")
+            let ty = w.sty(.Atom(.Str), .Opt)
+            e = w.convert_op(e, ty, role, x.c.sc.v1)
+            let re = w.avt(mut x, n, w.xa(x, n, "regex") ?? "")?
+            let flags = w.opt_avt(mut x, n, "flags")?
+            let hit = NONE
+            let miss = NONE
+            let after = false
+            let c = w.first_child(n)
+            while c != NONE {
+                if w.is_xsl(c, "fallback") && !x.gone.contains(c) { after = true }
+                if w.nodes[c].kind is .Elem && !x.gone.contains(c) && !w.is_xsl(c, "fallback") {
+                    if after { fail w.at_node("XTSE0010", c, "xsl:fallback must come last") }
+                    let k = x.keep()
+                    w.enter(mut x, c)?
+                    w.check_elem(mut x, c)?
+                    if w.is_xsl(c, "matching-substring") {
+                        if hit != NONE || miss != NONE { fail w.at_node("XTSE0010", c, "xsl:matching-substring is in the wrong place") }
+                        hit = w.content(mut x, c, w.first_child(c))?
+                    } else {
+                        if miss != NONE { fail w.at_node("XTSE0010", c, "xsl:non-matching-substring twice") }
+                        miss = w.content(mut x, c, w.first_child(c))?
+                    }
+                    x.back(k)
+                }
+                c = w.next_sibling(c)
+            }
+            if hit == NONE && miss == NONE { fail w.at_node("XTSE1130", n, "xsl:analyze-string has nothing to do") }
+            w.do_op(.Analyze, [e, re, flags, hit, miss], 0)
+        },
+        "try" => w.try_op(mut x, n)?,
+        "message" => {
+            let e = if w.xa(x, n, "select") is .Some(s) { w.expr_at(mut x, n, s)? } else { w.op(.Nil) }
+            let b = w.content(mut x, n, w.first_child(n))?
+            let em = w.do_op(.Emit, [e], 0)
+            let both = w.do_op(.Body, [em, b], 0)
+            let d = w.do_op(.Doc, [both], x.c.sc.base)
+            let v = w.do_op(.Seq, [d], 0)
+            let t = w.opt_avt(mut x, n, "terminate")?
+            w.fixed(n, t, "terminate", YES_NO)?
+            let c = w.opt_avt(mut x, n, "error-code")?
+            w.do_op(.Message, [v, t, c], w.nodes[n].nsm)
+        },
+        "assert" => {
+            let q = w.expr_at(mut x, n, w.xa(x, n, "test") ?? "")?
+            let v = w.value_of(mut x, n, "XTSE3185")?
+            let c = w.opt_avt(mut x, n, "error-code")?
+            w.do_op(.Assert, [q, v, c], w.nodes[n].nsm)
+        },
+        "result-document" => {
+            w.no_validation(x, n)?
+            let href = w.opt_avt(mut x, n, "href")?
+            let format = w.opt_avt(mut x, n, "format")?
+            let kids: Vec<u32> = [NONE, href, format]
+            for a in OUTPUT_ATTS {
+                if a == "version" { continue }
+                let v = w.xa(x, n, a) ?? continue
+                if a == "use-character-maps" { for q in words(v) { let m = w.xname(n, q, "XTSE0020")?; x.map_uses.push((m, n, x.pkg)) } }
+                kids.push(w.sym(if a == "output-version" { "version" } else { a }))
+                // Names of character maps are fixed, and braces in them belong to a name.
+                let e = if a == "use-character-maps" { w.lit_str(v) } else { w.avt(mut x, n, v)? }
+                if w.ops[e] is .Lit(z) && a != "parameter-document" && a != "use-character-maps" {
+                    let tmp = OutProps {}
+                    let m = if x.c.sc.elem_ns == 0 { x.c.sc.nsm } else { w.ns_with(x.c.sc.nsm, 0, x.c.sc.elem_ns) }
+                    w.set_param(mut tmp, if a == "output-version" { "version" } else { a }, w.atom_str(z), m, true, "XTSE0020") catch { Err { code, msg, .. } => { fail w.at_node(if code == "FORG0001" || code == "FONS0004" { "XTSE0020" } else { code }, n, msg) } }
+                }
+                kids.push(e)
+            }
+            kids[0] = w.content(mut x, n, w.first_child(n))?
+            let sc = w.sc_of(x.c.sc)
+            w.do_op(.Result, kids, sc)
+        },
+        "source-document" => {
+            w.no_validation(x, n)?
+            let href = w.avt(mut x, n, w.xa(x, n, "href") ?? "")?
+            let b = w.content(mut x, n, w.first_child(n))?
+            let sc = w.sc_of(x.c.sc)
+            let accs = w.acc_list(mut x, n, w.attr_or(x, n, "use-accumulators", ""))?
+            w.do_op(.Source, [href, b, accs], sc)
+        },
+        "number" => w.number(mut x, n)?,
+        "perform-sort" => {
+            let (at, m, rest) = w.sort_keys(mut x, n)?
+            if m == 0 { fail w.at_node("XTSE0010", n, "xsl:perform-sort needs an xsl:sort") }
+            let e = if w.xa(x, n, "select") is .Some(s) {
+                let c = rest
+                while c != NONE {
+                    if w.nodes[c].kind is .Elem && !x.gone.contains(c) && !w.is_xsl(c, "fallback") || w.nodes[c].kind is .Text && w.text_counts(c) { fail w.at_node("XTSE1040", n, "xsl:perform-sort has both select and content") }
+                    c = w.next_sibling(c)
+                }
+                w.expr_at(mut x, n, s)?
+            } else {
+                let b = w.content(mut x, n, rest)?
+                w.do_op(.Seq, [b], 0)
+            }
+            w.do_op(.Sort, [e, at, m], 0)
+        },
+        "map" => {
+            let b = w.content(mut x, n, w.first_child(n))?
+            let q = w.do_op(.Seq, [b], 1)
+            w.do_op(.MapI, [q], 0)
+        },
+        "map-entry" => {
+            let k = w.expr_at(mut x, n, w.xa(x, n, "key") ?? "")?
+            let v = w.value_of(mut x, n, "XTSE3280")?
+            w.do_op(.EntryI, [k, v], 0)
+        },
+        "evaluate" => {
+            let e = w.expr_at(mut x, n, w.xa(x, n, "xpath") ?? "")?
+            let cx = w.opt_expr(mut x, n, "context-item")?
+            let wp = w.opt_expr(mut x, n, "with-params")?
+            let nc = w.opt_expr(mut x, n, "namespace-context")?
+            let base = w.opt_avt(mut x, n, "base-uri")?
+            let _ = w.opt_avt(mut x, n, "schema-aware")?
+            let (p, np) = w.with_params(mut x, n)?
+            let ty = w.std_items
+            if w.xa(x, n, "as") is .Some(t) { ty = w.type_at(mut x, n, t)? }
+            let sc = w.sc_of(x.c.sc)
+            let r = w.do_op(.Evaluate, [e, cx, wp, nc, base, p, np], sc)
+            let role = w.sym("the result of xsl:evaluate")
+            r = w.convert_op(r, ty, role, false)
+            w.do_op(.Emit, [r], 0)
+        },
+        "where-populated" => {
+            let b = w.content(mut x, n, w.first_child(n))?
+            let q = w.do_op(.Seq, [b], 1)
+            w.do_op(.WherePopulated, [q], 0)
+        },
+        "fork" => w.content(mut x, n, w.first_child(n))?,
+        "fallback" => NONE,
+        _ => { fail w.at_node("XTSE0010", n, "xsl:$l is not allowed here") },
+    }
+}
+
+/// A literal result element.
+fn World.literal(mut w: World, mut x: Xc, n: u32) -> u32 needs { Outside } fails { Err } {
+    let y = w.nodes[n]
+    let u = w.names[y.name].ns
+    if u != 0 && x.extension.contains(u) {
+        let f = w.fallbacks(mut x, n)?
+        if f != NONE { return f }
+        return w.raise(w.at_node("XTDE1450", n, "the extension instruction <${w.qname(y.name, y.pfx)}> is unknown and has no fallback"))
+    }
+    w.no_validation(x, n)?
+    let (sets, nsets) = w.set_names(mut x, n)?
+    let (name, pfx) = w.aliased(x, y.name, y.pfx)
+    // The namespaces that go into the result.
+    let nsm: u32 = 0
+    for i in 0..w.nsmaps[y.nsm].len() {
+        let b = w.nsmaps[y.nsm][i]
+        let to = b
+        let alias = false
+        for a in x.aliases {
+            if a.pkg == x.pkg && a.from == b.uri {
+                to = Ns { pfx: a.pfx, uri: a.to }
+                alias = true
+            }
+        }
+        if !alias && (x.excluded.contains(b.uri) || w.symv(b.uri) == NS_XSL) { continue }
+        if to.uri != 0 { nsm = w.ns_with(nsm, to.pfx, to.uri) }
+    }
+    let said = w.names[name].ns != 0 && w.ns_get(nsm, pfx) is .Some(_)
+    if w.names[name].ns != 0 { nsm = w.ns_with(nsm, pfx, w.names[name].ns) } else if pfx == 0 { nsm = w.ns_with(nsm, 0, 0) }
+    let kids: Vec<u32> = []
+    let i = n + 1
+    while i < y.end && w.nodes[i].kind is .Attr {
+        let a = w.nodes[i]
+        i += 1
+        if w.uri(a.name) == NS_XSL {
+            let l: str = w.local(a.name).to_owned()
+            if x.version <= 3.0 && !in_list(l, STANDARD) && !in_list(l, ["use-attribute-sets", "inherit-namespaces", "type", "validation"]) { fail w.at_node("XTSE0805", n, "xsl:$l is not an attribute for literal result elements") }
+            continue
+        }
+        // An attribute without a prefix is in no namespace, whatever the default one stands for.
+        let (an, ap) = if w.names[a.name].ns == 0 { (a.name, a.pfx) } else { w.aliased(x, a.name, a.pfx) }
+        if w.names[an].ns != 0 && w.names[an].ns != 2 {
+            // The prefix may be taken: then another one is found when it runs.
+            if w.ns_get(nsm, ap) is .None || ap != 0 && w.ns_get(nsm, ap) is .Some(q) && q == w.names[an].ns { nsm = w.ns_with(nsm, ap, w.names[an].ns) }
+        }
+        let v = w.avt(mut x, n, w.view(a.at, a.n).to_owned())?
+        let s = w.spec(ElemSpec { name: an, pfx: ap, base: a.flags.to_u32() })
+        kids.push(w.do_op(.Attr, [v], s))
+    }
+    let b = w.content(mut x, n, w.first_child(n))?
+    kids.push(b)
+    let body = if kids.len() == 1 { b } else { w.do_op(.Body, kids, 0) }
+    let inherit = true
+    if w.std_att(x, n, "inherit-namespaces") is .Some(v) {
+        inherit = match trim_ws(v) { "yes" | "true" | "1" => true, "no" | "false" | "0" => false, _ => { fail w.at_node("XTSE0020", n, "inherit-namespaces must be yes or no") } }
+    }
+    let s = w.spec(ElemSpec { name, pfx, nsm, sets, nsets, base: x.c.sc.base, inherit, said })
+    w.do_op(.Elem, [body], s)
+}
+
+/// A name after `xsl:namespace-alias`.
+fn World.aliased(mut w: World, x: Xc, name: u32, pfx: u32) -> (u32, u32) {
+    let u = w.names[name].ns
+    for a in x.aliases {
+        if a.pkg == x.pkg && a.from == u && (u != 0 || pfx == 0) {
+            let l = w.names[name].loc
+            return (w.name(a.to, l), a.pfx)
+        }
+    }
+    (name, pfx)
+}
+
+fn World.for_each_group(mut w: World, mut x: Xc, n: u32) -> u32 needs { Outside } fails { Err } {
+    let sel = w.expr_at(mut x, n, w.xa(x, n, "select") ?? "")?
+    let how = NONE
+    let key = NONE
+    let names: [str; 4] = ["group-by", "group-adjacent", "group-starting-with", "group-ending-with"]
+    for i in 0..names.len() {
+        if w.xa(x, n, names[i]) is .Some(s) {
+            if how != NONE { fail w.at_node("XTSE1080", n, "xsl:for-each-group has two ways to group") }
+            how = i.to_u32()
+            key = if i < 2 { w.expr_at(mut x, n, s)? } else { w.compile_pattern(mut x.c, s, false) catch { e => { fail w.with_place(e, n) } } }
+        }
+    }
+    if how == NONE { fail w.at_node("XTSE1080", n, "xsl:for-each-group does not say how to group") }
+    if how > 1 && (w.xa(x, n, "collation") is .Some(_) || w.xa(x, n, "composite") is .Some(_)) { fail w.at_node("XTSE1090", n, "collation and composite need group-by or group-adjacent") }
+    let coll = w.opt_avt(mut x, n, "collation")?
+    let comp = w.yes(x, n, "composite", false)?
+    let (at, m, rest) = w.sort_keys(mut x, n)?
+    let b = w.content(mut x, n, rest)?
+    let sc = w.sc_of(x.c.sc)
+    w.do_op(.Group, [sel, key, b, coll, at, m, sc], how + (if comp { 4 } else { 0 }))
+}
+
+fn World.iterate(mut w: World, mut x: Xc, n: u32) -> u32 needs { Outside } fails { Err } {
+    let sel = w.expr_at(mut x, n, w.xa(x, n, "select") ?? "")?
+    let mark = x.c.mark()
+    let (list, rest) = w.params(mut x, w.first_child(n), true)?
+    // xsl:on-completion comes after the parameters.
+    let done = NONE
+    let c = rest
+    while c != NONE && !(w.nodes[c].kind is .Elem && !x.gone.contains(c)) { c = w.next_sibling(c) }
+    if c != NONE && w.is_xsl(c, "on-completion") {
+        let k = x.keep()
+        w.enter(mut x, c)?
+        w.check_elem(mut x, c)?
+        if w.xa(x, c, "select") is .Some(_) {
+            let e = w.value_of(mut x, c, "XTSE3125")?
+            done = w.do_op(.Emit, [e], 0)
+        } else {
+            done = w.content(mut x, c, w.first_child(c))?
+        }
+        x.back(k)
+        rest = w.next_sibling(c)
+    }
+    c = rest
+    while c != NONE {
+        if w.is_xsl(c, "on-completion") && !x.gone.contains(c) { fail w.at_node("XTSE0010", c, "xsl:on-completion must come right after the parameters") }
+        c = w.next_sibling(c)
+    }
+    x.iters.push(list.clone())
+    let jump = x.can_jump
+    x.can_jump = true
+    let b = w.content(mut x, n, rest)?
+    x.can_jump = jump
+    x.iters.truncate(x.iters.len() - 1)
+    x.c.release(mark)
+    let at = w.tparams.len().to_u32()
+    for q in list { w.tparams.push(q) }
+    w.do_op(.Iterate, [sel, b, done, at, list.len().to_u32()], 0)
+}
+
+/// `xsl:param` elements from `c` on: what they declare, and what comes after them.
+fn World.params(mut w: World, mut x: Xc, from: u32, loop_: bool) -> (Vec<TParam>, u32) needs { Outside } fails { Err } {
+    let out: Vec<TParam> = []
+    let c = from
+    while c != NONE {
+        let y = w.nodes[c]
+        if y.kind is .Elem && !x.gone.contains(c) && !w.is_xsl(c, "context-item") {
+            if !w.is_xsl(c, "param") { break }
+            let k = x.keep()
+            w.enter(mut x, c)?
+            w.check_elem(mut x, c)?
+            let name = w.name_att(x, c, "name")?
+            w.check_reserved(c, name)?
+            for q in out { if q.name == name { fail w.at_node("XTSE0580", c, "the parameter $$${w.eqname(name)} twice") } }
+            if w.yes(x, c, "static", false)? { fail w.at_node("XTSE0020", c, "only global parameters can be static") }
+            let required = w.yes(x, c, "required", false)?
+            let tunnel = w.yes(x, c, "tunnel", false)?
+            if loop_ && (required || tunnel) { fail w.at_node("XTSE0020", c, "a parameter of a loop is neither required nor a tunnel parameter") }
+            let ty = w.std_items
+            if w.xa(x, c, "as") is .Some(t) { ty = w.type_at(mut x, c, t)? }
+            let bare = w.xa(x, c, "select") is .None && w.empty_but(x, c, "")
+            if required && !bare { fail w.at_node("XTSE0010", c, "a required parameter has no default") }
+            let e = NONE
+            if !required {
+                if bare && ty != w.std_items && !(w.stys[ty].occ is .Opt | .Star | .Zero) {
+                    // No default, and the type needs a value: an error if it is not given.
+                    if loop_ { fail w.at_node("XTSE3520", c, "$$${w.eqname(name)} needs a value") }
+                    e = w.raise(w.at_node("XTDE0700", c, "the parameter $$${w.eqname(name)} has no value"))
+                } else if bare && ty != w.std_items {
+                    e = w.op(.Nil)
+                } else {
+                    e = w.var_value(mut x, c, "XTTE0600", name)?
+                }
+            }
+            let slot = x.c.declare(name)
+            out.push(TParam { name, slot, ty, tunnel, required, e })
+            x.back(k)
+        } else if y.kind is .Text && w.text_counts(c) {
+            break
+        }
+        c = w.next_sibling(c)
+    }
+    (out, c)
+}
+
+fn World.try_op(mut w: World, mut x: Xc, n: u32) -> u32 needs { Outside } fails { Err } {
+    let catches: Vec<Catch> = []
+    let first = NONE
+    let c = w.first_child(n)
+    while c != NONE {
+        if w.is_xsl(c, "catch") && !x.gone.contains(c) {
+            if first == NONE { first = c }
+        } else if first != NONE && (w.nodes[c].kind is .Elem && !x.gone.contains(c) && !w.is_xsl(c, "fallback") || w.nodes[c].kind is .Text && w.text_counts(c)) {
+            fail w.at_node("XTSE0010", c, "nothing can follow xsl:catch")
+        }
+        c = w.next_sibling(c)
+    }
+    if first == NONE { fail w.at_node("XTSE0010", n, "xsl:try needs an xsl:catch") }
+    let body: u32 = if w.xa(x, n, "select") is .Some(s) {
+        let c = w.first_child(n)
+        while c != first {
+            if w.nodes[c].kind is .Elem && !x.gone.contains(c) || w.nodes[c].kind is .Text && w.text_counts(c) { fail w.at_node("XTSE3140", n, "xsl:try has both select and content") }
+            c = w.next_sibling(c)
+        }
+        let e = w.expr_at(mut x, n, s)?
+        w.do_op(.Emit, [e], 0)
+    } else {
+        // Hide the catches while the content is compiled.
+        let hidden: Vec<u32> = []
+        let c = first
+        while c != NONE {
+            if w.nodes[c].kind is .Elem && !x.gone.contains(c) {
+                hidden.push(c)
+                let _ = x.gone.insert(c)
+            }
+            c = w.next_sibling(c)
+        }
+        let b = w.content(mut x, n, w.first_child(n))?
+        for h in hidden { let _ = x.gone.remove(h) }
+        b
+    }
+    c = first
+    let err_ns = w.sym(NS_ERR)
+    while c != NONE {
+        if w.is_xsl(c, "catch") && !x.gone.contains(c) {
+            let k = x.keep()
+            w.enter(mut x, c)?
+            w.check_elem(mut x, c)?
+            let tests: Vec<u32> = []
+            for q in words(w.attr_or(x, c, "errors", "*")) {
+                let (t, _) = w.space_test(Xc { c: Comp {} }, c, q)?
+                w.err_tests.push(t)
+                tests.push((w.err_tests.len() - 1).to_u32())
+            }
+            // $err:code and its relatives are six slots in a row.
+            let mark = x.c.mark()
+            let slot = NONE
+            for v in ["code", "description", "value", "module", "line-number", "column-number"] {
+                let l = w.sym(v)
+                let q = w.name(err_ns, l)
+                let s = x.c.declare(q)
+                if slot == NONE { slot = s }
+            }
+            let e = if w.xa(x, c, "select") is .Some(_) { let v = w.value_of(mut x, c, "XTSE3150")?; w.do_op(.Emit, [v], 0) } else { w.content(mut x, c, w.first_child(c))? }
+            x.c.release(mark)
+            let (at, m) = w.list(tests)
+            catches.push(Catch { errors: at, nerrors: m, e, slot })
+            x.back(k)
+        }
+        c = w.next_sibling(c)
+    }
+    let at = w.catches.len().to_u32()
+    for q in catches { w.catches.push(q) }
+    w.do_op(.Try, [body, at, catches.len().to_u32()], if w.yes(x, n, "rollback-output", true)? { 1 } else { 0 })
+}
+
+fn World.number(mut w: World, mut x: Xc, n: u32) -> u32 needs { Outside } fails { Err } {
+    let s = NumSpec { v1: x.c.sc.v1 }
+    s.value = w.opt_expr(mut x, n, "value")?
+    s.select = w.opt_expr(mut x, n, "select")?
+    if s.value != NONE && (s.select != NONE || w.xa(x, n, "level") is .Some(_) || w.xa(x, n, "count") is .Some(_) || w.xa(x, n, "from") is .Some(_)) {
+        fail w.at_node("XTSE0975", n, "value cannot be combined with select, level, count or from")
+    }
+    s.level = match trim_ws(w.attr_or(x, n, "level", "single")) {
+        "single" => 0,
+        "multiple" => 1,
+        "any" => 2,
+        _ => { fail w.at_node("XTSE0020", n, "unknown level") },
+    }
+    if w.xa(x, n, "count") is .Some(t) { s.count = w.compile_pattern(mut x.c, t, false) catch { e => { fail w.with_place(e, n) } } }
+    if w.xa(x, n, "from") is .Some(t) { s.from = w.compile_pattern(mut x.c, t, false) catch { e => { fail w.with_place(e, n) } } }
+    s.format = w.opt_avt(mut x, n, "format")?
+    s.lang = w.opt_avt(mut x, n, "lang")?
+    s.letter = w.opt_avt(mut x, n, "letter-value")?
+    w.fixed(n, s.letter, "letter-value", ["alphabetic", "traditional"])?
+    s.ordinal = w.opt_avt(mut x, n, "ordinal")?
+    s.start = w.opt_avt(mut x, n, "start-at")?
+    if s.start != NONE && w.ops[s.start] is .Lit(z) {
+        let toks = words(w.atom_str(z))
+        for t in toks { if (try std.num.parse_i64(t)).ok() is .None { fail w.at_node("XTSE0020", n, "start-at must be whole numbers, not ${show_short(t)}") } }
+    }
+    s.gsep = w.opt_avt(mut x, n, "grouping-separator")?
+    s.gsize = w.opt_avt(mut x, n, "grouping-size")?
+    w.numbers.push(s)
+    w.do_op(.Number, [], (w.numbers.len() - 1).to_u32())
+}
+
+fn World.merge(mut w: World, mut x: Xc, n: u32) -> u32 needs { Outside } fails { Err } {
+    let m = MergeSpec {}
+    let keys = NONE
+    let after = false
+    let c = w.first_child(n)
+    while c != NONE {
+        if w.nodes[c].kind is .Elem && !x.gone.contains(c) && !w.is_xsl(c, "fallback") {
+            let k = x.keep()
+            w.enter(mut x, c)?
+            w.check_elem(mut x, c)?
+            if after { fail w.at_node("XTSE0010", c, "xsl:fallback must come last") }
+            if w.is_xsl(c, "merge-source") {
+                if m.action != NONE { fail w.at_node("XTSE0010", c, "xsl:merge-source must come before xsl:merge-action") }
+                w.no_validation(x, c)?
+                let s = MergeSource { select: NONE }
+                if w.xa(x, c, "name") is .Some(_) { s.name = w.name_att(x, c, "name")? }
+                for q in m.sources { if s.name != NONE && q.name == s.name { fail w.at_node("XTSE3190", c, "two merge sources have the same name") } }
+                s.each_item = w.opt_expr(mut x, c, "for-each-item")?
+                s.each_uri = w.opt_expr(mut x, c, "for-each-source")?
+                if s.each_uri != NONE {
+                    let role = w.sym("for-each-source")
+                    let ty = w.sty(.Atom(.Str), .Star)
+                    s.each_uri = w.convert_op(s.each_uri, ty, role, false)
+                }
+                if s.each_item != NONE && s.each_uri != NONE { fail w.at_node("XTSE3195", c, "a merge source has both for-each-item and for-each-source") }
+                let _ = w.yes(x, c, "streamable", false)?
+                s.select = w.expr_at(mut x, c, w.xa(x, c, "select") ?? "")?
+                s.sort = w.yes(x, c, "sort-before-merge", false)?
+                s.accs = w.acc_list(mut x, c, w.attr_or(x, c, "use-accumulators", ""))?
+                let list: Vec<SortKey> = []
+                let q = w.first_child(c)
+                while q != NONE {
+                    if w.is_xsl(q, "merge-key") && !x.gone.contains(q) {
+                        let k2 = x.keep()
+                        w.enter(mut x, q)?
+                        w.check_elem(mut x, q)?
+                        list.push(w.sort_key(mut x, q, "XTSE3200")?)
+                        x.back(k2)
+                    }
+                    q = w.next_sibling(q)
+                }
+                if list.len() == 0 { fail w.at_node("XTSE0010", c, "xsl:merge-source needs an xsl:merge-key") }
+                if keys != NONE && keys != list.len().to_u32() { fail w.at_node("XTSE2200", c, "merge sources have different numbers of keys") }
+                keys = list.len().to_u32()
+                s.keys = w.sorts.len().to_u32()
+                s.nkeys = keys
+                for z in list { w.sorts.push(z) }
+                m.sources.push(s)
+            } else {
+                if m.sources.len() == 0 || m.action != NONE { fail w.at_node("XTSE0010", c, "xsl:merge-action is in the wrong place") }
+                m.action = w.content(mut x, c, w.first_child(c))?
+            }
+            x.back(k)
+        } else if w.is_xsl(c, "fallback") && !x.gone.contains(c) { after = true }
+        c = w.next_sibling(c)
+    }
+    if m.sources.len() == 0 || m.action == NONE { fail w.at_node("XTSE0010", n, "xsl:merge needs a source and an action") }
+    let sc = w.sc_of(x.c.sc)
+    w.merges.push(m)
+    w.do_op(.Merge, [sc], (w.merges.len() - 1).to_u32())
+}
+
+/// The accumulators that `use-accumulators` names: an index into `acc_lists`, or [[NONE]] for all.
+fn World.acc_list(mut w: World, mut x: Xc, n: u32, t: str) -> u32 fails { Err } {
+    let list: Vec<u32> = []
+    let toks = words(t)
+    if toks.contains("#all") {
+        if toks.len() > 1 { fail w.at_node("XTSE3300", n, "#all with other names") }
+        return NONE
+    }
+    let seen: Vec<u32> = []
+    for q in toks {
+        let name = w.xname(n, q, "XTSE0020")?
+        if seen.contains(name) { fail w.at_node("XTSE3300", n, "the accumulator $q twice") }
+        seen.push(name)
+        list.push(w.pr.pkgs[x.pkg].accs.get_cloned(name) ?? { fail w.at_node("XTSE3300", n, "there is no accumulator $q") })
+    }
+    w.acc_lists.push(list)
+    (w.acc_lists.len() - 1).to_u32()
+}
+
+// ---- Components -----------------------------------------------------------------------------------------------------
+
+/// Compiles the body of one declaration.
+fn World.compile_body_of(mut w: World, mut x: Xc, t: Todo) needs { Outside } fails { Err } {
+    let n = t.node
+    w.static_at(mut x, n)?
+    x.c.globals = w.pr.pkgs[t.pkg].vars.clone()
+    // The scope of a variable does not include its own declaration.
+    if t.kind == .Variable { let _ = x.c.globals.remove(w.globals[t.at].name) }
+    if (t.kind == .Function || t.kind == .Variable) && w.in_xsl(n) && w.xa(x, n, "visibility") is .Some(v) && trim_ws(v) == "abstract" {
+        let e = w.raise(w.at_node("XTDE3052", n, "${w.eqname(t.key.name)} is abstract"))
+        if t.kind == .Function {
+            w.fns[t.at].body = e
+            w.fns[t.at].slots = w.fns[t.at].arity
+        } else { w.globals[t.at].body = e }
+        return
+    }
+    x.c.xslt = true
+    x.c.is_static = false
+    x.orig = t.orig
+    x.c.orig_fn = if t.kind == .Function { t.orig } else { NONE }
+    x.c.orig_var = if t.kind == .Variable { t.orig } else { NONE }
+    x.in_fn = t.kind == .Function
+    x.c.push_frame(false)
+    match t.kind {
+        .Template => {
+            if !w.in_xsl(n) {
+                let b = w.literal(mut x, n)?
+                w.pr.tpls[t.at].body = b
+            } else {
+                let (list, rest) = w.params(mut x, w.first_child(n), false)?
+                let b = w.content(mut x, n, rest)?
+                if w.xa(x, n, "as") is .Some(s) {
+                    let ty = w.type_at(mut x, n, s)?
+                    let role = w.sym("XTTE0505|the result of a template")
+                    let q = w.do_op(.Seq, [b], 1)
+                    let e = w.convert_op(q, ty, role, false)
+                    b = w.do_op(.Emit, [e], 0)
+                } else {
+                    w.mark_call_tail(b)
+                }
+                w.pr.tpls[t.at].params = list
+                w.pr.tpls[t.at].body = b
+            }
+            w.pr.tpls[t.at].slots = x.c.frames[x.c.frames.len() - 1].slots
+        },
+        .Function => {
+            let c = w.first_child(n)
+            while c != NONE {
+                if w.nodes[c].kind is .Text && w.text_counts(c) { break }
+                if w.nodes[c].kind is .Elem && !x.gone.contains(c) {
+                    if !w.is_xsl(c, "param") { break }
+                    w.check_elem(mut x, c)?
+                    if w.xa(x, c, "select") is .Some(_) || !w.empty_but(x, c, "") { fail w.at_node("XTSE0760", c, "a parameter of a function has no default") }
+                    if w.xa(x, c, "required") is .Some(_) && !w.yes(x, c, "required", true)? { fail w.at_node("XTSE0020", c, "a parameter of a function is required") }
+                    if w.yes(x, c, "tunnel", false)? { fail w.at_node("XTSE0020", c, "a parameter of a function cannot be a tunnel parameter") }
+                    let name = w.name_att(x, c, "name")?
+                    w.check_reserved(c, name)?
+                    let mark = x.c.frames[x.c.frames.len() - 1].vars.len()
+                    for i in 0..mark { if x.c.frames[x.c.frames.len() - 1].vars[i].name == name { fail w.at_node("XTSE0580", c, "the parameter $$${w.eqname(name)} twice") } }
+                    let _ = x.c.declare(name)
+                }
+                c = w.next_sibling(c)
+            }
+            let b = w.content(mut x, n, c)?
+            let ret = w.fns[t.at].ret
+            if ret != NONE {
+                let role = w.sym("XTTE0780|the result of ${w.eqname(w.fns[t.at].name)}()")
+                b = w.xsl_result_as(b, ret, role)
+            }
+            w.mark_fn_tail(b)
+            w.fns[t.at].body = b
+            w.fns[t.at].slots = x.c.frames[x.c.frames.len() - 1].slots
+        },
+        .Variable => {
+            let name = w.globals[t.at].name
+            let param = w.is_xsl(n, "param")
+            let e: u32 = if param && w.xa(x, n, "select") is .None && w.empty_but(x, n, "") && w.xa(x, n, "as") is .Some(_) {
+                let ty = w.globals[t.at].ty
+                if w.globals[t.at].required { w.op(.Nil) } else if w.stys[ty].occ is .Opt | .Star | .Zero { w.op(.Nil) } else { w.raise(w.at_node("XTDE0700", n, "the parameter $$${w.eqname(name)} has no value")) }
+            } else {
+                if param && w.globals[t.at].required && (w.xa(x, n, "select") is .Some(_) || !w.empty_but(x, n, "")) { fail w.at_node("XTSE0010", n, "a required parameter has no default") }
+                w.var_value(mut x, n, if param { "XTTE0600" } else { "XTTE0570" }, name)?
+            }
+            w.globals[t.at].body = e
+            w.globals[t.at].slots = x.c.frames[x.c.frames.len() - 1].slots
+        },
+        .AttSet => {
+            let (sets, nsets) = w.set_names(mut x, n)?
+            for i in sets..sets + nsets { x.set_uses.push((t.at, w.kids[i], n)) }
+            for i in sets..sets + nsets { let s = w.kids[i]; let e = w.op(.Do { k: .Attr, at: s, n: 0, x: NONE }); w.pr.attsets[t.at].parts.push(e) }
+            let b = w.content(mut x, n, w.first_child(n))?
+            w.pr.attsets[t.at].parts.push(b)
+            w.pr.attsets[t.at].slots = std.num.max(w.pr.attsets[t.at].slots, x.c.frames[x.c.frames.len() - 1].slots)
+        },
+        .Mode => {
+            if t.key.n == 1 { w.compile_key(mut x, t)? } else { w.compile_accumulator(mut x, t)? }
+        },
+    }
+    let _ = x.c.pop_frame()
+    x.orig = NONE
+    x.c.orig_fn = NONE
+    x.c.orig_var = NONE
+}
+
+/// [[World.result_as]] through the instructions that only pass results on.
+fn World.xsl_result_as(mut w: World, e: u32, ty: u32, role: u32) -> u32 {
+    if ty == w.std_items { return e }
+    match w.ops[e] {
+        .Do { k, at, n, .. } => {
+            if k == .Emit { return w.xsl_result_as(w.kids[at], ty, role) }
+            // A body of variables and one result.
+            if k == .Body && n > 0 {
+                for i in 0..n - 1 { if !(w.ops[w.kids[at + i]] is .Do { k: .Set, .. }) { return w.op(.Convert { e, ty, role }) } }
+                if w.ops[w.kids[at + n - 1]] is .Do { k: .Set, .. } { return w.op(.Convert { e, ty, role }) }
+                let last = w.xsl_result_as(w.kids[at + n - 1], ty, role)
+                w.kids[at + n - 1] = last
+                return e
+            }
+            w.op(.Convert { e, ty, role })
+        },
+        .If { c, t, e: other } => {
+            let p = w.xsl_result_as(t, ty, role)
+            let q = w.xsl_result_as(other, ty, role)
+            w.op(.If { c, t: p, e: q })
+        },
+        _ => w.result_as(e, ty, role),
+    }
+}
+
+/// Marks calls in tail position of a function's body.
+fn World.mark_fn_tail(mut w: World, e: u32) {
+    match w.ops[e] {
+        .Do { k, at, n, .. } => {
+            if k == .Emit { w.mark_fn_tail(w.kids[at]) }
+            if k == .Body && n > 0 { w.mark_fn_tail(w.kids[at + n - 1]) }
+        },
+        .If { t, e: other, .. } => {
+            w.mark_fn_tail(t)
+            w.mark_fn_tail(other)
+        },
+        _ => w.mark_tail(e),
+    }
+}
+
+/// Marks `xsl:call-template` in tail position of a template.
+fn World.mark_call_tail(mut w: World, e: u32) {
+    match w.ops[e] {
+        .Do { k, at, n, x } => {
+            if k == .Call { w.ops[e] = .Do { k: .CallTail, at, n, x } }
+            if k == .Body && n > 0 { w.mark_call_tail(w.kids[at + n - 1]) }
+        },
+        .If { t, e: other, .. } => {
+            w.mark_call_tail(t)
+            w.mark_call_tail(other)
+        },
+        _ => {},
+    }
+}
+
+fn World.compile_key(mut w: World, mut x: Xc, t: Todo) needs { Outside } fails { Err } {
+    let n = t.node
+    let pat = w.compile_pattern(mut x.c, w.xa(x, n, "match") ?? "", true) catch { e => { fail w.with_place(e, n) } }
+    let e: u32 = if w.xa(x, n, "use") is .Some(s) {
+        if !w.empty_but(x, n, "") {
+            let _ = w.content(mut x, n, w.first_child(n))?
+            fail w.at_node("XTSE1205", n, "xsl:key has both use and content")
+        }
+        w.expr_at(mut x, n, s)?
+    } else {
+        if w.empty_but(x, n, "") { fail w.at_node("XTSE1205", n, "xsl:key needs use or content") }
+        let b = w.content(mut x, n, w.first_child(n))?
+        w.do_op(.Seq, [b], 0)
+    }
+    w.pr.keys[t.at].defs.push((pat, e, x.c.frames[x.c.frames.len() - 1].slots))
+}
+
+fn World.compile_accumulator(mut w: World, mut x: Xc, t: Todo) needs { Outside } fails { Err } {
+    let n = t.node
+    let a = t.at
+    let _ = w.yes(x, n, "streamable", false)?
+    let ty = w.std_items
+    if w.xa(x, n, "as") is .Some(s) { ty = w.type_at(mut x, n, s)? }
+    let role = w.sym("the value of the accumulator ${w.eqname(w.pr.accs[a].name)}")
+    let i = w.expr_at(mut x, n, w.xa(x, n, "initial-value") ?? "")?
+    w.pr.accs[a].init = w.convert_op(i, ty, role, false)
+    w.pr.accs[a].slots = x.c.frames[x.c.frames.len() - 1].slots
+    w.pr.accs[a].ty = ty
+    let c = w.first_child(n)
+    let some = false
+    let value = w.name_of("", "value")
+    while c != NONE {
+        if w.is_xsl(c, "accumulator-rule") && !x.gone.contains(c) {
+            some = true
+            let k = x.keep()
+            w.enter(mut x, c)?
+            w.check_elem(mut x, c)?
+            let pat = w.compile_pattern(mut x.c, w.xa(x, c, "match") ?? "", true) catch { e => { fail w.with_place(e, c) } }
+            let end = match trim_ws(w.attr_or(x, c, "phase", "start")) { "start" => false, "end" => true, _ => { fail w.at_node("XTSE0020", c, "phase must be start or end") } }
+            x.c.push_frame(false)
+            // $value is the first slot.
+            let _ = x.c.declare(value)
+            let e = w.value_of(mut x, c, "XTSE3185")?
+            e = w.convert_op(e, ty, role, false)
+            let slots = x.c.pop_frame().slots
+            w.pr.accs[a].rules.push(AccRule { pat, e, end, slots })
+            x.back(k)
+        }
+        c = w.next_sibling(c)
+    }
+    if !some { fail w.at_node("XTSE0010", n, "xsl:accumulator needs a rule") }
+}
+
+/// Compiles the patterns of template rules, and sorts them.
+fn World.finish_modes(mut w: World, mut x: Xc, p: u32, alls: Vec<Todo>) needs { Outside } fails { Err } {
+    for a in alls {
+        if !w.pr.pkgs[p].comps.contains(CKey { kind: .Mode, name: a.orig }) && w.pr.pkgs[p].declared_modes { fail w.at_node("XTSE3085", a.node, "the mode ${if a.orig == NONE { "#unnamed" } else { w.eqname(a.orig) }} is not declared") }
+    }
+    let list = std.mem.replace(mut x.rules, [])
+    let cache: Map<u32, Vec<(u32, f64)>> = Map.new()
+    // All modes must exist before anything is put into #all of them.
+    let _ = w.mode_of(p, NONE)
+    for r in list { if !r.all && r.target == NONE { let _ = w.mode_of(p, r.mode) } }
+    for r in list {
+        let pats: Vec<(u32, f64)> = []
+        if cache.get_cloned(r.node) is .Some(q) { pats = q } else {
+            w.static_at(mut x, r.node)?
+            x.c.globals = w.pr.pkgs[r.pkg].vars.clone()
+            x.c.xslt = true
+            let k = w.compile_pattern(mut x.c, w.xa(x, r.node, "match") ?? "", true) catch { e => { fail w.with_place(e, r.node) } }
+            let alts: Vec<(u32, f64)> = []
+            w.pat_split(w.patterns[k].p, mut alts)
+            let base = (w.patterns[k].slots, w.patterns[k].cur, w.patterns[k].fixed)
+            // With a priority of its own a union is one rule.
+            if r.prio is .Some(v) { alts = [(w.patterns[k].p, v)] }
+            for a in alts {
+                w.patterns.push(Pattern { p: a.0, slots: base.0, cur: base.1, own: true, fixed: base.2 })
+                pats.push(((w.patterns.len() - 1).to_u32(), a.1))
+            }
+            cache.insert(r.node, pats.clone())
+        }
+        let modes: Vec<u32> = if r.target != NONE { [r.target] } else if r.all { [m for m in w.pr.pkgs[p].modes.values() if w.pr.modes[m].pkg == p] } else { [w.mode_of(p, r.mode)] }
+        for m in modes {
+            for q in pats { w.pr.modes[m].rules.push(Rule { pat: q.0, tpl: r.tpl, prec: r.prec, lo: r.lo, prio: q.1, pos: r.pos }) }
+        }
+    }
+    for q in x.mode_accs {
+        if q.0.to_u64() < w.pr.modes.len() && w.pr.modes[q.0].pkg == p {
+            x.pkg = p
+            let l = w.acc_list(mut x, q.1, q.2)?
+            w.pr.modes[q.0].accs = if l == NONE { [] } else { w.acc_lists[l].clone() }
+            w.pr.modes[q.0].accs_all = l == NONE
+        }
+    }
+    for m in 0..w.pr.modes.len() { w.sort_rules(m.to_u32()) }
+    for u in x.set_uses {
+        // Follow the uses from here: coming back is a circle, unless something was overridden on the way.
+        let seen: Vec<u32> = [u.1]
+        let i: u64 = 0
+        while i < seen.len() {
+            if seen[i] == u.0 { fail w.at_node(if w.pr.pkgs.len() > 2 { "XTDE0640" } else { "XTSE0720" }, u.2, "the attribute set ${w.eqname(w.pr.attsets[u.0].name)} uses itself") }
+            for v in x.set_uses { if v.0 == seen[i] && !seen.contains(v.1) { seen.push(v.1) } }
+            i += 1
+        }
+    }
+    for u in x.map_uses {
+        if u.2 == p && w.pr.pkgs[p].charmaps.get_view(u.0) is .None { fail w.at_node("XTSE1590", u.1, "there is no character map ${w.eqname(u.0)}") }
+    }
+    for k in w.pr.pkgs[p].charmaps.keys() {
+        let seen: Vec<u32> = []
+        let _ = w.flat_map(p, k, mut seen)?
+    }
+    w.check_formats(x)?
+    for k in w.pr.pkgs[p].outputs.keys() {
+        let o: OutProps = w.pr.pkgs[p].outputs.get_cloned(k) ?? continue
+        for m in o.map_names {
+            let seen: Vec<u32> = []
+            for z in w.flat_map(p, m, mut seen)? { put_char(mut o.chars, z.0, z.1) }
+        }
+        w.pr.pkgs[p].outputs.insert(k, o)
+    }
+}
+
+/// A character map with those it uses; later entries win.
+fn World.flat_map(mut w: World, p: u32, name: u32, mut seen: Vec<u32>) -> Vec<(u32, str)> fails { Err } {
+    if seen.contains(name) { fail err("XTSE1600", "the character map ${w.eqname(name)} uses itself") }
+    seen.push(name)
+    let out: Vec<(u32, str)> = []
+    let list: Vec<(u32, str)> = w.pr.pkgs[p].charmaps.get_cloned(name) ?? { fail err("XTSE1590", "there is no character map ${w.eqname(name)}") }
+    for q in list {
+        if q.0 >= TOP { for z in w.flat_map(p, q.0 - TOP, mut seen)? { put_char(mut out, z.0, z.1) } } else { put_char(mut out, q.0, q.1) }
+    }
+    seen.truncate(seen.len() - 1)
+    out
+}
+
+fn put_char(mut out: Vec<(u32, str)>, c: u32, s: str) {
+    out.retain { q => q.0 != c }
+    out.push((c, own(s)))
+}
+
+/// Best rules first, and lists of candidates by element name.
+fn World.sort_rules(mut w: World, m: u32) {
+    let rules = std.mem.replace(mut w.pr.modes[m].rules, [])
+    rules.sort_by { a, b => b.prec.cmp(a.prec).then(f_cmp(b.prio, a.prio) ?? .Equal).then(b.pos.cmp(a.pos)) }
+    let by: Map<u32, Vec<u32>> = Map.new()
+    let others: Vec<u32> = []
+    for i in 0..rules.len() {
+        let p = w.patterns[rules[i].pat].p
+        if w.pats[p] is .Step { ax, nt, .. } && ax is .Child | .Desc && w.tests[nt].kinds == K_ELEM && w.tests[nt].name is .Is(name) { by.push_entry(name, i.to_u32()) } else { others.push(i.to_u32()) }
+    }
+    w.pr.modes[m].rules = rules
+    w.pr.modes[m].by_name = by
+    w.pr.modes[m].others = others
+}

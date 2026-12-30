@@ -1,0 +1,531 @@
+namespace salt
+
+// Integers and decimals of any size, doubles and floats. Small values stay in 64 bits.
+
+pub fn BigDec.of(m: i64, s: u32) -> BigDec { BigDec { m: std.bigint.BigInt.from_i64(m), s } }
+
+priv fn pow10(n: u32) -> std.bigint.BigInt { std.bigint.BigInt.pow(std.bigint.BigInt.from_i64(10), n) }
+
+priv fn pow10_small(n: u32) -> i64 {
+    let r: i64 = 1
+    for _ in 0..n { r *= 10 }
+    r
+}
+
+/// The same value with exactly `s` digits after the point. `s` must not be smaller than now.
+pub fn BigDec.scaled(d: BigDec, s: u32) -> std.bigint.BigInt {
+    if s == d.s { d.m.clone() } else { std.bigint.BigInt.mul(d.m, pow10(s - d.s)) }
+}
+
+pub fn BigDec.is_zero(d: BigDec) -> bool { d.m.is_zero() }
+pub fn BigDec.is_neg(d: BigDec) -> bool { d.m.is_neg() }
+
+/// Without zeros at the end of the fraction.
+pub fn BigDec.trimmed(move d: BigDec) -> BigDec {
+    if d.m.is_zero() { return BigDec.of(0, 0) }
+    let d = d
+    while d.s >= 16 {
+        let (q, r) = std.bigint.BigInt.div_rem(d.m, pow10(16)) ?? break
+        if !r.is_zero() { break }
+        d = BigDec { m: q, s: d.s - 16 }
+    }
+    while d.s > 0 {
+        let (q, r) = std.bigint.BigInt.div_rem(d.m, pow10(1)) ?? break
+        if !r.is_zero() { break }
+        d = BigDec { m: q, s: d.s - 1 }
+    }
+    d
+}
+
+pub fn BigDec.add(a: BigDec, b: BigDec) -> BigDec {
+    let s = std.num.max(a.s, b.s)
+    BigDec { m: std.bigint.BigInt.add(a.scaled(s), b.scaled(s)), s }
+}
+
+pub fn BigDec.sub(a: BigDec, b: BigDec) -> BigDec {
+    let s = std.num.max(a.s, b.s)
+    BigDec { m: std.bigint.BigInt.sub(a.scaled(s), b.scaled(s)), s }
+}
+
+pub fn BigDec.mul(a: BigDec, b: BigDec) -> BigDec { BigDec { m: std.bigint.BigInt.mul(a.m, b.m), s: a.s + b.s } }
+
+pub fn BigDec.cmp(a: BigDec, b: BigDec) -> Ordering {
+    let s = std.num.max(a.s, b.s)
+    a.scaled(s).cmp(b.scaled(s))
+}
+
+@derive(Copy, Eq)
+pub enum Round { Floor, Ceil, Trunc, HalfUp, HalfEven, HalfDown, AwayHalf }
+
+/// `n / d` rounded to a whole number. `d` is positive.
+priv fn div_round(n: std.bigint.BigInt, d: std.bigint.BigInt, how: Round) -> std.bigint.BigInt {
+    let (q, r) = std.bigint.BigInt.div_rem(n, d) ?? { return std.bigint.BigInt.zero() }
+    if r.is_zero() { return q }
+    let neg = n.is_neg()
+    let twice = std.bigint.BigInt.add(r.abs(), r.abs())
+    let half = twice.cmp(d)
+    let away = match how {
+        .Floor => neg,
+        .Ceil => !neg,
+        .Trunc => false,
+        // Halves go towards positive infinity, as fn:round has it.
+        .HalfUp => half is .Greater || half is .Equal && !neg,
+        .HalfDown => half is .Greater,
+        .AwayHalf => !(half is .Less),
+        .HalfEven => half is .Greater || half is .Equal && std.bigint.BigInt.to_u64_wrapping(q.abs()) % 2 == 1,
+    }
+    if !away { return q }
+    if neg { std.bigint.BigInt.sub(q, std.bigint.BigInt.one()) } else { std.bigint.BigInt.add(q, std.bigint.BigInt.one()) }
+}
+
+/// Rounded to `digits` after the point; negative digits round to tens, hundreds and so on.
+pub fn BigDec.round(d: BigDec, digits: i64, how: Round) -> BigDec {
+    if digits >= d.s.to_i64() { return d.clone() }
+    if digits >= 0 {
+        let k = digits.to_u32()
+        return BigDec { m: div_round(d.m, pow10(d.s - k), how), s: k }
+    }
+    let up = std.num.min(-digits, 100_000).to_u32()
+    let unit = pow10(up)
+    let q = div_round(d.m, std.bigint.BigInt.mul(unit, pow10(d.s)), how)
+    BigDec { m: std.bigint.BigInt.mul(q, unit), s: 0 }
+}
+
+/// Division as Saxon does it (`Calculator.decimalDivide`): at least 18 digits after the point, halves rounded down.
+pub fn BigDec.div(a: BigDec, b: BigDec) -> BigDec {
+    let s: u32 = if a.s > b.s { a.s - b.s + 18 } else { 18 }
+    let n = std.bigint.BigInt.mul(a.m, pow10(s + b.s - a.s))
+    let d = b.m.abs()
+    let n = if b.m.is_neg() { n.neg() } else { n }
+    BigDec { m: div_round(n, d, .HalfDown), s }
+}
+
+pub fn BigDec.to_str(d: BigDec) -> str {
+    let digits = d.m.abs().to_str()
+    let out: str = if d.m.is_neg() { "-" } else { "" }
+    let s = d.s.to_u64()
+    if s == 0 {
+        out.push(digits)
+        return out
+    }
+    while digits.len() <= s { digits = "0$digits" }
+    let cut = digits.len() - s
+    out.push(digits[..cut])
+    out.push(".")
+    out.push(digits[cut..])
+    out
+}
+
+/// `[+-]digits[.digits]`, or nothing.
+pub fn BigDec.parse(s: str) -> Option<BigDec> {
+    let b: [u8] = s
+    let digits: str = ""
+    let i: u64 = 0
+    let neg = false
+    if b.len() > 0 && (b[0] == '-' || b[0] == '+') {
+        neg = b[0] == '-'
+        i = 1
+    }
+    let scale: u32 = 0
+    let dot = false
+    let any = false
+    while i < b.len() {
+        let c = b[i]
+        if c == '.' {
+            if dot { return .None }
+            dot = true
+        } else if c >= '0' && c <= '9' {
+            digits.push_byte(c)
+            any = true
+            if dot { scale += 1 }
+        } else {
+            return .None
+        }
+        i += 1
+    }
+    if !any { return .None }
+    let m = std.bigint.BigInt.parse(digits) ?? { return .None }
+    .Some(BigDec { m: if neg { m.neg() } else { m }, s: scale })
+}
+
+pub fn BigDec.to_f64(d: BigDec) -> f64 {
+    if d.s == 0 { return d.m.to_f64() }
+    std.num.parse_f64(d.to_str()) ?? 0.0
+}
+
+/// The exact value of a finite double.
+pub fn BigDec.from_f64(x: f64) -> BigDec {
+    let bits = x.to_bits()
+    let exp = (bits >> 52 & 0x7FF).to_i64()
+    let frac = bits & 0xF_FFFF_FFFF_FFFF
+    let m: u64 = if exp == 0 { frac } else { frac | 1 << 52 }
+    let e = if exp == 0 { -1074 } else { exp - 1075 }
+    if m == 0 { return BigDec.of(0, 0) }
+    let e = e
+    while m % 2 == 0 && e < 0 {
+        m >>= 1
+        e += 1
+    }
+    let n = std.bigint.BigInt.from_u64(m)
+    let r = if e >= 0 {
+        BigDec { m: std.bigint.BigInt.shl(n, e.to_u64()), s: 0 }
+    } else {
+        BigDec { m: std.bigint.BigInt.mul(n, std.bigint.BigInt.pow(std.bigint.BigInt.from_i64(5), (-e).to_u32())), s: (-e).to_u32() }
+    }
+    if x < 0.0 { r.m = r.m.neg() }
+    r
+}
+
+// ---- Items ----------------------------------------------------------------------------------------------------------
+
+pub fn int(v: i64) -> Item { .Int { t: .Int, v } }
+
+pub fn World.mk_int(mut w: World, move v: std.bigint.BigInt) -> Item { w.mk_int_t(.Int, move v) }
+
+pub fn World.mk_int_t(mut w: World, t: T, move v: std.bigint.BigInt) -> Item {
+    match (try v.to_i64_checked()).ok() {
+        .Some(i) => .Int { t, v: i },
+        .None => {
+            w.bigs.push(v)
+            .BigInt { t, h: (w.bigs.len() - 1).to_u32() }
+        },
+    }
+}
+
+pub fn World.mk_dec(mut w: World, move d: BigDec) -> Item {
+    let d = BigDec.trimmed(move d)
+    if d.s <= 18 && (try d.m.to_i64_checked()).ok() is .Some(m) { return .Dec { s: d.s.to_u8(), m } }
+    w.bigdecs.push(d)
+    .BigDec((w.bigdecs.len() - 1).to_u32())
+}
+
+pub fn World.big_of(w: World, x: Item) -> std.bigint.BigInt {
+    match x {
+        .Int { v, .. } => std.bigint.BigInt.from_i64(v),
+        .BigInt { h, .. } => w.bigs[h].clone(),
+        _ => std.bigint.BigInt.zero(),
+    }
+}
+
+/// An integer or decimal, exactly.
+pub fn World.dec_of(w: World, x: Item) -> BigDec {
+    match x {
+        .Int { v, .. } => BigDec.of(v, 0),
+        .BigInt { h, .. } => BigDec { m: w.bigs[h].clone(), s: 0 },
+        .Dec { s, m } => BigDec.of(m, s.to_u32()),
+        .BigDec(h) => w.bigdecs[h].clone(),
+        _ => BigDec.of(0, 0),
+    }
+}
+
+@derive(Copy, Eq)
+pub enum NumKind { Int, Dec, Flt, Dbl, Not }
+
+pub fn num_kind(x: Item) -> NumKind {
+    match x {
+        .Int { .. } | .BigInt { .. } => .Int,
+        .Dec { .. } | .BigDec(_) => .Dec,
+        .Flt(_) => .Flt,
+        .Dbl(_) => .Dbl,
+        _ => .Not,
+    }
+}
+
+pub fn World.to_dbl(w: World, x: Item) -> f64 {
+    match x {
+        .Int { v, .. } => v.to_f64(),
+        .Dbl(d) => d,
+        .Flt(f) => f.to_f64(),
+        .Dec { s, m } => {
+            // Exact when both fit in a double's 53 bits.
+            if s <= 15 && m > -9_007_199_254_740_992 && m < 9_007_199_254_740_992 {
+                m.to_f64() / pow10_small(s.to_u32()).to_f64()
+            } else {
+                BigDec.of(m, s.to_u32()).to_f64()
+            }
+        },
+        .BigInt { h, .. } => w.bigs[h].to_f64(),
+        .BigDec(h) => w.bigdecs[h].to_f64(),
+        _ => std.f64.NAN,
+    }
+}
+
+pub fn World.to_flt(w: World, x: Item) -> f32 {
+    match x {
+        .Flt(f) => f,
+        .Dbl(d) => d.to_f32(),
+        _ => std.num.parse_f32(w.num_str(x)) ?? 0.0,
+    }
+}
+
+/// `.None` when one of them is NaN.
+pub fn World.num_cmp(w: World, a: Item, b: Item) -> Option<Ordering> {
+    if a is .Int { v: p, .. } && b is .Int { v: q, .. } { return .Some(p.cmp(q)) }
+    let ka = num_kind(a)
+    let kb = num_kind(b)
+    if ka == .Dbl || kb == .Dbl {
+        return f_cmp(w.to_dbl(a), w.to_dbl(b))
+    }
+    if ka == .Flt || kb == .Flt { return f_cmp(w.to_flt(a).to_f64(), w.to_flt(b).to_f64()) }
+    .Some(w.dec_of(a).cmp(w.dec_of(b)))
+}
+
+pub fn f_cmp(a: f64, b: f64) -> Option<Ordering> {
+    if a < b { .Some(.Less) } else if a > b { .Some(.Greater) } else if a == b { .Some(.Equal) } else { .None }
+}
+
+@derive(Copy, Eq)
+pub enum Arith { Add, Sub, Mul, Div, Idiv, Mod }
+
+/// `a op b` for two numbers.
+pub fn World.arith_num(mut w: World, op: Arith, a: Item, b: Item) -> Item fails { Err } {
+    if a is .Int { v: p, .. } && b is .Int { v: q, .. } {
+        match op {
+            .Add => { if (try p.checked_add(q)).ok() is .Some(r) { return int(r) } },
+            .Sub => { if (try p.checked_sub(q)).ok() is .Some(r) { return int(r) } },
+            .Mul => { if (try p.checked_mul(q)).ok() is .Some(r) { return int(r) } },
+            .Idiv | .Mod => {
+                if q == 0 { fail err("FOAR0001", "integer division by zero") }
+                if q != -1 { return int(if op == .Idiv { p / q } else { p % q }) }
+                if op == .Mod { return int(0) }
+            },
+            .Div => {
+                if q == 0 { fail err("FOAR0001", "decimal division by zero") }
+                if q != -1 && p % q == 0 { return .Dec { s: 0, m: p / q } }
+            },
+        }
+    }
+    let ka = num_kind(a)
+    let kb = num_kind(b)
+    if ka == .Dbl || kb == .Dbl {
+        let r = f_arith(op, w.to_dbl(a), w.to_dbl(b))?
+        return if op == .Idiv { w.f_to_int(r) } else { .Dbl(r) }
+    }
+    if ka == .Flt || kb == .Flt {
+        let x = w.to_flt(a)
+        let y = w.to_flt(b)
+        return match op {
+            .Add => .Flt(x + y),
+            .Sub => .Flt(x - y),
+            .Mul => .Flt(x * y),
+            .Div => .Flt(x / y),
+            .Mod => .Flt(f_mod(x.to_f64(), y.to_f64()).to_f32()),
+            .Idiv => {
+                let r = f_arith(op, x.to_f64(), y.to_f64())?
+                w.f_to_int(r)
+            },
+        }
+    }
+    let x = w.dec_of(a)
+    let y = w.dec_of(b)
+    let whole = ka == .Int && kb == .Int
+    match op {
+        .Add => { let r = x.add(y); if whole { w.mk_int(r.m) } else { w.mk_dec(r) } },
+        .Sub => { let r = x.sub(y); if whole { w.mk_int(r.m) } else { w.mk_dec(r) } },
+        .Mul => { let r = x.mul(y); if whole { w.mk_int(r.m) } else { w.mk_dec(r) } },
+        .Div => {
+            if y.is_zero() { fail err("FOAR0001", "decimal division by zero") }
+            w.mk_dec(x.div(y))
+        },
+        .Idiv | .Mod => {
+            if y.is_zero() { fail err("FOAR0001", "division by zero") }
+            let s = std.num.max(x.s, y.s)
+            let n = x.scaled(s)
+            let d = y.scaled(s)
+            let (q, r) = std.bigint.BigInt.div_rem(n, d) ?? { fail err("FOAR0001", "division by zero") }
+            if op == .Idiv { w.mk_int(q) } else if whole { w.mk_int(r) } else { w.mk_dec(BigDec { m: r, s }) }
+        },
+    }
+}
+
+/// The exponent of a positive double, also of the very small ones.
+fn exponent(x: f64) -> i64 {
+    let e = (x.to_bits() >> 52 & 0x7FF).to_i64()
+    if e == 0 { exponent(x * 18_446_744_073_709_551_616.0) - 64 } else { e }
+}
+
+/// The remainder with the sign of `x`, exactly.
+pub fn f_mod(x: f64, y: f64) -> f64 {
+    if x.is_nan() || y.is_nan() || x.is_infinite() || y == 0.0 { return std.f64.NAN }
+    if y.is_infinite() || x == 0.0 { return x }
+    let a = x.abs()
+    let m = y.abs()
+    if a < m { return x }
+    // Take away the biggest multiple of `m` by a power of two that still fits; each step is exact.
+    while a >= m {
+        let t = m
+        let left = exponent(a) - exponent(m)
+        while left > 0 {
+            let step = std.num.min(left, 500)
+            t = t * std.f64.pow(2.0, step.to_f64())
+            left -= step
+        }
+        while t > a { t = t / 2.0 }
+        a -= t
+    }
+    if x < 0.0 { -a } else { a }
+}
+
+priv fn f_arith(op: Arith, x: f64, y: f64) -> f64 fails { Err } {
+    match op {
+        .Add => x + y,
+        .Sub => x - y,
+        .Mul => x * y,
+        .Div => x / y,
+        .Mod => f_mod(x, y),
+        .Idiv => {
+            if y == 0.0 { fail err("FOAR0001", "integer division by zero") }
+            if x.is_nan() || y.is_nan() || x.is_infinite() { fail err("FOAR0002", "integer division of NaN or infinity") }
+            if y.is_infinite() { return 0.0 }
+            if (x / y).is_infinite() { fail err("FOAR0002", "the result of an integer division is too big") }
+            let q = (x / y).trunc()
+            // The quotient may have been rounded up past a whole number.
+            if (q * y).abs() > x.abs() && q.abs() < 9_007_199_254_740_992.0 { q - q.signum() } else { q }
+        },
+    }
+}
+
+pub fn World.f_to_int(mut w: World, x: f64) -> Item {
+    if x.abs() < 9.0e18 { return int(x.to_i64()) }
+    let d = BigDec.from_f64(x.trunc())
+    w.mk_int(d.m)
+}
+
+pub fn World.neg(mut w: World, x: Item) -> Item {
+    match x {
+        .Int { v, .. } => if v == std.i64.MIN { w.mk_int(std.bigint.BigInt.neg(std.bigint.BigInt.from_i64(v))) } else { int(-v) },
+        .BigInt { h, .. } => w.mk_int(w.bigs[h].neg()),
+        .Dec { s, m } => if m == std.i64.MIN { w.mk_dec(BigDec { m: std.bigint.BigInt.from_i64(m).neg(), s: s.to_u32() }) } else { .Dec { s, m: -m } },
+        .BigDec(h) => w.mk_dec(BigDec { m: w.bigdecs[h].m.neg(), s: w.bigdecs[h].s }),
+        .Dbl(d) => .Dbl(-d),
+        .Flt(f) => .Flt(-f),
+        _ => x,
+    }
+}
+
+/// `fn:round`, `fn:floor` and their relatives.
+pub fn World.round_num(mut w: World, x: Item, digits: i64, how: Round) -> Item {
+    match x {
+        .Int { .. } | .BigInt { .. } => {
+            if digits >= 0 { return x }
+            let r = w.dec_of(x).round(digits, how)
+            w.mk_int(r.m)
+        },
+        .Dec { .. } | .BigDec(_) => w.mk_dec(w.dec_of(x).round(digits, how)),
+        .Dbl(d) => .Dbl(round_f(d, digits, how)),
+        .Flt(f) => {
+            if f.is_nan() || f.is_infinite() || f == 0.0 { return x }
+            let r = BigDec.from_f64(f.to_f64()).round(digits, how)
+            if r.is_zero() { .Flt(if f < 0.0 { -0.0 } else { 0.0 }) } else { .Flt(std.num.parse_f32(r.to_str()) ?? 0.0) }
+        },
+        _ => x,
+    }
+}
+
+priv fn round_f(d: f64, digits: i64, how: Round) -> f64 {
+    if d.is_nan() || d.is_infinite() || d == 0.0 { return d }
+    if digits == 0 {
+        if how == .Floor { return d.floor() }
+        if how == .Ceil { return d.ceil() }
+        if how == .HalfEven { return d.round_ties_even() }
+        if d.abs() >= 4_503_599_627_370_496.0 { return d }
+        let f = d.floor()
+        let r = if d - f >= 0.5 { f + 1.0 } else { f }
+        return if r == 0.0 && d < 0.0 { -0.0 } else { r }
+    }
+    let r = BigDec.from_f64(d).round(digits, how)
+    if r.is_zero() { return if d < 0.0 { -0.0 } else { 0.0 } }
+    r.to_f64()
+}
+
+// ---- Text -----------------------------------------------------------------------------------------------------------
+
+/// The shortest digits of a positive number and its decimal exponent: `0.d1d2d3 * 10^exp`.
+priv fn shortest(shown: str) -> (str, i64) {
+    let b: [u8] = shown
+    let digits: str = ""
+    let exp: i64 = 0
+    let point = false
+    let i: u64 = 0
+    while i < b.len() {
+        let c = b[i]
+        if c == '.' {
+            point = true
+        } else if c == 'e' || c == 'E' {
+            exp += std.num.parse_i64(if b[i + 1] == '+' { shown[i + 2..] } else { shown[i + 1..] }) ?? 0
+            break
+        } else if c >= '0' && c <= '9' {
+            if digits.len() == 0 && c == '0' {
+                if point { exp -= 1 }
+            } else {
+                digits.push_byte(c)
+                if !point { exp += 1 }
+            }
+        }
+        i += 1
+    }
+    let d: [u8] = digits
+    let n = d.len()
+    while n > 0 && d[n - 1] == '0' { n -= 1 }
+    (digits[..n].clone(), exp)
+}
+
+priv fn sci_or_plain(neg: bool, digits: str, exp: i64, plain: bool) -> str {
+    let out: str = if neg { "-" } else { "" }
+    let n = digits.len().to_i64()
+    if plain {
+        if exp <= 0 {
+            out.push("0.")
+            for _ in 0..-exp { out.push("0") }
+            out.push(digits)
+        } else if exp >= n {
+            out.push(digits)
+            for _ in 0..exp - n { out.push("0") }
+        } else {
+            out.push(digits[..exp.to_u64()])
+            out.push(".")
+            out.push(digits[exp.to_u64()..])
+        }
+        return out
+    }
+    out.push(digits[..1])
+    out.push(".")
+    out.push(if n > 1 { digits[1..] } else { "0" })
+    out.push("E${exp - 1}")
+    out
+}
+
+pub fn fmt_dbl(x: f64) -> str {
+    if x.is_nan() { return "NaN" }
+    if x.is_infinite() { return if x > 0.0 { "INF" } else { "-INF" } }
+    if x == 0.0 { return if x.to_bits() >> 63 == 1 { "-0" } else { "0" } }
+    let a = x.abs()
+    if a < 1_000_000.0 && a == a.trunc() { return "${x.to_i64()}" }
+    let s: str = ""
+    s.push_f64_shortest(a)
+    let (d, e) = shortest(s)
+    sci_or_plain(x < 0.0, d, e, a >= 0.000001 && a < 1_000_000.0)
+}
+
+pub fn fmt_flt(x: f32) -> str {
+    if x.is_nan() { return "NaN" }
+    if x.is_infinite() { return if x > 0.0 { "INF" } else { "-INF" } }
+    if x == 0.0 { return if x.to_bits() >> 31 == 1 { "-0" } else { "0" } }
+    let a = x.abs()
+    let s: str = ""
+    s.push_f32_shortest(a)
+    let (d, e) = shortest(s)
+    sci_or_plain(x < 0.0, d, e, a >= 0.000001 && a < 1_000_000.0)
+}
+
+pub fn World.num_str(w: World, x: Item) -> str {
+    match x {
+        .Int { v, .. } => "$v",
+        .BigInt { h, .. } => w.bigs[h].to_str(),
+        .Dec { s, m } => if s == 0 { "$m" } else { BigDec.of(m, s.to_u32()).to_str() },
+        .BigDec(h) => w.bigdecs[h].to_str(),
+        .Dbl(d) => fmt_dbl(d),
+        .Flt(f) => fmt_flt(f),
+        _ => "",
+    }
+}

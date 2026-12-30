@@ -1,0 +1,442 @@
+namespace salt
+
+// Functions on strings.
+
+fn World.fn_string(mut w: World, g: Builtin, sc: u32, a: Args) fails { Err } {
+    match g.f {
+        .StringLength => {
+            let s = w.arg_or_context(a)?
+            w.push_int(char_count(s).to_i64())
+        },
+        .NormalizeSpace => {
+            let s = w.arg_or_context(a)?
+            w.push_str(collapse_ws(s))
+        },
+        .UpperCase => w.push_str(change_case(w.arg_str(a, 0), true)),
+        .LowerCase => w.push_str(change_case(w.arg_str(a, 0), false)),
+        .Compare | .CodepointEqual => {
+            if a.len(0) == 0 || a.len(1) == 0 { return }
+            let coll = if g.f == .Compare { w.arg_coll(a, 2, sc)? } else { 0 }
+            let o = w.coll_cmp(coll, w.arg_str(a, 0), w.arg_str(a, 1))
+            if g.f == .Compare { w.push_int(match o { .Less => -1, .Equal => 0, .Greater => 1 }) } else { w.push_bool(o is .Equal) }
+        },
+        .Contains | .StartsWith | .EndsWith => {
+            let coll = w.arg_coll(a, 2, sc)?
+            let s = w.arg_str(a, 0)
+            let t = w.arg_str(a, 1)
+            let r = t == "" || (w.coll_find(coll, s, t, g.f == .StartsWith, g.f == .EndsWith) is .Some(_))
+            w.push_bool(r)
+        },
+        .SubstringBefore | .SubstringAfter => {
+            let coll = w.arg_coll(a, 2, sc)?
+            let s = w.arg_str(a, 0)
+            let t = w.arg_str(a, 1)
+            if t == "" {
+                w.push_str(if g.f == .SubstringBefore { "" } else { s })
+                return
+            }
+            let r: str = match w.coll_find(coll, s, t, false, false) {
+                .None => "",
+                .Some(p) => if g.f == .SubstringBefore { s[..p.0].clone() } else { s[p.1..].clone() },
+            }
+            w.push_str(r)
+        },
+        .ContainsToken => {
+            let coll = w.arg_coll(a, 2, sc)?
+            let t: str = trim_ws(w.arg_str(a, 1)).to_owned()
+            let found = false
+            for i in a.b[0]..a.b[1] {
+                for x in words(w.atom_str(w.st[i])) {
+                    if t != "" && w.coll_cmp(coll, x, t) is .Equal { found = true }
+                }
+            }
+            w.push_bool(found)
+        },
+        .Substring => {
+            let start = round_half_up(w.arg_dbl(a, 1))
+            let end = if a.n > 2 { start + round_half_up(w.arg_dbl(a, 2)) } else { std.f64.INFINITY }
+            if a.len(0) == 0 || start.is_nan() || end.is_nan() {
+                w.push_str("")
+                return
+            }
+            // A range of the same text: nothing is copied.
+            let .Str { at, n, .. } = w.st[a.b[0]] else { return }
+            let (lo, hi) = char_span(w.view(at, n), start, end)
+            w.push(.Str { t: .Str, n: (hi - lo).to_u32(), at: at + lo })
+        },
+        .Translate => {
+            let from: Vec<u32> = []
+            let to: Vec<u32> = []
+            for c in w.arg_str(a, 1).chars() { let u: u32 = c; from.push(u) }
+            for c in w.arg_str(a, 2).chars() { let u: u32 = c; to.push(u) }
+            let out = std.bytes.Bytes.new()
+            for c in w.arg_str(a, 0).chars() {
+                let k = from.len()
+                for i in 0..from.len() {
+                    if from[i] == c {
+                        k = i
+                        break
+                    }
+                }
+                if k == from.len() { push_char(mut out, c) } else if k < to.len() { push_char(mut out, to[k]) }
+            }
+            w.push_str(out.to_str() ?? "")
+        },
+        .StringJoin => {
+            let sep = w.arg_str(a, 1)
+            let out = std.bytes.Bytes.new()
+            let b = w.st.len()
+            w.push_arg(a, 0)
+            w.expand(b)?
+            for i in b..w.st.len() {
+                if i > b { out.push_str(sep) }
+                let x = w.st[i]
+                if x is .Str { at, n, .. } { out.push_str(w.view(at, n)) } else { out.push_str(w.atom_str(x)) }
+            }
+            w.st.truncate(b)
+            w.push_str(out.to_str() ?? "")
+        },
+        .StringToCodepoints => {
+            for c in w.arg_str(a, 0).chars() { let u: u32 = c; w.push_int(u.to_i64()) }
+        },
+        .CodepointsToString => {
+            let out: str = ""
+            let b = w.st.len()
+            w.push_arg(a, 0)
+            w.expand(b)?
+            for i in b..w.st.len() {
+                let c: i64 = match w.st[i] { .Int { v, .. } => v, _ => -1 }
+                if c < 0 || c > 0x10FFFF || !is_xml_char(c.to_u32()) && !(w.xml11 && c > 0 && c < 32) { fail err("FOCH0001", "$c is not a character that XML allows") }
+                out.push_scalar(c.to_u32())
+            }
+            w.st.truncate(b)
+            w.push_str(out)
+        },
+        .NormalizeUnicode => {
+            let form: str = if a.n > 1 { std.text.upper(trim_ws(w.arg_str(a, 1)).to_owned()) } else { "NFC" }
+            let s = w.arg_str(a, 0)
+            match form {
+                "" => w.push_str(s),
+                "NFC" | "NFD" | "NFKC" | "NFKD" => w.push_str(normalize(s, form)),
+                _ => { fail err("FOCH0003", "the normalization form $form is not supported") },
+            }
+        },
+        .EncodeForUri | .IriToUri | .EscapeHtmlUri => {
+            let out: str = ""
+            let s = w.arg_str(a, 0)
+            let b: [u8] = s
+            let hex: [u8] = "0123456789ABCDEF"
+            for c in b {
+                let keep = match g.f {
+                    .EncodeForUri => std.text.is_ascii_alnum(c) || c == '-' || c == '_' || c == '.' || c == '~',
+                    .IriToUri => c > 32 && c < 127 && !(c == '<' || c == '>' || c == '"' || c == '{' || c == '}' || c == '|' || c == '\\' || c == '^' || c == '`'),
+                    _ => c >= 32 && c < 127,
+                }
+                if keep { out.push_byte(c) } else {
+                    out.push_byte('%')
+                    out.push_byte(hex[c >> 4])
+                    out.push_byte(hex[c & 15])
+                }
+            }
+            w.push_str(out)
+        },
+        .Matches => {
+            let r = w.regex(w.arg_str(a, 1), w.arg_str(a, 2))?
+            let m = Matcher {}
+            let s = w.arg_str(a, 0)
+            let ok = w.regexes[r].find(mut m, s, 0)
+            w.push_bool(ok)
+        },
+        .Tokenize => {
+            if a.n == 1 {
+                for x in words(w.arg_str(a, 0)) { w.push_str(x) }
+                return
+            }
+            let r = w.regex(w.arg_str(a, 1), w.arg_str(a, 2))?
+            if w.regexes[r].matches_empty() { fail err("FORX0003", "the pattern of tokenize() matches an empty string") }
+            if a.len(0) == 0 || w.arg_str(a, 0) == "" { return }
+            let .Str { at, .. } = w.st[a.b[0]] else { return }
+            let s = w.arg_str(a, 0)
+            let all = w.regexes[r].find_all(s)
+            let k = (w.regexes[r].groups.to_u64() + 1) * 2
+            let from: u64 = 0
+            for i in 0..all.len() / k {
+                w.push(.Str { t: .Str, n: (all[i * k] - from).to_u32(), at: at + from })
+                from = all[i * k + 1]
+            }
+            w.push(.Str { t: .Str, n: (s.len() - from).to_u32(), at: at + from })
+        },
+        .Replace => {
+            let flags = w.arg_str(a, 3)
+            let r = w.regex(w.arg_str(a, 1), flags)?
+            if w.regexes[r].matches_empty() { fail err("FORX0003", "the pattern of replace() matches an empty string") }
+            let s = w.arg_str(a, 0)
+            let by = w.arg_str(a, 2)
+            let all = w.regexes[r].find_all(s)
+            let groups = w.regexes[r].groups
+            let out = std.bytes.Bytes.new()
+            let k = (groups.to_u64() + 1) * 2
+            let from: u64 = 0
+            let parts = replacement(by, groups, flags.contains("q"))?
+            for i in 0..all.len() / k {
+                out.push_str(s[from..all[i * k]])
+                for p in parts {
+                    match p {
+                        .Lit(t) => out.push_str(t),
+                        .Group(n) => {
+                            let x = all[i * k + n.to_u64() * 2]
+                            let y = all[i * k + n.to_u64() * 2 + 1]
+                            if x != NOWHERE && y != NOWHERE { out.push_str(s[x..y]) }
+                        },
+                    }
+                }
+                from = all[i * k + 1]
+            }
+            out.push_str(s[from..])
+            w.push_str(out.to_str() ?? "")
+        },
+        .AnalyzeString => {
+            let r = w.regex(w.arg_str(a, 1), w.arg_str(a, 2))?
+            if w.regexes[r].matches_empty() { fail err("FORX0003", "the pattern of analyze-string() matches an empty string") }
+            let s = w.arg_str(a, 0)
+            let n = w.analyze_string(r, s)
+            w.push(.Node(n))
+        },
+        .CollationKey => {
+            let coll = w.arg_coll(a, 1, sc)?
+            let s = w.arg_str(a, 0)
+            let bytes: Vec<u8> = []
+            if coll == 0 {
+                for c in std.bytes.of_str(s) { bytes.push(c) }
+            } else {
+                for k in coll_key(w.colls[coll - 1], s) {
+                    bytes.push((k >> 24).to_u8())
+                    bytes.push((k >> 16).to_u8())
+                    bytes.push((k >> 8).to_u8())
+                    bytes.push(k.to_u8())
+                }
+            }
+            let x = w.mk_bin(.B64, bytes)
+            w.push(x)
+        },
+        .ResolveUri => {
+            if a.len(0) == 0 { return }
+            let rel = w.arg_str(a, 0)
+            let base: str = if a.n > 1 { w.arg_str(a, 1) } else { w.symv(w.scs[sc].base).to_owned() }
+            if !good_uri(rel) { fail err("FORG0002", "${show_short(rel)} is not a URI") }
+            if Uri.split(rel).scheme == "" {
+                if base == "" { fail err("FONS0005", "there is no base URI") }
+                let b = Uri.split(base)
+                if !good_uri(base) || b.scheme == "" || b.has_frag { fail err("FORG0002", "${show_short(base)} is not a base URI") }
+            }
+            let x = w.str_t(.Uri, resolve_uri(base, rel))
+            w.push(x)
+        },
+        .FormatInteger => {
+            if a.len(0) == 0 {
+                w.push_str("")
+                return
+            }
+            let s = w.format_integer(w.st[a.b[0]], w.arg_str(a, 1))?
+            let lang = w.arg_str(a, 2)
+            let _ = lang
+            w.push_str(s)
+        },
+        .FormatNumber => {
+            let name = w.arg_str(a, 2)
+            let f = w.dec_format(name, a.len_or(2) > 0, sc)?
+            let x: Item = w.arg(a, 0) ?? .Dbl(std.f64.NAN)
+            let s = w.format_number(x, w.arg_str(a, 1), f)?
+            w.push_str(s)
+        },
+        _ => {},
+    }
+}
+
+fn Args.len_or(a: Args, i: u64) -> u64 { if i < a.n.to_u64() { a.len(i) } else { 0 } }
+
+/// Appends a character to a buffer.
+pub fn push_char(mut out: std.bytes.Bytes, c: u32) {
+    if c < 128 { out.push_byte(c.to_u8()) } else {
+        let s: str = ""
+        s.push_scalar(c)
+        out.push_str(s)
+    }
+}
+
+/// Could this be a URI? Only what is certainly wrong is refused.
+pub fn good_uri(s: str) -> bool {
+    let b: [u8] = s
+    for i in 0..b.len() {
+        let c = b[i]
+        if c == '%' && !(i + 2 < b.len() && std.text.is_ascii_hexdigit(b[i + 1]) && std.text.is_ascii_hexdigit(b[i + 2])) { return false }
+        if c <= 32 || c == '<' || c == '>' || c == '"' || c == '{' || c == '}' || c == '|' || c == '\\' || c == '^' || c == '`' { return false }
+    }
+    let frag = s.split("#")
+    if frag.len() > 2 { return false }
+    if s.starts_with(":") { return false }
+    true
+}
+
+/// The string argument, or the string value of the context item.
+fn World.arg_or_context(mut w: World, a: Args) -> str fails { Err } {
+    if a.n > 0 { return w.arg_str(a, 0) }
+    if !w.cx.has { fail err("XPDY0002", "there is no context item here") }
+    let x = w.cx.it
+    w.string_fn(x)?
+}
+
+/// The bytes that characters `start <= p < end` take, counting from 1.
+fn char_span(s: str, start: f64, end: f64) -> (u64, u64) {
+    let b: [u8] = s
+    let lo = b.len()
+    let hi = b.len()
+    let pos: f64 = 0.0
+    let begun = false
+    for i in 0..b.len() {
+        if b[i] & 0xC0 == 0x80 { continue }
+        pos += 1.0
+        if !begun && pos >= start {
+            lo = i
+            begun = true
+        }
+        if pos >= end {
+            hi = i
+            break
+        }
+    }
+    if !begun || hi < lo { (0, 0) } else { (lo, hi) }
+}
+
+enum Part { Lit(str), Group(u32) }
+
+/// Reads the third argument of `fn:replace`.
+fn replacement(s: str, groups: u32, literal: bool) -> Vec<Part> fails { Err } {
+    let out: Vec<Part> = []
+    if literal {
+        out.push(.Lit(s.clone()))
+        return out
+    }
+    let lit: str = ""
+    let b: [u8] = s
+    let i: u64 = 0
+    while i < b.len() {
+        if b[i] == '\\' {
+            if i + 1 >= b.len() || b[i + 1] != '\\' && b[i + 1] != '$' { fail err("FORX0004", "a \\ in the replacement must be followed by \\ or $") }
+            lit.push_byte(b[i + 1])
+            i += 2
+        } else if b[i] == '$' {
+            i += 1
+            if i >= b.len() || !std.text.is_ascii_digit(b[i]) { fail err("FORX0004", "a $ in the replacement must be followed by a digit") }
+            let n = (b[i] - '0').to_u32()
+            i += 1
+            // More digits count while there are that many groups.
+            while n > 0 && i < b.len() && std.text.is_ascii_digit(b[i]) && n * 10 + (b[i] - '0').to_u32() <= groups {
+                n = n * 10 + (b[i] - '0').to_u32()
+                i += 1
+            }
+            if lit != "" { out.push(.Lit(lit)) }
+            lit = ""
+            if n <= groups { out.push(.Group(n)) }
+        } else {
+            let k = i
+            while i < b.len() && b[i] != '\\' && b[i] != '$' { i += 1 }
+            lit.push(s[k..i])
+        }
+    }
+    if lit != "" { out.push(.Lit(lit)) }
+    out
+}
+
+/// Builds the result of `fn:analyze-string`.
+fn World.analyze_string(mut w: World, r: u32, s: str) -> u32 {
+    let ns = w.sym(NS_FN)
+    let nsm = { let p = w.sym("fn"); w.ns_with(0, p, ns) }
+    let pfx = w.sym("fn")
+    let result = w.name_of(NS_FN, "analyze-string-result")
+    let hit = w.name_of(NS_FN, "match")
+    let miss = w.name_of(NS_FN, "non-match")
+    let group = w.name_of(NS_FN, "group")
+    let nr = w.name_of("", "nr")
+    let all = w.regexes[r].find_all(s)
+    let groups = w.regexes[r].groups
+    let inside = w.regexes[r].inside.clone()
+    let k = (groups.to_u64() + 1) * 2
+    let base = w.sym("")
+    w.begin(base)
+    w.start_elem(result, pfx, nsm, true)
+    let from: u64 = 0
+    for i in 0..all.len() / k + 1 {
+        let last = i == all.len() / k
+        let x = if last { s.len() } else { all[i * k] }
+        if x > from {
+            w.start_elem(miss, pfx, nsm, true)
+            w.write_text(s[from..x].clone())
+            w.end_node()
+        }
+        if last { break }
+        let caps: Vec<u64> = [all[i * k + j] for j in 0..k]
+        w.start_elem(hit, pfx, nsm, true)
+        w.write_groups(s, caps, inside, 0, group, nr, pfx, nsm)
+        w.end_node()
+        from = all[i * k + 1]
+    }
+    w.end_node()
+    w.finish()
+}
+
+pub fn World.write_text(mut w: World, s: str) {
+    let at = w.text.len()
+    w.text.push(s)
+    w.add_text(at, s.len().to_u32(), 0)
+}
+
+/// An empty group at the very start of a longer one was left over from an earlier turn of a loop.
+fn inside_loop(caps: Vec<u64>, k: u32, g: u32) -> bool { caps[k.to_u64() * 2 + 1] == caps[g.to_u64() * 2] }
+
+/// Writes the text of group `g` with an element for each group inside it.
+fn World.write_groups(mut w: World, s: str, caps: Vec<u64>, inside: Vec<u32>, g: u32, group: u32, nr: u32, pfx: u32, nsm: u32) {
+    let at = caps[g.to_u64() * 2]
+    let end = caps[g.to_u64() * 2 + 1]
+    for k in g + 1..inside.len().to_u32() {
+        if inside[k] != g { continue }
+        let x = caps[k.to_u64() * 2]
+        let y = caps[k.to_u64() * 2 + 1]
+        // A group that took no part, or that matched in an earlier turn of a loop.
+        if x == NOWHERE || y == NOWHERE || x < at || y > end || x == y && x == at && g > 0 && x == caps[g.to_u64() * 2] && end > x && inside_loop(caps, k, g) { continue }
+        w.write_text(s[at..x].clone())
+        w.start_elem(group, pfx, nsm, true)
+        let v = "$k"
+        let p = w.text.len()
+        w.text.push(v)
+        w.add_attr(nr, 0, p, v.len().to_u32(), 0)
+        w.write_groups(s, caps, inside, k, group, nr, pfx, nsm)
+        w.end_node()
+        at = y
+    }
+    w.write_text(s[at..end].clone())
+}
+
+/// The decimal format with this name, as seen from a static context.
+fn World.dec_format(mut w: World, name: str, named: bool, sc: u32) -> DecFormat fails { Err } {
+    let n = NONE
+    if named {
+        let c = w.scs[sc]
+        let q: str = trim_ws(name).to_owned()
+        if q.starts_with("Q{") {
+            let e = (try q.find("}")).ok() ?? { fail err("FODF1280", "${show_short(name)} is not a name") }
+            let u: str = q[2..e].clone()
+            let l: str = q[e + 1..].clone()
+            n = w.name_of(u, l)
+        } else {
+            let x = w.read_qname(q, c.nsm, false) catch { Err { .. } => { fail err("FODF1280", "there is no decimal format ${show_short(name)}") } }
+            if x is .QName { name: m, .. } { n = m }
+        }
+    }
+    let pkg = w.scs[sc].pkg
+    for i in 0..w.formats.len() {
+        if w.formats[i].name == n && w.formats[i].pkg == pkg { return w.formats[i].clone() }
+    }
+    if n == NONE { return DecFormat {} }
+    fail err("FODF1280", "there is no decimal format ${show_short(name)}")
+}

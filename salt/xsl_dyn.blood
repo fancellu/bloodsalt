@@ -1,0 +1,711 @@
+namespace salt
+
+// Result documents, xsl:evaluate, keys, accumulators, and the functions that only XSLT has.
+
+fn World.result_op(mut w: World, at: u32, n: u32, x: u32) needs { Outside } fails { Err } {
+    if w.xc.temp { fail err("XTDE1480", "xsl:result-document cannot be used while a variable or function is worked out") }
+    let href = own(trim_ws(w.avt_str(w.kids[at + 1], "")?))
+    let format = own(trim_ws(w.avt_str(w.kids[at + 2], "")?))
+    let sc = w.scs[x]
+    let name = NONE
+    if w.kids[at + 2] != NONE && format != "" {
+        name = w.eq_or_qname(format, sc.nsm, false) catch { Err { .. } => { fail err("XTDE1460", "${show_short(format)} is not the name of an output format") } }
+    }
+    let p: OutProps = w.pr.pkgs[sc.pkg].outputs.get_cloned(name) ?? {
+        if name != NONE { fail err("XTDE1460", "there is no output format ${show_short(format)}") }
+        OutProps {}
+    }
+    let i: u32 = 3
+    while i + 1 < n {
+        let a = own(w.symv(w.kids[at + i]))
+        let v = w.avt_str(w.kids[at + i + 1], "")?
+        i += 2
+        if a == "parameter-document" {
+            let d = w.load_sheet(resolve_uri(w.symv(sc.base), trim_ws(v)))?
+            w.params_from(mut p, d)?
+            continue
+        }
+        if a == "use-character-maps" {
+            for q in words(v) {
+                let m = w.eq_or_qname(q, sc.nsm, false)?
+                let seen: Vec<u32> = []
+                for z in w.flat_map(sc.pkg, m, mut seen)? { put_char(mut p.chars, z.0, z.1) }
+            }
+            continue
+        }
+        let m = if sc.elem_ns == 0 { sc.nsm } else { w.ns_with(sc.nsm, 0, sc.elem_ns) }
+        w.set_param(mut p, a, v, m, true, "XTDE0030") catch { Err { code, msg, .. } => { fail err(if code == "FORG0001" || code == "FONS0004" { "XTDE0030" } else { code }, msg) } }
+    }
+    let to = if href == "" { w.pr.base_out.clone() } else { resolve_uri(w.pr.base_out, href) }
+    if to.contains("#") { fail err("XTDE1461", "the URI of a result cannot have a fragment") }
+    if w.loaded.get_view_str(to) is .Some(d) && d != NONE { fail err("XTDE1500", "$to has been read, so it cannot be written") }
+    for r in w.pr.results { if r.uri == to { fail err("XTDE1490", "two results are written to ${if to == "" { "the principal output" } else { to }}") } }
+    let k = w.pr.results.len()
+    w.pr.results.push(ResultDoc { uri: to.clone(), props: p.clone(), val: Val {} })
+    let tree = w.tree
+    let xc = w.xc
+    w.xc.out = w.sym(to) + 1
+    let b = w.st.len()
+    let body = w.kids[at]
+    let plain = p.build_tree == "no" || p.build_tree == "" && (p.method == "json" || p.method == "adaptive")
+    if plain {
+        w.tree = false
+        w.eval(body)?
+        w.expand(b)?
+    } else {
+        w.begin(w.sym(to))
+        w.start_doc(NONE)
+        w.tree = true
+        w.separated(body, p)?
+        w.end_node()
+        let d = w.finish()
+        w.st.push(.Node(d))
+    }
+    w.tree = tree
+    w.xc = xc
+    w.pr.results[k].val = w.keep(b)
+    w.pr.results[k].done = true
+}
+
+/// Evaluates content into the tree that is open, with an item separator if there is one.
+fn World.separated(mut w: World, body: u32, p: OutProps) needs { Outside } fails { Err } {
+    let .Some(sep) = p.separator else { return w.eval(body)? }
+    w.tree = false
+    let b = w.st.len()
+    w.eval(body)?
+    w.expand(b)?
+    w.tree = true
+    let list: Vec<Item> = []
+    let end = w.st.len()
+    for i in b..end { let x = w.st[i]; w.push_flat(x) }
+    for i in end..w.st.len() { list.push(w.st[i]) }
+    w.st.truncate(b)
+    for i in 0..list.len() {
+        if i > 0 {
+            let k = w.bs.len() - 1
+            w.bs[k].atom = false
+            w.write_text(sep)
+        }
+        let k = w.bs.len() - 1
+        w.bs[k].atom = false
+        w.put_item(list[i], true)?
+    }
+}
+
+// ---- xsl:evaluate ---------------------------------------------------------------------------------------------------
+
+fn World.evaluate_op(mut w: World, at: u32, x: u32) needs { Outside } fails { Err } {
+    let b = w.st.len()
+    let tree = w.tree
+    let temp = w.xc.temp
+    w.tree = false
+    let text: str = match w.operand(w.kids[at])? { .Some(q) => w.atom_str(q), .None => { fail err("XPTY0004", "the expression of xsl:evaluate is empty") } }
+    w.st.truncate(b)
+    let sc = w.scs[x]
+    let c = Comp { xslt: true, eval_only: true }
+    c.sc = sc
+    c.sc.v1 = false
+    if w.kids[at + 3] != NONE {
+        w.eval(w.kids[at + 3])?
+        if w.st.len() != b + 1 || !is_node(w.st[b]) { fail err("XTTE3170", "the namespace context of xsl:evaluate must be one node") }
+        if w.st[b] is .Node(n) {
+            c.sc.nsm = w.nodes[n].nsm
+            c.sc.elem_ns = w.ns_get(w.nodes[n].nsm, 0) ?? 0
+        }
+        w.st.truncate(b)
+    }
+    if w.kids[at + 4] != NONE {
+        let u = w.avt_str(w.kids[at + 4], "")?
+        c.sc.base = w.sym(u)
+    }
+    // Parameters become local variables of the expression.
+    let vals: Vec<(u32, Val)> = []
+    let given = w.eval_params(w.kids[at + 5], w.kids[at + 6], true)?
+    if w.kids[at + 2] != NONE {
+        w.eval(w.kids[at + 2])?
+        for i in b..w.st.len() {
+            let .Map(m) = w.st[i] else { fail err("XPTY0004", "with-params must be a map") }
+            for e in w.map_entries(m) {
+                let q = w.entries[e]
+                let .QName { name, .. } = q.key else { fail err("XTTE3165", "the keys of with-params are names") }
+                vals.push((name, q.val))
+            }
+        }
+        w.st.truncate(b)
+    }
+    // The map wins over xsl:with-param.
+    for g in given {
+        let known = false
+        for q in vals { if q.0 == g.name { known = true } }
+        if !known { vals.push((g.name, g.val)) }
+    }
+    let cx = Focus {}
+    if w.kids[at + 1] != NONE {
+        w.eval(w.kids[at + 1])?
+        let n = w.st.len() - b
+        if n > 1 { fail err("XTTE3210", "the context item of xsl:evaluate is one item, not $n") }
+        if n == 1 { cx = Focus { it: w.st[b], has: true } }
+        w.st.truncate(b)
+    }
+    for v in vals { let _ = c.declare(v.0) }
+    let e = w.compile(mut c, text) catch { Err { code, msg, .. } => { fail if code == "XPST0008" { err(code, msg) } else { err("XTDE3160", "$code: $msg") } } }
+    let old = (w.fp, w.cx, w.xc)
+    let lb = w.loc.len()
+    for _ in 0..c.frames[0].slots { w.loc.push(Val {}) }
+    for i in 0..vals.len() { w.loc[lb + i] = vals[i].1 }
+    w.fp = lb
+    w.cx = cx
+    w.xc = XCx { temp: true, out: 0 }
+    w.eval(e)?
+    w.loc.truncate(lb)
+    w.fp = old.0
+    w.cx = old.1
+    w.xc = old.2
+    w.xc.temp = temp
+    w.tree = tree
+}
+
+// ---- Keys -----------------------------------------------------------------------------------------------------------
+
+/// A value of a key and a node that has it.
+@derive(Copy)
+pub struct KeyHit { pub v: Val, pub it: Item, pub n: u32 }
+
+fn World.hash_key(w: World, x: Item, coll: u32) -> u64 {
+    if coll != 0 && x is .Str { at, n, .. } {
+        let h: u64 = 17
+        for k in coll_key(w.colls[coll - 1], w.view(at, n)) { h = mix(h ^ k.to_u64()) }
+        return h
+    }
+    w.key_hash(x)
+}
+
+/// The table of a key for one tree, made when it is first needed.
+fn World.key_table(mut w: World, k: u32, root: u32) -> u32 needs { Outside } fails { Err } {
+    if w.pr.key_ix.get_cloned((root, k)) is .Some(t) { return t }
+    if w.pr.keys[k].busy { fail err("XTDE0640", "the key ${w.eqname(w.pr.keys[k].name)} depends on itself") }
+    w.pr.keys[k].busy = true
+    let m = w.save()
+    let r = try w.make_key_table(k, root)
+    w.restore(m)
+    w.pr.keys[k].busy = false
+    let tab: Map<u64, Vec<KeyHit>> = match r { .Ok(t) => t, .Err(e) => { fail e } }
+    w.key_tabs.push(tab)
+    let t = (w.key_tabs.len() - 1).to_u32()
+    w.pr.key_ix.insert((root, k), t)
+    t
+}
+
+fn World.make_key_table(mut w: World, k: u32, root: u32) -> Map<u64, Vec<KeyHit>> needs { Outside } fails { Err } {
+    let tab: Map<u64, Vec<KeyHit>> = Map.new()
+    let coll = w.pr.keys[k].coll
+    let comp = w.pr.keys[k].composite
+    w.tree = false
+    w.xc = XCx { temp: true }
+    // Namespace nodes are made on demand, so they are only looked at when a pattern can match them.
+    let spaces = false
+    for d in w.pr.keys[k].defs { if w.can_be_ns(w.patterns[d.0].p) { spaces = true } }
+    let any = w.ntest(NodeTest { kinds: K_ANY })
+    for i in root..w.nodes[root].end {
+        let from = w.st.len()
+        w.st.push(.Node(i))
+        if spaces && w.nodes[i].kind is .Elem { w.push_axis(i, .NsAxis, any) }
+        let its: Vec<Item> = [w.st[j] for j in from..w.st.len()]
+        w.st.truncate(from)
+        for it in its { for d in 0..w.pr.keys[k].defs.len() {
+            let (pat, e, slots) = w.pr.keys[k].defs[d]
+            if !w.matches(pat, it)? { continue }
+            let b = w.st.len()
+            w.cx = Focus { it, has: true }
+            w.run_expr(e, slots)?
+            w.atomize(b)?
+            w.expand(b)?
+            for j in b..w.st.len() { w.st[j] = if w.pr.keys[k].v1 { w.str(w.atom_str(w.st[j])) } else { w.typed(w.st[j]) } }
+            let v = w.keep(b)
+            if comp {
+                let h: u64 = 3
+                for j in 0..v.n { h = mix(h ^ w.hash_key(w.val_at(v, j), coll)) }
+                tab.push_entry(h, KeyHit { v, it, n: i })
+            } else {
+                for j in 0..v.n { tab.push_entry(w.hash_key(w.val_at(v, j), coll), KeyHit { v: Val { at: v.at + j, n: 1 }, it, n: i }) }
+            }
+        } }
+    }
+    tab
+}
+
+/// NaN is not equal to itself, so nothing is found by it.
+fn World.has_nan(w: World, v: Val) -> bool {
+    for i in 0..v.n { let x = w.val_at(v, i); if num_kind(x) is .Dbl | .Flt && w.to_dbl(x).is_nan() { return true } }
+    false
+}
+
+fn World.fn_key(mut w: World, sc: u32, a: Args) needs { Outside } fails { Err } {
+    let s = w.arg_str(a, 0)
+    let c = w.scs[sc]
+    let name = w.eq_or_qname(s, c.nsm, false) catch { Err { .. } => { fail err("XTDE1260", "${show_short(s)} is not the name of a key") } }
+    let k = w.pr.pkgs[c.pkg].keys.get_cloned(name) ?? { fail err("XTDE1260", "there is no key ${show_short(s)}") }
+    let top: u32 = NONE
+    if a.n > 2 {
+        let .Node(n) = w.st[a.b[2]] else { return }
+        top = n
+    } else {
+        if !w.cx.has { fail err("XTDE1270", "key() needs a context node") }
+        let .Node(n) = w.cx.it else { fail err("XTDE1270", "key() needs a context node, not ${w.show_kind(w.cx.it)}") }
+        top = w.root_of(n)
+    }
+    let root = w.root_of(top)
+    if !(w.nodes[root].kind is .Doc) { fail err("XTDE1270", "key() needs a tree with a document node at its root") }
+    let t = w.key_table(k, root)?
+    let coll = w.pr.keys[k].coll
+    let v1 = w.pr.keys[k].v1
+    let from = w.st.len()
+    w.push_arg(a, 1)
+    w.expand(from)?
+    for j in from..w.st.len() { w.st[j] = if v1 { w.str(w.atom_str(w.st[j])) } else { w.typed(w.st[j]) } }
+    let want = w.keep(from)
+    let list: Vec<Val> = if w.pr.keys[k].composite { [want] } else { [Val { at: want.at + i, n: 1 } for i in 0u32..want.n] }
+    for v in list {
+        let h: u64 = if w.pr.keys[k].composite {
+            let h: u64 = 3
+            for j in 0..v.n { h = mix(h ^ w.hash_key(w.val_at(v, j), coll)) }
+            h
+        } else { w.hash_key(w.val_at(v, 0), coll) }
+        if w.key_tabs[t].get_view(h) is .Some(hits) {
+            let found: Vec<Item> = []
+            for q in hits { if q.n >= top && q.n < w.nodes[top].end && w.key_eq(q.v, v, coll) && !w.has_nan(v) { found.push(q.it) } }
+            for it in found { w.st.push(it) }
+        }
+    }
+    w.sort_nodes(from)
+}
+
+// ---- Accumulators ---------------------------------------------------------------------------------------------------
+
+fn World.acc_value(mut w: World, sc: u32, a: Args, after: bool) needs { Outside } fails { Err } {
+    let s = w.arg_str(a, 0)
+    let c = w.scs[sc]
+    let name = w.eq_or_qname(s, c.nsm, false) catch { Err { .. } => { fail err("XTDE3340", "${show_short(s)} is not the name of an accumulator") } }
+    let k = w.pr.pkgs[c.pkg].accs.get_cloned(name) ?? { fail err("XTDE3340", "there is no accumulator ${show_short(s)}") }
+    if !w.cx.has { fail err("XTDE3350", "an accumulator needs a context node") }
+    let .Node(n) = w.cx.it else { fail err("XTTE3360", "an accumulator needs a node, not ${w.show_kind(w.cx.it)}") }
+    if w.nodes[n].kind is .Attr | .Ns { fail err("XTTE3360", "an attribute has no accumulator") }
+    let n = n
+    let root = w.root_of(n)
+    // A copy that keeps its accumulators has the values of the original.
+    while w.pr.acc_from.get_view(root) is .Some(l) {
+        let to = NONE
+        for q in l { if n >= q.0 && n < q.0 + q.2 { to = q.1 + (n - q.0) } }
+        if to == NONE { break }
+        n = to
+        root = w.root_of(n)
+    }
+    if w.pr.doc_accs.get_view(root) is .Some(l) && !l.contains(k) { fail err("XTDE3362", "the accumulator ${show_short(s)} is not used for this document") }
+    w.fill_acc(k, root)?
+    if w.pr.acc_ix.get_view((root, k)) is .Some(t) {
+        let v = t[(n - root).to_u64()]
+        w.load(if after { v.1 } else { v.0 })
+    }
+}
+
+/// Only these accumulators can be asked for in a document: an index into `acc_lists`, or [[NONE]] for all.
+fn World.limit_accs(mut w: World, d: u32, accs: u32) {
+    if accs == NONE {
+        let _ = w.pr.doc_accs.remove(d)
+        return
+    }
+    let list: Vec<u32> = w.pr.doc_accs.get_cloned(d) ?? []
+    for k in w.acc_lists[accs] { if !list.contains(k) { list.push(k) } }
+    w.pr.doc_accs.insert(d, list)
+}
+
+fn World.fill_acc(mut w: World, k: u32, root: u32) needs { Outside } fails { Err } {
+    if w.pr.acc_ix.contains((root, k)) { return }
+    if w.pr.accs[k].busy { fail err("XTDE3400", "the accumulator ${w.eqname(w.pr.accs[k].name)} depends on itself") }
+    w.pr.accs[k].busy = true
+    let m = w.save()
+    let r = try w.walk_acc(k, root)
+    w.restore(m)
+    w.pr.accs[k].busy = false
+    match r { .Ok(tab) => w.pr.acc_ix.insert((root, k), tab), .Err(e) => { fail e } }
+}
+
+/// The values of an accumulator before and after each node of a tree.
+fn World.walk_acc(mut w: World, k: u32, root: u32) -> Vec<(Val, Val)> needs { Outside } fails { Err } {
+    w.tree = false
+    w.xc = XCx { temp: true }
+    let b = w.st.len()
+    w.cx = Focus { it: .Node(root), has: true }
+    let init = w.pr.accs[k].init
+    w.run_expr(init, w.pr.accs[k].slots)?
+    let v = w.keep(b)
+    let end = w.nodes[root].end
+    let tab: Vec<(Val, Val)> = [(v, v) for _ in root..end]
+    // Walk the tree: before a node's content, and after it.
+    let open: Vec<u32> = []
+    let i = root
+    while true {
+        while open.len() > 0 && w.nodes[open[open.len() - 1]].end <= i {
+            let n = open[open.len() - 1]
+            open.truncate(open.len() - 1)
+            v = w.acc_step(k, n, v, true)?
+            let q = (n - root).to_u64()
+            tab[q] = (tab[q].0, v)
+        }
+        if i >= end { break }
+        if !(w.nodes[i].kind is .Attr) {
+            v = w.acc_step(k, i, v, false)?
+            tab[(i - root).to_u64()] = (v, v)
+            open.push(i)
+        }
+        i += 1
+    }
+    tab
+}
+
+fn World.acc_step(mut w: World, k: u32, n: u32, v: Val, end: bool) -> Val needs { Outside } fails { Err } {
+    let hit: Option<u64> = .None
+    for i in 0..w.pr.accs[k].rules.len() {
+        if w.pr.accs[k].rules[i].end == end {
+            let p = w.pr.accs[k].rules[i].pat
+            if w.matches(p, .Node(n))? { hit = .Some(i) }
+        }
+    }
+    let .Some(r) = hit else { return v }
+    let e = w.pr.accs[k].rules[r].e
+    let slots = w.pr.accs[k].rules[r].slots
+    let fp = w.fp
+    let lb = w.loc.len()
+    for _ in 0..slots { w.loc.push(Val {}) }
+    w.loc[lb] = v
+    w.fp = lb
+    w.cx = Focus { it: .Node(n), has: true }
+    let b = w.st.len()
+    w.eval(e)?
+    w.expand(b)?
+    let r = w.keep(b)
+    w.loc.truncate(lb)
+    w.fp = fp
+    r
+}
+
+// ---- Functions ------------------------------------------------------------------------------------------------------
+
+const PROPERTIES: [(str, str); 12] = [
+    ("version", "3.0"), ("vendor", "Bloodsalt"), ("vendor-url", "https://blood-lang.org/"), ("product-name", "Bloodsalt"), ("product-version", "0.1.0"),
+    ("is-schema-aware", "no"), ("supports-serialization", "yes"), ("supports-backwards-compatibility", "yes"), ("supports-namespace-axis", "yes"),
+    ("supports-streaming", "no"), ("supports-dynamic-evaluation", "yes"), ("supports-higher-order-functions", "yes"),
+]
+
+fn World.fn_xslt(mut w: World, g: Builtin, sc: u32, a: Args) needs { Outside } fails { Err } {
+    match g.f {
+        .CurrentGroup => {
+            if !w.xc.has_group { fail err("XTDE1061", "there is no current group") }
+            let v = w.xc.group
+            w.load(v)
+        },
+        .CurrentGroupingKey => {
+            if !w.xc.has_key { fail err("XTDE1071", "there is no current grouping key") }
+            let v = w.xc.gkey
+            w.load(v)
+        },
+        .CurrentMergeGroup => {
+            if w.xc.merge == NONE { fail err("XTDE3480", "there is no current merge group") }
+            let m = w.xc.merge
+            let want = NONE
+            if a.n > 0 {
+                let s = w.arg_str(a, 0)
+                let q = w.eq_or_qname(s, w.scs[sc].nsm, false) catch { Err { .. } => { fail err("XTDE3490", "there is no merge source ${show_short(s)}") } }
+                for i in 0..w.mgroups[m].names.len() { if w.mgroups[m].names[i] == q { want = i.to_u32() } }
+                if want == NONE { fail err("XTDE3490", "there is no merge source ${show_short(s)}") }
+            }
+            for i in 0..w.mgroups[m].items.len() {
+                let q = w.mgroups[m].items[i]
+                if want == NONE || want == q.0 { w.st.push(q.1) }
+            }
+        },
+        .CurrentMergeKey => {
+            if w.xc.merge == NONE { fail err("XTDE3510", "there is no current merge key") }
+            let v = w.xc.mkey
+            w.load(v)
+        },
+        .CurrentOutputUri => {
+            if w.xc.out > 0 && !w.xc.temp {
+                let s = own(w.symv(w.xc.out - 1))
+                let x = w.str_t(.Uri, s)
+                w.st.push(x)
+            }
+        },
+        .RegexGroup => {
+            let i = w.arg_int(a, 0)
+            let r = w.xc.regex
+            if i >= 0 && i < r.n.to_i64() { let x = w.groups[r.at.to_u64() + i.to_u64()]; w.st.push(x) } else { w.push_str("") }
+        },
+        .KeyFn => w.fn_key(sc, a)?,
+        .Accumulator => w.acc_value(sc, a, false)?,
+        .AccumulatorAfter => w.acc_value(sc, a, true)?,
+        .CopyOf | .Snapshot => {
+            let b = w.st.len()
+            if a.n == 0 {
+                if !w.cx.has { fail err("XPDY0002", "there is no context item here") }
+                let x = w.cx.it
+                w.st.push(x)
+            } else { w.push_arg(a, 0) }
+            w.expand(b)?
+            if g.f == .CopyOf {
+                let tree = w.tree
+                w.tree = false
+                w.copy_kept(b, true)?
+                w.tree = tree
+            } else {
+                for i in b..w.st.len() {
+                    let x = w.st[i]
+                    let y = w.snapshot(x)?
+                    w.st[i] = y
+                }
+            }
+        },
+        .Document => w.fn_document(sc, a)?,
+        .SystemProperty => {
+            let s = w.arg_str(a, 0)
+            let q = w.eq_or_qname(s, w.scs[sc].nsm, false) catch { Err { .. } => { fail err("XTDE1390", "${show_short(s)} is not a name") } }
+            let r: str = ""
+            if w.uri(q) == NS_XSL {
+                for p in PROPERTIES { if p.0 == w.local(q) { r = own(p.1) } }
+                if w.local(q) == "xpath-version" { r = "3.1" }
+                if w.local(q) == "xsd-version" { r = "1.1" }
+            }
+            w.push_str(r)
+        },
+        .SystemProperties => {
+            let ps = w.sym("xsl")
+            for p in PROPERTIES { let q = w.name_of(NS_XSL, p.0); w.st.push(.QName { t: .QName, name: q, pfx: ps }) }
+            for p in ["xpath-version", "xsd-version"] { let q = w.name_of(NS_XSL, p); w.st.push(.QName { t: .QName, name: q, pfx: ps }) }
+        },
+        .ElementAvailable => {
+            let s = w.arg_str(a, 0)
+            let c = w.scs[sc]
+            let q = w.eq_or_qname(s, if c.elem_ns != 0 { w.ns_with(c.nsm, 0, c.elem_ns) } else { c.nsm }, true) catch { Err { .. } => { fail err("XTDE1440", "${show_short(s)} is not a name") } }
+            w.push_bool(w.uri(q) == NS_XSL && element_row(w.local(q)) is .Some(_))
+        },
+        .FunctionAvailable => {
+            let s = w.arg_str(a, 0)
+            let c = w.scs[sc]
+            let q: u32 = if !s.contains(":") && !s.starts_with("Q{") {
+                if !is_ncname(s) { fail err("XTDE1400", "${show_short(s)} is not a name") }
+                w.name_of(NS_FN, s)
+            } else { w.eq_or_qname(s, c.nsm, false) catch { Err { .. } => { fail err("XTDE1400", "${show_short(s)} is not a name") } } }
+            let cc = Comp { sc: c, xslt: true, is_static: w.at_compile }
+            let r = w.is_name(q, NS_EXSLT, "node-set") && (a.n < 2 || w.arg_int(a, 1) == 1)
+            if a.n > 1 {
+                let n = w.arg_int(a, 1)
+                r = r || n >= 0 && n < 100_000 && (try w.fn_item(mut cc, q, n.to_u32())).ok() is .Some(.Some(_))
+            } else {
+                for n in 0u32..12 { if (try w.fn_item(mut cc, q, n)).ok() is .Some(.Some(_)) { r = true } }
+            }
+            w.push_bool(r)
+        },
+        .TypeAvailable => {
+            let s = w.arg_str(a, 0)
+            let c = w.scs[sc]
+            let q = w.eq_or_qname(s, if c.elem_ns != 0 { w.ns_with(c.nsm, 0, c.elem_ns) } else { c.nsm }, true) catch { Err { .. } => { fail err("XTDE1428", "${show_short(s)} is not a name") } }
+            w.push_bool(w.uri(q) == NS_XS && type_named(w.local(q)) is .Some(_))
+        },
+        .StreamAvailable => {
+            // Everything is read as a whole, so this only says whether it can be read.
+            let ok = false
+            if a.len(0) > 0 {
+                let m = w.save()
+                let s = w.arg_str(a, 0)
+                if (try Outside.fetch(resolve_uri(w.symv(w.scs[sc].base), s))).ok() is .Some(b) {
+                    if (try decode_xml(b)).ok() is .Some(t) { ok = trim_ws(t).starts_with("<") || t.starts_with("\u{FEFF}<") }
+                }
+                w.restore(m)
+            }
+            w.push_bool(ok)
+        },
+        .UnparsedEntityUri | .UnparsedEntityPublic => {
+            let name = w.arg_str(a, 0)
+            let code = if g.f == .UnparsedEntityUri { "XTDE1370" } else { "XTDE1380" }
+            let x: Item = match w.arg(a, 1) {
+                .Some(y) => y,
+                .None => {
+                    if !w.cx.has { fail err(code, "there is no context node") }
+                    w.cx.it
+                },
+            }
+            let .Node(n) = x else { fail err(code, "${w.show_kind(x)} is not a node") }
+            let r = w.root_of(n)
+            if !(w.nodes[r].kind is .Doc) { fail err(code, "the node is not in a document") }
+            let out: str = ""
+            if w.nodes[r].nsm != NONE {
+                for u in w.docs[w.nodes[r].nsm].unparsed { if u.name == name && out == "" { out = if g.f == .UnparsedEntityUri { u.sys.clone() } else { u.pubid.clone() } } }
+            }
+            let y = if g.f == .UnparsedEntityUri { w.str_t(.Uri, out) } else { w.str(out) }
+            w.st.push(y)
+        },
+        .TransformFn => w.fn_transform(sc, a)?,
+        .Current => { fail err("XTDE1360", "current() needs a context item") },
+        _ => { fail err("XPST0017", "the function ${w.local(g.name)} is not available") },
+    }
+}
+
+/// `fn:snapshot`: a copy of a node with copies of its ancestors, without their other content.
+fn World.snapshot(mut w: World, x: Item) -> Item fails { Err } {
+    let .Node(n) = x else { return x }
+    let up: Vec<u32> = []
+    let i = w.nodes[n].parent
+    while i != NONE {
+        up.push(i)
+        i = w.nodes[i].parent
+    }
+    let u = w.base_uri(n)
+    let us = w.sym(u)
+    w.begin(us)
+    if up.len() == 0 && !(w.nodes[n].kind is .Elem | .Doc) {
+        w.bs.truncate(w.bs.len() - 1)
+        let y = w.nodes[n]
+        let id = w.nodes.len().to_u32()
+        w.nodes.push(Node { end: id + 1, ..y })
+        return .Node(id)
+    }
+    let depth = up.len()
+    let attr = w.nodes[n].kind is .Attr
+    let pos: u32 = 0
+    while (try up.pop()).ok() is .Some(k) {
+        let y = w.nodes[k]
+        if y.kind is .Doc { w.start_doc(NONE) } else {
+            w.start_elem(y.name, y.pfx, y.nsm, true)
+            let j = k + 1
+            while j < y.end && w.nodes[j].kind is .Attr {
+                if attr && j == n { pos = w.bs[w.bs.len() - 1].nodes.len().to_u32() }
+                let q = w.nodes[j]
+                w.add_attr(q.name, q.pfx, q.at, q.n, q.flags)
+                j += 1
+            }
+        }
+    }
+    if !attr {
+        w.settle()
+        pos = w.bs[w.bs.len() - 1].nodes.len().to_u32()
+        if w.nodes[n].kind is .Doc { w.start_doc(NONE) }
+        w.copy_node(n, true)
+        if w.nodes[n].kind is .Doc { w.end_node() }
+    }
+    for _ in 0..depth { w.end_node() }
+    let r = w.finish()
+    // Its nodes have the accumulator values of the originals.
+    let from: Vec<(u32, u32, u32)> = [(r + pos, n, if attr { 1 } else { w.nodes[n].end - n })]
+    let k = w.nodes[n].parent
+    let j = w.nodes[r + pos].parent
+    while k != NONE && j != NONE {
+        from.push((j, k, 1))
+        k = w.nodes[k].parent
+        j = w.nodes[j].parent
+    }
+    w.pr.acc_from.insert(r, from)
+    .Node(r + pos)
+}
+
+fn World.fn_document(mut w: World, sc: u32, a: Args) needs { Outside } fails { Err } {
+    let given = NONE
+    if a.n > 1 { if w.st[a.b[1]] is .Node(n) { given = n } }
+    let b = w.st.len()
+    for i in a.b[0]..a.b[1] {
+        let x = w.st[i]
+        // A node's text is relative to that node.
+        let base: str = if given != NONE { w.base_uri(given) } else if x is .Node(n) { w.base_uri(n) } else { own(w.symv(w.scs[sc].base)) }
+        let from = w.st.len()
+        w.push_atoms(x)?
+        let uris: Vec<str> = [w.atom_str(w.st[j]) for j in from..w.st.len()]
+        w.st.truncate(from)
+        for u in uris {
+            // Spaces are common in file names.
+            let u = u.replace(" ", "%20")
+            if !good_uri(u) { fail err("FODC0005", "${show_short(u)} is not a URI") }
+            if base == "" && Uri.split(u).scheme == "" { fail err("XTDE1162", "the relative URI ${show_short(u)} has no base") }
+            let to = resolve_uri(base, u)
+            let d = w.load_for(to, w.scs[sc].pkg)?
+            if (try to.find("#")).ok() is .Some(k) && k + 1 < to.len() {
+                let id = own(to[k + 1..])
+                if !is_ncname(id) { fail err("XTDE1160", "the fragment ${show_short(id)} is not an ID") }
+                let m = w.ids(d)
+                if w.id_maps[m].get_view_str(id) is .Some(n) { let q = n; w.st.push(.Node(q)) }
+            } else {
+                w.st.push(.Node(d))
+            }
+        }
+    }
+    w.sort_nodes(b)
+}
+
+/// Takes away whitespace text that the stylesheet strips. The tree is written again without it.
+pub fn World.strip_doc(mut w: World, n: u32) -> u32 {
+    let p = if w.strip_pkg == NONE { w.pr.main } else { w.strip_pkg }
+    if w.pr.pkgs[p].strips.len() == 0 { return n }
+    let any = false
+    for i in n..w.nodes[n].end {
+        let x = w.nodes[i]
+        if x.kind is .Text && all_ws(w.view(x.at, x.n)) { any = true }
+    }
+    if !any { return n }
+    let keep: Vec<bool> = [true for _ in n..w.nodes[n].end]
+    let space = w.name_of(NS_XML, "space")
+    let gone: u32 = 0
+    for i in n..w.nodes[n].end {
+        let x = w.nodes[i]
+        if !(x.kind is .Text) || !all_ws(w.view(x.at, x.n)) || x.parent == NONE || !(w.nodes[x.parent].kind is .Elem) { continue }
+        if !w.strips(p, w.nodes[x.parent].name) { continue }
+        // xml:space on the way up wins.
+        let k = x.parent
+        let preserved = false
+        while k != NONE {
+            if w.nodes[k].kind is .Elem && w.attr_of(k, space) is .Some(a) {
+                preserved = trim_ws(w.view(w.nodes[a].at, w.nodes[a].n)) == "preserve"
+                break
+            }
+            k = w.nodes[k].parent
+        }
+        if !preserved {
+            keep[(i - n).to_u64()] = false
+            gone += 1
+        }
+    }
+    if gone == 0 { return n }
+    // New positions for the nodes that stay.
+    let to: Vec<u32> = []
+    let base = w.nodes.len().to_u32()
+    let next = base
+    for i in 0..keep.len() {
+        to.push(next)
+        if keep[i] { next += 1 }
+    }
+    to.push(next)
+    let end = w.nodes[n].end
+    let last: Map<u32, u32> = Map.new()
+    for i in n..end {
+        let q = (i - n).to_u64()
+        if !keep[q] { continue }
+        let x = w.nodes[i]
+        x.end = to[(x.end - n).to_u64()]
+        if x.parent != NONE { x.parent = to[(x.parent - n).to_u64()] }
+        if !(x.kind is .Attr) && x.parent != NONE {
+            x.prev = last.get_cloned(x.parent) ?? NONE
+            last.insert(x.parent, to[q])
+        }
+        w.nodes.push(x)
+        if w.bases.get_cloned(i) is .Some(b) { w.bases.insert(to[q], b) }
+    }
+    if w.nodes[base].kind is .Doc && w.nodes[base].nsm != NONE { w.docs[w.nodes[base].nsm].root = base }
+    base
+}
+
+/// Does the stylesheet strip whitespace in elements with this name?
+fn World.strips(w: World, p: u32, name: u32) -> bool {
+    let best: Option<StripRule> = .None
+    for r in w.pr.pkgs[p].strips {
+        if !w.name_matches(r.names, name) { continue }
+        if best is .None || best is .Some(q) && (r.prec > q.prec || r.prec == q.prec && r.prio >= q.prio) { best = .Some(r) }
+    }
+    match best { .Some(r) => r.strip, .None => false }
+}

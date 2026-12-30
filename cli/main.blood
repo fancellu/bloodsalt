@@ -1,0 +1,214 @@
+/// The command line: `bloodsalt -xsl:style.xsl -s:source.xml -o:result.xml name=value`. The options are Saxon's.
+namespace bloodsalt
+
+const USAGE: str = """
+Usage: bloodsalt -xsl:STYLESHEET [-s:SOURCE] [options] [parameters]
+
+  -xsl:FILE         the stylesheet or package
+  -s:FILE           the source document (- for standard input)
+  -o:FILE           where the principal result goes; standard output without it
+  -it[:NAME]        start with a named template; xsl:initial-template without a name
+  -im:NAME          the initial mode
+  -lib:FILE         a package for xsl:use-package; may be repeated
+  -baseout:URI      the base output URI
+  -external:off     do not read external entities and DTDs of documents
+  -t                show how long it takes
+  -xpath:EXPR       evaluate an XPath expression, with the source as the context item
+  -version          show the version
+
+Parameters
+  name=value        a stylesheet parameter: a string
+  ?name=EXPR        a stylesheet parameter: the value of an XPath expression
+  +name=FILE        a stylesheet parameter: a document
+  !name=value       a serialization parameter, such as !indent=yes
+
+Names can be written as Q{uri}local.
+"""
+
+pub const VERSION: str = "Bloodsalt 0.1.0 (XSLT 3.0, XPath 3.1)"
+
+struct Options {
+    xsl: str = ""
+    source: str = ""
+    out: str = ""
+    baseout: str = ""
+    template: Option<str> = .None
+    mode: Option<str> = .None
+    libs: Vec<str> = []
+    xpath: Option<str> = .None
+    timing: bool = false
+    external: bool = true
+    params: Vec<(u8, str, str)> = []
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        if args.len() == 0 || args[0] == "-?" || args[0] == "-help" || args[0] == "--help" {
+            std.sys.Stdio.eprintln(salt.trim_ws(USAGE))
+            return if args.len() == 0 { 2 } else { 0 }
+        }
+        if args[0] == "-version" || args[0] == "--version" {
+            std.sys.Stdio.eprintln(VERSION)
+            return 0
+        }
+        let o = read_options(args) catch {
+            salt.Err { msg, .. } => {
+                std.sys.Stdio.eprintln("$msg\nUse -? for help.")
+                return 2
+            },
+        }
+        provide { Disk, std.sys.FsSys } {
+            let from = std.sys.Clock.wall().ns
+            run(o) catch {
+                e => {
+                    let place: str = if e.module == "" { "" } else if e.line == 0 { " in ${e.module}" } else { " at line ${e.line} of ${e.module}" }
+                    std.sys.Stdio.eprintln("Error ${if e.ns == "" || e.ns == "-" { e.code } else { "Q{${e.ns}}${e.code}" }}$place\n  ${e.msg}")
+                    return 1
+                },
+            }
+            if o.timing { std.sys.Stdio.eprintln("${(std.sys.Clock.wall().ns - from) / 1_000_000} ms") }
+            0
+        }
+    }
+}
+
+fn read_options(args: Vec<str>) -> Options fails { salt.Err } {
+    let o = Options {}
+    for a in args {
+        if !a.starts_with("-") || a == "-" {
+            let k = (try a.find("=")).ok() ?? { fail salt.err("", "I do not understand $a") }
+            let c = a.byte(0)
+            let how: u8 = if c == '?' || c == '+' || c == '!' { c } else { '=' }
+            o.params.push((how, salt.own(a[(if how == '=' { 0 } else { 1 })..k]), salt.own(a[k + 1..])))
+            continue
+        }
+        let (name, value): (str, str) = match (try a.find(":")).ok() { .Some(i) => (salt.own(a[1..i]), salt.own(a[i + 1..])), .None => (salt.own(a[1..]), "") }
+        match name {
+            "xsl" => { o.xsl = value },
+            "s" => { o.source = value },
+            "o" => { o.out = value },
+            "it" => { o.template = .Some(if value == "" { "Q{${salt.NS_XSL}}initial-template" } else { value }) },
+            "im" => { o.mode = .Some(value) },
+            "lib" => o.libs.push(value),
+            "baseout" => { o.baseout = value },
+            "xpath" => { o.xpath = .Some(value) },
+            "t" => { o.timing = true },
+            "external" => {
+                if value != "on" && value != "off" { fail salt.err("", "-external is on or off") }
+                o.external = value == "on"
+            },
+            _ => { fail salt.err("", "there is no option $a") },
+        }
+    }
+    if o.xsl == "" && o.xpath is .None { fail salt.err("", "-xsl: is missing") }
+    o
+}
+
+/// The URI of a file named on the command line. What looks like a URI already is one.
+fn uri_of(path: str) -> str needs { std.sys.FsSys } {
+    if path.starts_with("file:") || path.starts_with("http:") || path.starts_with("https:") { return salt.own(path) }
+    let p = path.replace("\\", "/")
+    let b: [u8] = p
+    let full: str = if p.starts_with("/") || b.len() > 1 && b[1] == ':' { p.clone() } else {
+        let dir = std.sys.cwd() catch { std.sys.IoError { .. } => "" }
+        "${dir.replace("\\", "/")}/$p"
+    }
+    // Resolving takes out `.` and `..`.
+    let u = to_uri(full)
+    salt.resolve_uri(u, u)
+}
+
+/// A name from the command line: `Q{uri}local`, or in no namespace.
+fn name_of(mut w: salt.World, s: str) -> u32 {
+    if s.starts_with("Q{") && (try s.find("}")).ok() is .Some(i) { return w.name_of(salt.own(s[2..i]), salt.own(s[i + 1..])) }
+    w.name_of("", s)
+}
+
+fn read_source(mut w: salt.World, path: str) -> u32 needs { salt.Outside, std.sys.Stdio, std.sys.FsSys } fails { salt.Err } {
+    if path != "-" { return w.load_doc(uri_of(path))? }
+    let bytes = std.sys.Stdio.read_all_bytes(std.u64.MAX) catch { std.sys.IoError { .. } => { fail salt.err("FODC0002", "cannot read standard input") } }
+    let d = w.parse_xml(salt.decode_xml(bytes.into_vec())?, salt.XmlOpts { external: w.external })?
+    w.strip_doc(d)
+}
+
+/// The value of an XPath expression on the command line.
+fn xpath_value(mut w: salt.World, text: str, cx: salt.Focus) -> salt.Val needs { salt.Outside, std.sys.FsSys } fails { salt.Err } {
+    let c = salt.Comp {}
+    let pairs: [(str, str); 6] = [("fn", salt.NS_FN), ("xs", salt.NS_XS), ("math", salt.NS_MATH), ("map", salt.NS_MAP), ("array", salt.NS_ARRAY), ("err", salt.NS_ERR)]
+    for p in pairs {
+        let a = w.sym(p.0)
+        let b = w.sym(p.1)
+        c.sc.nsm = w.ns_with(c.sc.nsm, a, b)
+    }
+    c.sc.base = w.sym(uri_of("x"))
+    let e = w.compile(mut c, text)?
+    let old = w.cx
+    w.cx = cx
+    let k = w.st.len()
+    w.run_expr(e, c.frames[0].slots)?
+    w.cx = old
+    w.keep(k)
+}
+
+fn run(o: Options) needs { salt.Outside, std.sys.Fs, std.sys.FsSys, std.sys.Clock, std.sys.Stdio } fails { salt.Err } {
+    let w = salt.World.new()
+    w.external = o.external
+    let ns: i64 = std.sys.Clock.wall().ns
+    w.now = .Dt { t: .DateTime, tz: 0, ns: (ns % 1_000_000_000).to_u32() / 1_000_000 * 1_000_000, s: ns / 1_000_000_000 }
+    if o.xpath is .Some(text) {
+        let cx = if o.source == "" { salt.Focus {} } else { salt.Focus { it: .Node(read_source(mut w, o.source)?), has: true } }
+        let v = xpath_value(mut w, text, cx)?
+        let p = salt.OutProps { method: "adaptive" }
+        write_to("", w.write(v, p)?, p)?
+        return
+    }
+    let main = uri_of(o.xsl)
+    let x = salt.Xc { c: salt.Comp {} }
+    for l in o.libs {
+        let u = uri_of(l)
+        let top = w.open_sheet(u)?
+        let (name, version) = w.package_id(top)
+        x.library.push(salt.PkgSource { name, version, uri: u })
+    }
+    w.library = x.library.clone()
+    let r = salt.Run {}
+    for p in o.params {
+        if p.0 == '!' { continue }
+        let name = name_of(mut w, p.1)
+        let v: salt.Val = match p.0 {
+            '?' => xpath_value(mut w, p.2, salt.Focus {})?,
+            '+' => w.keep_one(.Node(w.load_doc(uri_of(p.2))?)),
+            // Untyped, so that it becomes whatever the parameter wants.
+            _ => w.keep_one(w.str_t(.Untyped, p.2)),
+        }
+        // It may be static: then it must be known before anything is compiled.
+        x.statics.insert(name, v)
+        r.params.push((name, v))
+    }
+    let top = w.open_sheet(main)?
+    w.compile_sheet(mut x, main, top)?
+    if o.source != "" { r.context = .Some(.Node(read_source(mut w, o.source)?)) }
+    if o.template is .Some(t) { r.template = name_of(mut w, t) }
+    if o.mode is .Some(m) { r.mode = .Some(if m == "#unnamed" { salt.NONE } else { name_of(mut w, m) }) }
+    r.base_out = uri_of(if o.baseout != "" { o.baseout } else if o.out != "" { o.out } else { "x" })
+    let v = w.run_sheet(r)?
+    let p = w.main_props()
+    for q in o.params { if q.0 == '!' { w.set_param(mut p, q.1, q.2, 0, true, "SEPM0016")? } }
+    write_to(o.out, w.write(v, p)?, p)?
+    for d in w.pr.results.clone() {
+        let .Some(path) = from_uri(d.uri) else { fail salt.err("XTDE1460", "cannot write to ${d.uri}") }
+        write_to(path, w.write(d.val, d.props)?, d.props)?
+    }
+}
+
+/// Writes a result in its encoding.
+fn write_to(path: str, text: str, p: salt.OutProps) needs { std.sys.Fs, std.sys.Stdio } fails { salt.Err } {
+    let bytes = salt.encode(text, p.encoding)
+    if path == "" {
+        std.sys.Stdio.write_out(bytes) catch { std.sys.IoError { .. } => { fail salt.err("SENR0001", "cannot write to standard output") } }
+        return
+    }
+    if (try std.path.parent(path)).ok() is .Some(dir) && dir != "" { let _ = try std.sys.Fs.make_dir_all(dir) }
+    std.sys.Fs.write(path, bytes) catch { std.sys.IoError { .. } => { fail salt.err("SENR0001", "cannot write $path") } }
+}

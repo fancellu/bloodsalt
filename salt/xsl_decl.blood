@@ -1,0 +1,1069 @@
+namespace salt
+
+// Declarations: what is at the top level of a package, with import precedence and overriding settled.
+
+fn World.vis_of(w: World, x: Xc, n: u32, default: Vis) -> Vis fails { Err } {
+    let v = w.xa(x, n, "visibility") ?? { return default }
+    match trim_ws(v) {
+        "private" => .Private,
+        "public" => .Public,
+        "final" => .Final,
+        "abstract" => .Abstract,
+        _ => { fail w.at_node("XTSE0020", n, "unknown visibility ${show_short(v)}") },
+    }
+}
+
+/// Names that are not for users.
+fn World.check_reserved(w: World, n: u32, name: u32) fails { Err } {
+    let u: str = w.uri(name).to_owned()
+    if u == NS_XSL || u == NS_XS || u == NS_XSI || u == NS_XML || u == NS_FN || u == NS_MATH || u == NS_MAP || u == NS_ARRAY || u == NS_ERR {
+        if u == NS_XSL && w.is_xsl(n, "template") && w.local(name) == "initial-template" { return }
+        fail w.at_node("XTSE0080", n, "${w.eqname(name)} is in a reserved namespace")
+    }
+}
+
+/// Compiles the package or stylesheet whose top element is `n`. `over` has the components that replace its own.
+fn World.compile_package(mut w: World, mut x: Xc, n: u32, uri: str, over: Map<CKey, u32>) -> u32 needs { Outside } fails { Err } {
+    let p = w.pr.pkgs.len().to_u32()
+    w.pr.pkgs.push(Pkg {})
+    let old_pkg = x.pkg
+    let old_svars = std.mem.replace(mut x.svars, Map.new())
+    let old_sprec = std.mem.replace(mut x.sprec, Map.new())
+    let old_open = std.mem.replace(mut x.open, [])
+    x.pkg = p
+    let lv = Level {}
+    w.read_module(mut x, n, mut lv, uri, "XTSE0180")?
+    let decls: Vec<Decl> = []
+    let prec: u32 = 0
+    let pos: u32 = 0
+    number_levels(lv, mut decls, mut prec, mut pos)
+    if w.in_xsl(n) {
+        w.static_at(mut x, n)?
+        w.pr.pkgs[p].v1 = x.version < 2.0
+        w.pr.pkgs[p].default_mode = x.default_mode
+        w.pr.pkgs[p].name = own(trim_ws(w.attr_or(x, n, "name", "")))
+        w.pr.pkgs[p].version = own(trim_ws(w.attr_or(x, n, "package-version", "1")))
+        if w.is_xsl(n, "package") {
+            w.pr.pkgs[p].is_pkg = true
+            w.pr.pkgs[p].declared_modes = w.yes(x, n, "declared-modes", true)?
+            if w.xa(x, n, "package-version") is .Some(v) && !good_version(trim_ws(v)) { fail w.at_node("XTSE0020", n, "${show_short(v)} is not a version") }
+        }
+        if w.xa(x, n, "input-type-annotations") is .Some(v) && !in_list(trim_ws(v), ["preserve", "strip", "unspecified"]) { fail w.at_node("XTSE0020", n, "a bad value for input-type-annotations") }
+    }
+    let first = x.todo.len()
+    // Used packages first: their components can be referred to anywhere.
+    for d in decls {
+        if w.is_xsl(d.node, "use-package") && d.prec + 1 != prec { fail w.at_node("XTSE3008", d.node, "a module that is imported cannot use packages") }
+        if w.is_xsl(d.node, "use-package") { w.use_package(mut x, d, p, over)? }
+    }
+    let dups: Vec<(CKey, u32, str)> = []
+    let alls: Vec<Todo> = []
+    for d in decls { w.declare(mut x, d, p, over, mut dups, mut alls)? }
+    // Two declarations of one thing are an error unless something of higher precedence replaces both.
+    for d in dups {
+        if w.pr.pkgs[p].comps.get_cloned(d.0) is .Some(c) && (d.1 == NONE || c.prec == d.1 && !c.used) { fail w.at_node(d.2, c.node, "${w.eqname(d.0.name)} is declared twice") }
+    }
+    if !w.pr.pkgs[p].declared_modes {
+        // Modes that only rules mention can be exposed too.
+        for r in x.rules {
+            let key = CKey { kind: .Mode, name: r.mode }
+            if r.all || r.pkg != p || r.target != NONE || w.pr.pkgs[p].comps.contains(key) { continue }
+            let m = w.mode_of(p, r.mode)
+            w.pr.pkgs[p].comps.insert(key, Component { key, at: m, home: p, implicit: true })
+        }
+    }
+    w.expose_all(mut x, decls, p)?
+    for q in x.clashes { if q.2 == p { fail q.3.clone() } }
+    // What replaces a component from further out must fit it.
+    for key in over.keys() {
+        let c = w.pr.pkgs[p].comps.get_cloned(key) ?? continue
+        let at = over.get_cloned(key) ?? continue
+        let mine = w.pr.pkgs[p].own.get_cloned(key) ?? continue
+        if !c.used && mine != at && c.vis is .Public | .Abstract { w.compatible(key, at, mine, x.over_at.get_cloned(at) ?? c.node)? }
+    }
+    if w.pr.pkgs[p].declared_modes {
+        let m = w.pr.pkgs[p].default_mode
+        if m != NONE && !w.pr.pkgs[p].comps.contains(CKey { kind: .Mode, name: m }) { fail w.at_node("XTSE3085", n, "the default mode ${w.eqname(m)} is not declared") }
+    }
+    // Everything has a number now, so the bodies can refer to each other.
+    let i = first
+    while i < x.todo.len() {
+        let t = x.todo[i]
+        x.pkg = t.pkg
+        w.compile_body_of(mut x, t)?
+        i += 1
+    }
+    x.todo.truncate(first)
+    x.pkg = p
+    w.finish_modes(mut x, p, alls)?
+    x.aliases = [a for a in x.aliases if a.pkg != p]
+    x.pkg = old_pkg
+    x.svars = old_svars
+    x.sprec = old_sprec
+    x.open = old_open
+    p
+}
+
+fn good_version(s: str) -> bool {
+    let (nums, name) = match (try s.find("-")).ok() { .Some(i) => (s[..i].clone(), s[i + 1..].clone()), .None => (s.clone(), "") }
+    if s.contains("-") && !is_ncname(name) { return false }
+    for q in nums.split(".") {
+        if q == "" { return false }
+        let b: [u8] = q
+        for c in b { if !std.text.is_ascii_digit(c) { return false } }
+    }
+    true
+}
+
+/// Adds a component, keeping the one with the higher precedence.
+fn World.add_comp(mut w: World, p: u32, c: Component, over: Map<CKey, u32>, code: str, mut dups: Vec<(CKey, u32, str)>) {
+    let c = c
+    if w.pr.pkgs[p].comps.get_cloned(c.key) is .Some(old) {
+        if old.used {
+            // Its own declarations cannot share a name with what it uses.
+            dups.push((c.key, NONE, if w.pr.pkgs[p].origs.contains(c.key) { "XTSE3055" } else { "XTSE3050" }))
+            return
+        }
+        if old.prec == c.prec { dups.push((c.key, c.prec, code.clone())) }
+        if old.prec > c.prec { return }
+    }
+    w.pr.pkgs[p].own.insert(c.key, c.at)
+    if over.get_cloned(c.key) is .Some(at) { c.at = at }
+    w.pr.pkgs[p].comps.insert(c.key, c)
+    w.bind_comp(p, c.key, c.at)
+}
+
+/// Makes a component known by its name.
+fn World.bind_comp(mut w: World, p: u32, k: CKey, at: u32) {
+    match k.kind {
+        .Function => w.pr.pkgs[p].fn_ix.insert(FnKey { name: k.name, n: k.n }, at),
+        .Variable => w.pr.pkgs[p].vars.insert(k.name, at),
+        .Mode => w.pr.pkgs[p].modes.insert(k.name, at),
+        _ => {},
+    }
+}
+
+/// The mode with this name in a package, made when it is new. [[NONE]] is the unnamed mode.
+fn World.mode_of(mut w: World, p: u32, name: u32) -> u32 {
+    if w.pr.pkgs[p].modes.get_cloned(name) is .Some(m) { return m }
+    let m = w.pr.modes.len().to_u32()
+    w.pr.modes.push(Mode { name, pkg: p })
+    w.pr.pkgs[p].modes.insert(name, m)
+    m
+}
+
+/// Makes a template, function or other component from its declaration, without its body.
+fn World.allocate(mut w: World, mut x: Xc, n: u32, p: u32) -> (CKey, u32) needs { Outside } fails { Err } {
+    let kind: str = w.local(w.nodes[n].name).to_owned()
+    w.static_at(mut x, n)?
+    w.check_elem(mut x, n)?
+    match kind {
+        "template" => {
+            let name: u32 = match w.xa(x, n, "name") { .Some(s) => w.xname(n, s, "XTSE0020")?, .None => NONE }
+            if name != NONE { w.check_reserved(n, name)? }
+            w.pr.tpls.push(Template { name, pkg: p })
+            let at = (w.pr.tpls.len() - 1).to_u32()
+            w.template_header(mut x, n, at)?
+            if w.xa(x, n, "as") is .Some(s) { w.pr.tpls[at].ret = w.compile_type(mut x.c, s) catch { e => { fail w.with_place(e, n) } } }
+            (CKey { kind: .Template, name }, at)
+        },
+        "function" => {
+            let name = w.xname(n, w.xa(x, n, "name") ?? "", "XTSE0020")?
+            if w.names[name].ns == 0 { fail w.at_node("XTSE0740", n, "the name of a function needs a prefix") }
+            w.check_reserved(n, name)?
+            let types: Vec<u32> = []
+            let c = w.first_child(n)
+            while c != NONE {
+                if w.nodes[c].kind is .Elem && !x.gone.contains(c) {
+                    if !w.is_xsl(c, "param") { break }
+                    let t = w.std_items
+                    if w.xa(x, c, "as") is .Some(s) {
+                        let old = x.c.sc
+                        x.c.sc.nsm = w.nodes[c].nsm
+                        if w.xa(x, c, "xpath-default-namespace") is .Some(v) { x.c.sc.elem_ns = w.sym(trim_ws(v)) }
+                        t = w.compile_type(mut x.c, s) catch { e => { fail w.with_place(e, c) } }
+                        x.c.sc = old
+                    }
+                    types.push(t)
+                }
+                c = w.next_sibling(c)
+            }
+            let ret = NONE
+            if w.xa(x, n, "as") is .Some(s) { ret = w.compile_type(mut x.c, s) catch { e => { fail w.with_place(e, n) } } }
+            let (at, m) = w.list(types)
+            // Attributes that change nothing here must still be right.
+            for a in ["override", "override-extension-function", "identity-sensitive"] { let _ = w.yes(x, n, a, false)? }
+            if w.xa(x, n, "override") is .Some(_) && w.xa(x, n, "override-extension-function") is .Some(_) && w.yes(x, n, "override", true)? != w.yes(x, n, "override-extension-function", true)? { fail w.at_node("XTSE0020", n, "override and override-extension-function disagree") }
+            let fresh: str = own(trim_ws(w.attr_or(x, n, "new-each-time", "maybe")))
+            if !in_list(fresh, ["yes", "no", "true", "false", "1", "0", "maybe"]) { fail w.at_node("XTSE0020", n, "new-each-time must be yes, no or maybe") }
+            let once = fresh == "no" || fresh == "false" || fresh == "0"
+            w.fns.push(Func { name, arity: m, params: at, ret, cache: w.yes(x, n, "cache", false)? || once, once, pkg: p })
+            (CKey { kind: .Function, name, n: m }, (w.fns.len() - 1).to_u32())
+        },
+        "variable" | "param" => {
+            let name = w.xname(n, w.xa(x, n, "name") ?? "", "XTSE0020")?
+            w.check_reserved(n, name)?
+            let param = kind == "param"
+            if param && w.yes(x, n, "tunnel", false)? { fail w.at_node("XTSE0020", n, "a global parameter cannot be a tunnel parameter") }
+            let required = param && w.yes(x, n, "required", false)?
+            let ty = w.std_items
+            if w.xa(x, n, "as") is .Some(s) { ty = w.compile_type(mut x.c, s) catch { e => { fail w.with_place(e, n) } } }
+            if w.yes(x, n, "static", false)? && x.svars.get_cloned(name) is .Some(g) { return (CKey { kind: .Variable, name }, g) }
+            w.globals.push(Global { name, ty, param, required, pkg: p })
+            (CKey { kind: .Variable, name }, (w.globals.len() - 1).to_u32())
+        },
+        "attribute-set" => {
+            let name = w.xname(n, w.xa(x, n, "name") ?? "", "XTSE0020")?
+            w.check_reserved(n, name)?
+            w.pr.attsets.push(AttSet { name })
+            (CKey { kind: .AttSet, name }, (w.pr.attsets.len() - 1).to_u32())
+        },
+        _ => { fail w.at_node("XTSE0010", n, "xsl:$kind is not a component") },
+    }
+}
+
+/// The parameters of a template, and `xsl:context-item`.
+fn World.template_header(mut w: World, mut x: Xc, n: u32, at: u32) fails { Err } {
+    let c = w.first_child(n)
+    let stage: u32 = 0
+    while c != NONE {
+        if w.nodes[c].kind is .Elem && !x.gone.contains(c) {
+            if w.is_xsl(c, "context-item") {
+                if stage > 0 { fail w.at_node("XTSE0010", c, "xsl:context-item must come first") }
+                stage = 1
+                w.check_elem(mut x, c)?
+                let old = x.c.sc
+                x.c.sc.nsm = w.nodes[c].nsm
+                if w.xa(x, c, "as") is .Some(s) {
+                    let t = w.compile_type(mut x.c, s) catch { e => { fail w.with_place(e, c) } }
+                    if w.stys[t].occ != .One { fail w.at_node("XTSE0020", c, "the type of the context item is a single item") }
+                    w.pr.tpls[at].cx_type = t
+                }
+                x.c.sc = old
+                let u: str = own(trim_ws(w.attr_or(x, c, "use", "optional")))
+                if !in_list(u, ["required", "optional", "absent"]) { fail w.at_node("XTSE0020", c, "a bad value for use") }
+                if u != "required" && w.xa(x, c, "use") is .Some(_) && w.xa(x, n, "match") is .Some(_) && w.xa(x, n, "name") is .None { fail w.at_node("XTSE0020", c, "a template rule needs its context item") }
+                if u == "absent" && w.xa(x, c, "as") is .Some(_) { fail w.at_node("XTSE3088", c, "an absent context item has no type") }
+                w.pr.tpls[at].cx_use = u
+            } else if w.is_xsl(c, "param") {
+                if stage > 2 { fail w.at_node("XTSE0010", c, "xsl:param must come before other content") }
+                stage = 2
+                let name = w.xname(c, w.xa(x, c, "name") ?? "", "XTSE0020")?
+                let tunnel = w.yes(x, c, "tunnel", false)?
+                let required = w.yes(x, c, "required", false)?
+                for q in w.pr.tpls[at].params { if q.name == name { fail w.at_node("XTSE0580", c, "the parameter $$${w.eqname(name)} twice") } }
+                let ty = w.std_items
+                if w.xa(x, c, "as") is .Some(s) {
+                    let old = x.c.sc
+                    x.c.sc.nsm = w.nodes[c].nsm
+                    ty = w.compile_type(mut x.c, s) catch { e => { fail w.with_place(e, c) } }
+                    x.c.sc = old
+                }
+                w.pr.tpls[at].params.push(TParam { name, slot: 0, ty, tunnel, required })
+            } else {
+                stage = 3
+            }
+        } else if w.nodes[c].kind is .Text && !all_ws(w.view(w.nodes[c].at, w.nodes[c].n)) {
+            stage = 3
+        }
+        c = w.next_sibling(c)
+    }
+}
+
+fn World.declare(mut w: World, mut x: Xc, d: Decl, p: u32, over: Map<CKey, u32>, mut dups: Vec<(CKey, u32, str)>, mut alls: Vec<Todo>) needs { Outside } fails { Err } {
+    let n = d.node
+    if !w.in_xsl(n) {
+        if w.nodes[n].parent == NONE || w.nodes[w.nodes[n].parent].kind is .Doc || !w.in_xsl(w.nodes[n].parent) {
+            // A literal result element as a stylesheet.
+            w.pr.tpls.push(Template { pkg: p })
+            let at = (w.pr.tpls.len() - 1).to_u32()
+            let c = Comp { sc: StaticCx { pkg: p } }
+            let pat = w.compile_pattern(mut c, "/", true)?
+            let m = w.mode_of(p, NONE)
+            w.pr.modes[m].rules.push(Rule { pat, tpl: at, prec: d.prec, lo: d.lo, prio: -0.5, pos: d.pos })
+            x.todo.push(Todo { kind: .Template, at, node: n, pkg: p, orig: NONE, key: CKey { kind: .Template, name: NONE } })
+            return
+        }
+        if w.names[w.nodes[n].name].ns == 0 { fail w.at_node("XTSE0130", n, "<${w.local(w.nodes[n].name)}> at the top level needs a namespace") }
+        return
+    }
+    let kind: str = w.local(w.nodes[n].name).to_owned()
+    if !in_list(kind, DECLARATIONS) || in_list(kind, ["stylesheet", "transform", "package"]) {
+        w.static_at(mut x, n)?
+        if x.version > 3.0 { return }
+        fail w.at_node("XTSE0010", n, "xsl:$kind is not allowed at the top level")
+    }
+    match kind {
+        "use-package" | "include" | "import" | "expose" => {},
+        "template" => {
+            let (key, at) = w.allocate(mut x, n, p)?
+            let vis = w.vis_of(x, n, .Private)?
+            let matched = w.xa(x, n, "match")
+            if matched is .None {
+                if key.name == NONE { fail w.at_node("XTSE0500", n, "a template needs a name or a match pattern") }
+                if w.xa(x, n, "mode") is .Some(_) || w.xa(x, n, "priority") is .Some(_) { fail w.at_node("XTSE0500", n, "mode and priority need a match pattern") }
+            }
+            if vis is .Abstract && !w.blank_content(x, n) { w.check_abstract(x, n)? }
+            if vis is .Abstract && matched is .Some(_) { fail w.at_node("XTSE0500", n, "an abstract template has no match pattern") }
+            if key.name == NONE && w.xa(x, n, "visibility") is .Some(_) { fail w.at_node("XTSE0500", n, "visibility needs a name") }
+            w.pr.tpls[at].abst = vis is .Abstract
+            x.todo.push(Todo { kind: .Template, at, node: n, pkg: p, orig: NONE, key })
+            if key.name != NONE { w.add_comp(p, Component { key, at, vis, home: p, prec: d.prec, node: n }, over, "XTSE0660", mut dups) }
+            if matched is .Some(_) { w.add_rules(mut x, n, at, p, d, false, mut alls)? }
+        },
+        "function" | "variable" | "param" | "attribute-set" => {
+            let (key, at) = w.allocate(mut x, n, p)?
+            let vis: Vis = if kind == "param" { .Public } else { w.vis_of(x, n, .Private)? }
+            if kind == "variable" && w.yes(x, n, "static", false)? && w.xa(x, n, "visibility") is .Some(_) && vis != .Private { fail w.at_node("XTSE0020", n, "a static variable is private") }
+            if vis is .Abstract {
+                w.check_abstract(x, n)?
+                if w.xa(x, n, "select") is .Some(_) { fail w.at_node("XTSE0010", n, "an abstract component has no value") }
+            }
+            if kind == "attribute-set" {
+                // Declarations with one name add up, lowest precedence first.
+                let at = at
+                if w.pr.pkgs[p].comps.get_cloned(key) is .Some(old) && !old.used { at = w.pr.pkgs[p].own.get_cloned(key) ?? old.at }
+                w.pr.attsets[at].abst = vis is .Abstract
+                x.todo.push(Todo { kind: .AttSet, at, node: n, pkg: p, orig: NONE, key })
+                let c = Component { key, at, vis, home: p, prec: d.prec, node: n }
+                w.pr.pkgs[p].own.insert(key, at)
+                if over.get_cloned(key) is .Some(o) { c.at = o }
+                w.pr.pkgs[p].comps.insert(key, c)
+                return
+            }
+            let code = if kind == "function" { "XTSE0770" } else { "XTSE0630" }
+            let is_static = kind != "function" && w.yes(x, n, "static", false)?
+            if !is_static { x.todo.push(Todo { kind: key.kind, at, node: n, pkg: p, orig: NONE, key }) }
+            w.add_comp(p, Component { key, at, vis, home: p, prec: d.prec, node: n }, over, code, mut dups)
+        },
+        "mode" => w.declare_mode(mut x, d, p)?,
+        "key" => {
+            w.static_at(mut x, n)?
+            w.check_elem(mut x, n)?
+            let name = w.xname(n, w.xa(x, n, "name") ?? "", "XTSE0020")?
+            w.check_reserved(n, name)?
+            let k = w.pr.pkgs[p].keys.get_cloned(name) ?? NONE
+            let base = w.base_uri(n)
+            let coll: u32 = match w.xa(x, n, "collation") {
+                .Some(u) => w.coll_id(own(trim_ws(u)), base) catch { Err { .. } => { fail w.at_node("XTSE1210", n, "unknown collation ${show_short(u)}") } },
+                .None => x.c.sc.coll,
+            }
+            let comp = w.yes(x, n, "composite", false)?
+            if k == NONE {
+                w.pr.keys.push(Key { name, coll, composite: comp, v1: x.version < 2.0 })
+                k = (w.pr.keys.len() - 1).to_u32()
+                w.pr.pkgs[p].keys.insert(name, k)
+            } else {
+                if w.pr.keys[k].coll != coll { fail w.at_node("XTSE1220", n, "declarations of the key ${w.eqname(name)} use different collations") }
+                if w.pr.keys[k].composite != comp { fail w.at_node("XTSE1222", n, "declarations of the key ${w.eqname(name)} disagree about composite") }
+            }
+            x.todo.push(Todo { kind: .Mode, at: k, node: n, pkg: p, orig: NONE, key: CKey { kind: .Mode, name, n: 1 } })
+        },
+        "accumulator" => {
+            w.static_at(mut x, n)?
+            w.check_elem(mut x, n)?
+            let name = w.xname(n, w.xa(x, n, "name") ?? "", "XTSE0020")?
+            w.check_reserved(n, name)?
+            if w.pr.pkgs[p].accs.get_cloned(name) is .Some(a) && w.pr.accs[a].prec == d.prec { x.clash("accumulator $name", d.prec, p, w.at_node("XTSE3350", n, "the accumulator ${w.eqname(name)} is declared twice")) }
+            x.settles("accumulator $name", d.prec, p)
+            w.pr.accs.push(Accumulator { name, prec: d.prec })
+            let k = (w.pr.accs.len() - 1).to_u32()
+            w.pr.pkgs[p].accs.insert(name, k)
+            x.todo.push(Todo { kind: .Mode, at: k, node: n, pkg: p, orig: NONE, key: CKey { kind: .Mode, name, n: 2 } })
+        },
+        "output" => w.declare_output(mut x, d, p)?,
+        "character-map" => {
+            w.static_at(mut x, n)?
+            w.check_elem(mut x, n)?
+            let name = w.xname(n, w.xa(x, n, "name") ?? "", "XTSE0020")?
+            w.check_reserved(n, name)?
+            let key = CKey { kind: .Mode, name, n: 3 }
+            if w.pr.pkgs[p].own.get_cloned(key) is .Some(q) && q == d.prec { fail w.at_node("XTSE1580", n, "the character map ${w.eqname(name)} is declared twice") }
+            w.pr.pkgs[p].own.insert(key, d.prec)
+            let list: Vec<(u32, str)> = []
+            if w.xa(x, n, "use-character-maps") is .Some(u) {
+                for q in words(u) {
+                    let m = w.xname(n, q, "XTSE0020")?
+                    // Marked with a character that cannot be: looked up when everything is known.
+                    list.push((TOP + m, ""))
+                }
+            }
+            let c = w.first_child(n)
+            while c != NONE {
+                if w.nodes[c].kind is .Elem && !x.gone.contains(c) {
+                    w.check_elem(mut x, c)?
+                    let from = w.attr_or(x, c, "character", "")
+                    if char_count(from) != 1 { fail w.at_node("XTSE0020", c, "character must be one character") }
+                    let u: u32 = std.text.decode_char(from, 0).c
+                    list.push((u, w.attr_or(x, c, "string", "")))
+                }
+                c = w.next_sibling(c)
+            }
+            w.pr.pkgs[p].charmaps.insert(name, list)
+        },
+        "decimal-format" => w.declare_format(mut x, d, p)?,
+        "namespace-alias" => {
+            w.static_at(mut x, n)?
+            w.check_elem(mut x, n)?
+            let get: [str; 2] = ["stylesheet-prefix", "result-prefix"]
+            let us: Vec<u32> = []
+            let ps: Vec<u32> = []
+            for g in get {
+                let v: str = own(trim_ws(w.attr_or(x, n, g, "")))
+                let s = if v == "#default" { 0 } else { w.sym(v) }
+                let u = w.ns_get(w.nodes[n].nsm, s) ?? 0
+                if u == 0 && v != "#default" { fail w.at_node("XTSE0812", n, "the prefix $v is not declared") }
+                us.push(u)
+                ps.push(s)
+            }
+            for a in x.aliases { if a.pkg == p && a.from == us[0] && a.prec == d.prec && a.to != us[1] { fail w.at_node("XTSE0810", n, "one namespace has two aliases") } }
+            x.aliases = [a for a in x.aliases if !(a.pkg == p && a.from == us[0] && a.prec <= d.prec)]
+            x.aliases.push(Alias { from: us[0], to: us[1], pfx: ps[1], prec: d.prec, pkg: p })
+        },
+        "strip-space" | "preserve-space" => {
+            w.static_at(mut x, n)?
+            w.check_elem(mut x, n)?
+            for q in words(w.attr_or(x, n, "elements", "")) {
+                let (names, prio) = w.space_test(x, n, q)?
+                let rule = StripRule { names, strip: kind == "strip-space", prec: d.prec, prio, pos: d.pos }
+                for r in w.pr.pkgs[p].strips {
+                    if r.names == names && r.prec == d.prec && r.strip != rule.strip { fail w.at_node("XTSE0270", n, "$q is both stripped and preserved") }
+                }
+                w.pr.pkgs[p].strips.push(rule)
+            }
+        },
+        "global-context-item" => {
+            w.static_at(mut x, n)?
+            w.check_elem(mut x, n)?
+            let u: str = own(trim_ws(w.attr_or(x, n, "use", "optional")))
+            if !in_list(u, ["required", "optional", "absent"]) { fail w.at_node("XTSE0020", n, "a bad value for use") }
+            let ty = NONE
+            if w.xa(x, n, "as") is .Some(s) {
+                if u == "absent" { fail w.at_node("XTSE3089", n, "an absent context item has no type") }
+                ty = w.compile_type(mut x.c, s) catch { e => { fail w.with_place(e, n) } }
+                if w.stys[ty].occ != .One { fail w.at_node("XTSE0020", n, "the type of the context item is a single item") }
+            }
+            let r = w.root_of(n)
+            if x.gcis.contains(r) { fail w.at_node("XTSE3087", n, "a module declares the global context item twice") }
+            x.gcis.push(r)
+            if w.pr.pkgs[p].gci_use != "" && (w.pr.pkgs[p].gci_use != u || w.pr.pkgs[p].gci_type != ty) { fail w.at_node("XTSE3087", n, "two different declarations of the global context item") }
+            w.pr.pkgs[p].gci_use = u
+            w.pr.pkgs[p].gci_type = ty
+        },
+        "import-schema" => { fail w.at_node("XTSE1650", n, "this processor is not schema-aware") },
+        _ => { fail w.at_node("XTSE0010", n, "xsl:$kind is not allowed at the top level") },
+    }
+}
+
+/// An abstract component has nothing in it but parameters.
+fn World.check_abstract(w: World, x: Xc, n: u32) fails { Err } {
+    let c = w.first_child(n)
+    while c != NONE {
+        if w.nodes[c].kind is .Elem && !x.gone.contains(c) && !w.is_xsl(c, "param") && !w.is_xsl(c, "context-item") {
+            fail w.at_node("XTSE0010", n, "an abstract component has no content")
+        }
+        c = w.next_sibling(c)
+    }
+}
+
+/// `*`, `p:*`, `*:l`, `Q{u}*` or a name, with its priority times 100.
+fn World.space_test(mut w: World, x: Xc, n: u32, q: str) -> (NameTest, i64) fails { Err } {
+    if q == "*" { return (.Any, -50) }
+    if q.starts_with("*:") { return (.Local(w.sym(q[2..].clone())), -25) }
+    if q.ends_with(":*") {
+        let ps = w.sym(q[..q.len() - 2].clone())
+        let u = w.ns_get(w.nodes[n].nsm, ps) ?? { fail w.at_node("XTSE0280", n, "the prefix in $q is not declared") }
+        return (.InNs(u), -25)
+    }
+    if q.starts_with("Q{") && q.ends_with("}*") { return (.InNs(w.sym(collapse_ws(q[2..q.len() - 2]))), -25) }
+    let m = w.xname(n, q, "XTSE0020")?
+    if !q.contains(":") && !q.starts_with("Q{") {
+        let l = w.names[m].loc
+        m = w.name(x.c.sc.elem_ns, l)
+    }
+    (.Is(m), 0)
+}
+
+/// Puts a template's patterns into its modes.
+fn World.add_rules(mut w: World, mut x: Xc, n: u32, at: u32, p: u32, d: Decl, overriding: bool, mut alls: Vec<Todo>) needs { Outside } fails { Err } {
+    let modes: Vec<u32> = []
+    let all = false
+    let mode_text = w.xa(x, n, "mode")
+    if mode_text is .Some(m) {
+        let seen: Vec<str> = []
+        for t in words(m) {
+            if seen.contains(t) { fail w.at_node("XTSE0550", n, "the mode $t twice") }
+            seen.push(t.clone())
+            if t == "#all" { all = true } else {
+                let name = if t == "#default" { x.default_mode } else if t == "#unnamed" { NONE } else { w.xname(n, t, "XTSE0020") catch { Err { code, msg, .. } => { fail w.at_node(if code == "XTSE0280" { code } else { "XTSE0550" }, n, msg) } } }
+                modes.push(name)
+            }
+        }
+        if seen.len() == 0 { fail w.at_node("XTSE0550", n, "mode is empty") }
+        if all && seen.len() > 1 { fail w.at_node("XTSE0550", n, "#all with other modes") }
+    } else {
+        modes.push(x.default_mode)
+    }
+    let prio: Option<f64> = .None
+    if w.xa(x, n, "priority") is .Some(s) {
+        let v = BigDec.parse(trim_ws(s)) ?? { fail w.at_node("XTSE0530", n, "the priority ${show_short(s)} is not a number") }
+        prio = .Some(v.to_f64())
+    }
+    // Global variables may come later in the stylesheet, so the pattern is compiled with the bodies.
+    for m in modes {
+        if overriding && m == NONE { fail w.at_node("XTSE3440", n, "a template in xsl:override cannot be in the unnamed mode") }
+        if !overriding && m != NONE && w.pr.pkgs[p].comps.get_cloned(CKey { kind: .Mode, name: m }) is .Some(c) && c.used { fail w.at_node("XTSE3050", n, "the mode ${w.eqname(m)} comes from a used package") }
+        if w.pr.pkgs[p].declared_modes && !w.pr.pkgs[p].comps.contains(CKey { kind: .Mode, name: m }) {
+            // It may be declared further down.
+            alls.push(Todo { kind: .Mode, at: NONE, node: n, pkg: p, orig: m, key: CKey { kind: .Mode, name: m } })
+        }
+        x.rules.push(PendingRule { mode: m, all: false, node: n, tpl: at, prec: d.prec, lo: d.lo, pos: d.pos, prio, pkg: p, target: NONE })
+    }
+    if all {
+        if overriding { fail w.at_node("XTSE3440", n, "a template in xsl:override cannot be in all modes") }
+        x.rules.push(PendingRule { mode: NONE, all: true, node: n, tpl: at, prec: d.prec, lo: d.lo, pos: d.pos, prio, pkg: p, target: NONE })
+    }
+}
+
+fn World.declare_mode(mut w: World, mut x: Xc, d: Decl, p: u32) fails { Err } {
+    let n = d.node
+    w.static_at(mut x, n)?
+    w.check_elem(mut x, n)?
+    let name = NONE
+    if w.xa(x, n, "name") is .Some(s) { name = w.xname(n, s, "XTSE0020")? }
+    if name != NONE { w.check_reserved(n, name)? }
+    let vis = w.vis_of(x, n, .Private)?
+    if name == NONE && w.xa(x, n, "visibility") is .Some(_) && vis != .Private { fail w.at_node("XTSE0020", n, "the unnamed mode is private") }
+    if vis is .Abstract { fail w.at_node("XTSE0020", n, "a mode cannot be abstract") }
+    let key = CKey { kind: .Mode, name }
+    if name != NONE && w.pr.pkgs[p].comps.get_cloned(key) is .Some(c) && c.used { fail w.at_node("XTSE3050", n, "the mode ${w.eqname(name)} comes from a used package") }
+    let m = w.mode_of(p, name)
+    // What each attribute says counts at the highest precedence; contradictions there are errors.
+    for a in ["on-no-match", "on-multiple-match", "typed", "visibility", "use-accumulators", "streamable", "warning-on-no-match", "warning-on-multiple-match"] {
+        let v = w.xa(x, n, a) ?? continue
+        let t: str = own(trim_ws(v))
+        if a == "use-accumulators" {
+            // The order does not matter, and neither do the prefixes.
+            let list: Vec<str> = []
+            for q in words(t) { list.push(if q == "#all" { own(q) } else { w.eqname(w.xname(n, q, "XTSE0020")?) }) }
+            list.sort()
+            t = std.text.join(list, " ")
+        }
+        x.settles("mode $m $a", d.prec, p)
+        for q in x.mode_said {
+            if q.0 == m && q.1 == a && q.2 == d.prec && q.3 != t { x.clash("mode $m $a", d.prec, p, w.at_node("XTSE0545", n, "declarations of the mode ${if name == NONE { "#unnamed" } else { w.eqname(name) }} disagree about $a")) }
+        }
+        x.mode_said.push((m, own(a), d.prec, t.clone()))
+        match a {
+            "on-no-match" => {
+                w.pr.modes[m].no_match = match t {
+                    "deep-copy" => .DeepCopy,
+                    "shallow-copy" => .ShallowCopy,
+                    "deep-skip" => .DeepSkip,
+                    "shallow-skip" => .ShallowSkip,
+                    "text-only-copy" => .TextOnly,
+                    "fail" => .Fail,
+                    _ => { fail w.at_node("XTSE0020", n, "unknown value $t for on-no-match") },
+                }
+            },
+            "on-multiple-match" => {
+                if t != "use-last" && t != "fail" { fail w.at_node("XTSE0020", n, "unknown value $t for on-multiple-match") }
+                w.pr.modes[m].multi_fail = t == "fail"
+            },
+            "typed" => {
+                if !in_list(t, ["yes", "no", "true", "false", "1", "0", "strict", "lax", "unspecified"]) { fail w.at_node("XTSE0020", n, "unknown value $t for typed") }
+                w.pr.modes[m].typed = t
+            },
+            "streamable" => { let _ = w.yes(x, n, a, false)? },
+            "warning-on-no-match" => { w.pr.modes[m].warn_none = w.yes(x, n, a, false)? },
+            "warning-on-multiple-match" => { w.pr.modes[m].warn_multi = w.yes(x, n, a, false)? },
+            "use-accumulators" => x.mode_accs.push((m, n, t)),
+            _ => {},
+        }
+    }
+    w.pr.pkgs[p].comps.insert(key, Component { key, at: m, vis, home: p, prec: d.prec, node: n })
+}
+
+const OUTPUT_ATTS: [str; 24] = [
+    "method", "allow-duplicate-names", "build-tree", "byte-order-mark", "cdata-section-elements", "doctype-public", "doctype-system", "encoding",
+    "escape-uri-attributes", "html-version", "include-content-type", "indent", "item-separator", "json-node-output-method", "media-type",
+    "normalization-form", "omit-xml-declaration", "standalone", "suppress-indentation", "undeclare-prefixes", "version", "output-version",
+    "use-character-maps", "parameter-document",
+]
+
+fn World.declare_output(mut w: World, mut x: Xc, d: Decl, p: u32) needs { Outside } fails { Err } {
+    let n = d.node
+    w.static_at(mut x, n)?
+    w.check_elem(mut x, n)?
+    let name = NONE
+    if w.xa(x, n, "name") is .Some(s) { name = w.xname(n, s, "XTSE0020")? }
+    if name != NONE { w.check_reserved(n, name)? }
+    let o: OutProps = w.pr.pkgs[p].outputs.get_cloned(name) ?? OutProps {}
+    if w.xa(x, n, "parameter-document") is .Some(u) {
+        let base = w.base_uri(n)
+        let doc = w.load_sheet(resolve_uri(base, trim_ws(u)))?
+        w.params_from(mut o, doc)?
+    }
+    for a in OUTPUT_ATTS {
+        let v = w.xa(x, n, a) ?? continue
+        if a == "parameter-document" { continue }
+        if a == "use-character-maps" {
+            for q in words(v) {
+                let m = w.xname(n, q, "XTSE0020")?
+                o.map_names.push(m)
+                x.map_uses.push((m, n, p))
+            }
+            continue
+        }
+        let list = a == "cdata-section-elements" || a == "suppress-indentation"
+        if !list {
+            let same = false
+            x.settles("output $name $a", d.prec, p)
+            for q in o.said { if q.0 == a && q.1 == d.prec { if q.2 != v { x.clash("output $name $a", d.prec, p, w.at_node("XTSE1560", n, "two declarations disagree about $a")) } else { same = true } } }
+            if !same { o.said.push((own(a), d.prec, v.clone())) }
+        }
+        let e = x.c.sc.elem_ns
+        let m = if e == 0 { w.nodes[n].nsm } else { w.ns_with(w.nodes[n].nsm, 0, e) }
+        w.set_param(mut o, a, v, m, true, "XTSE0020") catch { Err { code, msg, .. } => { fail w.at_node(if code == "FORG0001" || code == "XPST0003" { "XTSE0020" } else if code == "FONS0004" { "XTSE0280" } else if a == "method" && code == "XTSE0020" { "XTSE1570" } else { code }, n, msg) } }
+    }
+    w.pr.pkgs[p].outputs.insert(name, o)
+}
+
+fn World.declare_format(mut w: World, mut x: Xc, d: Decl, p: u32) fails { Err } {
+    let n = d.node
+    w.static_at(mut x, n)?
+    w.check_elem(mut x, n)?
+    let name = NONE
+    if w.xa(x, n, "name") is .Some(s) { name = w.xname(n, s, "XTSE0020")? }
+    if name != NONE { w.check_reserved(n, name)? }
+    let k = w.formats.len()
+    for i in 0..w.formats.len() { if w.formats[i].name == name && w.formats[i].pkg == p { k = i } }
+    if k == w.formats.len() { w.formats.push(DecFormat { name, pkg: p }) }
+    for a in ["decimal-separator", "grouping-separator", "minus-sign", "percent", "per-mille", "zero-digit", "digit", "pattern-separator", "exponent-separator", "infinity", "NaN"] {
+        let v = w.xa(x, n, a) ?? continue
+        x.settles("format $name $a", d.prec, p)
+        for q in x.format_said {
+            if q.0 == name && q.1 == a && q.2 == d.prec && q.3 != v && q.4 == p { x.clash("format $name $a", d.prec, p, w.at_node("XTSE1290", n, "two declarations of a decimal format disagree about $a")) }
+        }
+        x.format_said.push((name, own(a), d.prec, v.clone(), p))
+        if a == "infinity" {
+            w.formats[k].infinity = v
+            continue
+        }
+        if a == "NaN" {
+            w.formats[k].nan = v
+            continue
+        }
+        if char_count(v) != 1 { fail w.at_node("XTSE0020", n, "$a must be one character") }
+        let c: u32 = std.text.decode_char(v, 0).c
+        match a {
+            "decimal-separator" => { w.formats[k].point = c },
+            "grouping-separator" => { w.formats[k].group = c },
+            "minus-sign" => { w.formats[k].minus = c },
+            "percent" => { w.formats[k].percent = c },
+            "per-mille" => { w.formats[k].per_mille = c },
+            "zero-digit" => {
+                if !(digit_value(c) is .Some(0)) { fail w.at_node("XTSE1295", n, "zero-digit must be a digit with the value 0") }
+                w.formats[k].zero = c
+            },
+            "digit" => { w.formats[k].digit = c },
+            "pattern-separator" => { w.formats[k].sep = c },
+            _ => { w.formats[k].exp = c },
+        }
+    }
+    x.format_nodes.push((k, n))
+}
+
+/// After all declarations: the characters of a decimal format must differ.
+fn World.check_formats(w: World, x: Xc) fails { Err } {
+    for q in x.format_nodes {
+        let f = w.formats[q.0].clone()
+        let cs: [u32; 9] = [f.point, f.group, f.percent, f.per_mille, f.digit, f.sep, f.exp, f.zero, NONE]
+        for i in 0u64..8 {
+            for j in i + 1..8 {
+                if cs[i] == cs[j] || cs[i] >= f.zero && cs[i] < f.zero + 10 && i != 7 { fail w.at_node("XTSE1300", q.1, "a character has two meanings in a decimal format") }
+            }
+        }
+    }
+}
+
+// ---- Packages -------------------------------------------------------------------------------------------------------
+
+/// Does a version fit a range such as `1.*`, `1.0 to 2.0`, `2.1+` or `*`?
+fn version_fits(v: str, range: str) -> bool {
+    for part in range.split(",") {
+        let r: str = own(trim_ws(part))
+        if r == "*" || r == "" { return true }
+        if r.ends_with(".*") {
+            let k: str = r[..r.len() - 2].clone()
+            if v == k || v.starts_with("$k.") || v.starts_with("$k-") { return true }
+        } else if r.ends_with("+") {
+            if !(cmp_versions(v, r[..r.len() - 1].clone()) is .Less) { return true }
+        } else if r.starts_with("to ") {
+            let hi: str = own(trim_ws(r[3..].clone()))
+            if !(cmp_versions(v, hi) is .Greater) || version_fits(v, hi) { return true }
+        } else if (try r.find(" to ")).ok() is .Some(i) {
+            let lo: str = own(trim_ws(r[..i].clone()))
+            let hi: str = own(trim_ws(r[i + 4..].clone()))
+            if !(cmp_versions(v, lo) is .Less) && (!(cmp_versions(v, hi) is .Greater) || version_fits(v, hi)) { return true }
+        } else if cmp_versions(v, r) is .Equal { return true }
+    }
+    false
+}
+
+/// The numbers of a version, and the name after its hyphen.
+fn cut_version(s: str) -> (str, str) {
+    match (try s.find("-")).ok() { .Some(i) => (own(s[..i]), own(s[i + 1..])), .None => (own(s), "") }
+}
+
+fn cmp_versions(a: str, b: str) -> Ordering {
+    let (x, p) = cut_version(a)
+    let (y, q) = cut_version(b)
+    let xs = x.split(".")
+    let ys = y.split(".")
+    for i in 0..std.num.max(xs.len(), ys.len()) {
+        let m: u64 = if i < xs.len() { std.num.parse_u64(xs[i]) ?? 0 } else { 0 }
+        let n: u64 = if i < ys.len() { std.num.parse_u64(ys[i]) ?? 0 } else { 0 }
+        if m != n { return m.cmp(n) }
+    }
+    // A name after a hyphen means "before the release".
+    if p == q { return .Equal }
+    if p == "" { return .Greater }
+    if q == "" { return .Less }
+    cmp_bytes(p, q)
+}
+
+/// Is this something that [[version_fits]] understands?
+fn good_range(s: str) -> bool {
+    for part in s.split(",") {
+        let r: str = own(trim_ws(part))
+        if r == "*" { continue }
+        let ends: Vec<str> = if r.starts_with("to ") { [own(trim_ws(r[3..]))] } else if (try r.find(" to ")).ok() is .Some(i) { [own(trim_ws(r[..i])), own(trim_ws(r[i + 4..]))] } else { [r] }
+        for e in ends {
+            let v: str = if e.ends_with(".*") { own(e[..e.len() - 2]) } else if e.ends_with("+") { own(e[..e.len() - 1]) } else { e.clone() }
+            if !good_version(v) { return false }
+        }
+    }
+    true
+}
+
+fn World.use_package(mut w: World, mut x: Xc, d: Decl, p: u32, over: Map<CKey, u32>) needs { Outside } fails { Err } {
+    let n = d.node
+    w.static_at(mut x, n)?
+    w.check_elem(mut x, n)?
+    let name: str = own(trim_ws(w.attr_or(x, n, "name", "")))
+    let range: str = own(trim_ws(w.attr_or(x, n, "package-version", "*")))
+    if !good_range(range) { fail w.at_node("XTSE0020", n, "${show_short(range)} is not a range of versions") }
+    // Names that cannot be right are wrong whatever the package has.
+    let q = w.first_child(n)
+    while q != NONE {
+        if w.is_xsl(q, "accept") && !x.gone.contains(q) {
+            for t in words(w.attr_or(x, q, "names", "")) { let _ = w.comp_token(x, q, t, CKey { kind: .Mode, name: 0 })? }
+        }
+        q = w.next_sibling(q)
+    }
+    let best: Option<u64> = .None
+    for i in 0..x.library.len() {
+        if x.library[i].name == name && version_fits(x.library[i].version, range) {
+            if best is .None || best is .Some(b) && cmp_versions(x.library[i].version, x.library[b].version) is .Greater { best = .Some(i) }
+        }
+    }
+    let k = best ?? { fail w.at_node("XTSE3000", n, "there is no package $name with version $range") }
+    let uri = x.library[k].uri.clone()
+    if x.open_pkgs.contains(uri) || w.pr.pkgs[p].name == name && name != "" { fail w.at_node("XTSE3005", n, "the package $name uses itself") }
+    // What is in xsl:override replaces components of the used package.
+    let mine: Map<CKey, u32> = Map.new()
+    let rules: Vec<(u32, u32)> = []
+    let nodes: Vec<(CKey, u32, u32, Vis)> = []
+    let c = w.first_child(n)
+    while c != NONE {
+        if w.is_xsl(c, "override") && !x.gone.contains(c) {
+            w.check_elem(mut x, c)?
+            let o = w.first_child(c)
+            while o != NONE {
+                if w.nodes[o].kind is .Elem && !x.gone.contains(o) {
+                    let (key, at) = w.allocate(mut x, o, p)?
+                    let vis = w.vis_of(x, o, .Private)?
+                    if key.name != NONE {
+                        if mine.contains(key) { fail w.at_node(if key.kind == .Template { "XTSE0660" } else if key.kind == .Function { "XTSE0770" } else { "XTSE0630" }, o, "${w.eqname(key.name)} is overridden twice") }
+                        mine.insert(key, over.get_cloned(key) ?? at)
+                        nodes.push((key, at, o, vis))
+                        x.over_at.insert(at, o)
+                    }
+                    if key.kind == .Template && w.xa(x, o, "match") is .Some(_) { rules.push((o, at)) }
+                    x.todo.push(Todo { kind: key.kind, at, node: o, pkg: p, orig: NONE, key })
+                }
+                o = w.next_sibling(o)
+            }
+        }
+        c = w.next_sibling(c)
+    }
+    // Overrides from further out reach through this package.
+    for e in over.keys() { if !mine.contains(e) { if over.get_cloned(e) is .Some(v) { mine.insert(e, v) } } }
+    let tag = "${uri}"
+    let sub = NONE
+    if mine.len() == 0 && rules.len() == 0 && x.shared.get_cloned(tag) is .Some(s) { sub = s } else {
+        x.open_pkgs.push(uri.clone())
+        let doc = w.load_sheet(uri) catch { Err { msg, .. } => { fail w.at_node("XTSE3000", n, msg) } }
+        let root = w.sheet_root(doc, uri)?
+        let hold = std.mem.replace(mut x.todo, [])
+        let keep_rules = std.mem.replace(mut x.rules, [])
+        let keep_statics = std.mem.replace(mut x.statics, Map.new())
+        sub = w.compile_package(mut x, root, uri, mine)?
+        x.statics = keep_statics
+        x.todo = hold
+        x.rules = keep_rules
+        x.pkg = p
+        x.open_pkgs.truncate(x.open_pkgs.len() - 1)
+        if mine.len() == 0 && rules.len() == 0 { x.shared.insert(tag, sub) }
+    }
+    w.static_at(mut x, n)?
+    // Check the overrides against what they replace.
+    for q in nodes {
+        let old = w.pr.pkgs[sub].comps.get_cloned(q.0) ?? { fail w.at_node("XTSE3058", q.2, "there is no ${w.eqname(q.0.name)} to override in $name") }
+        if old.vis is .Private | .Hidden | .Final { fail w.at_node("XTSE3060", q.2, "${w.eqname(q.0.name)} cannot be overridden") }
+        let orig = w.pr.pkgs[sub].own.get_cloned(q.0) ?? old.at
+        w.pr.pkgs[p].origs.insert(q.0, orig)
+        for i in 0..x.todo.len() { if x.todo[i].node == q.2 { x.todo[i].orig = orig } }
+        w.compatible(q.0, q.1, orig, q.2)?
+    }
+    // Bring its components in, as xsl:accept says.
+    let accepts: Vec<u32> = []
+    c = w.first_child(n)
+    while c != NONE {
+        if w.is_xsl(c, "accept") && !x.gone.contains(c) { accepts.push(c) }
+        c = w.next_sibling(c)
+    }
+    let hits: Map<(u32, u64), bool> = Map.new()
+    for old in w.pr.pkgs[sub].comps.values() {
+        let key = old.key
+        if key.name == NONE { continue }
+        let overridden: Option<(u32, Vis, u32)> = .None
+        for q in nodes { if q.0 == key { overridden = .Some((q.1, q.3, q.2)) } }
+        let vis: Vis = if old.vis is .Public | .Final { .Private } else { .Hidden }
+        // The most specific xsl:accept counts, and the last of those.
+        let rank: i64 = -1
+        for i in 0..accepts.len() {
+            let a = accepts[i]
+            if !w.kind_named(x, a, key.kind)? { continue }
+            let toks = words(w.attr_or(x, a, "names", ""))
+            for t in 0..toks.len() {
+                let r = w.comp_token(x, a, toks[t], key)?
+                if r < 0 { continue }
+                if old.vis is .Private | .Hidden {
+                    if r >= 2 { fail w.at_node("XTSE3040", a, "${w.eqname(key.name)} is private in the package") }
+                    continue
+                }
+                hits.insert((a, t), true)
+                if r >= rank {
+                    let v: str = own(trim_ws(w.attr_or(x, a, "visibility", "")))
+                    let to: Vis = match v {
+                        "public" => .Public,
+                        "private" => .Private,
+                        "final" => .Final,
+                        "abstract" => .Abstract,
+                        "hidden" => .Hidden,
+                        _ => { fail w.at_node("XTSE0020", a, "unknown visibility $v") },
+                    }
+                    let ok = match old.vis {
+                        .Public => !(to is .Abstract),
+                        .Final => to is .Private | .Final | .Hidden,
+                        .Abstract => to is .Abstract | .Hidden,
+                        _ => false,
+                    }
+                    if !ok {
+                        // A wildcard does not mean the ones that cannot.
+                        if r >= 2 { fail w.at_node("XTSE3040", a, "${w.eqname(key.name)} cannot become $v") }
+                        continue
+                    }
+                    if overridden is .Some(_) && r >= 2 { fail w.at_node("XTSE3051", a, "${w.eqname(key.name)} is both accepted and overridden") }
+                    vis = to
+                    rank = r
+                }
+            }
+        }
+        if old.vis is .Private | .Hidden { continue }
+        let at = old.at
+        let node = old.node
+        if overridden is .Some(o) {
+            vis = o.1
+            node = o.2
+        }
+        if w.pr.pkgs[p].comps.contains(key) && !(vis is .Hidden) {
+            fail w.at_node("XTSE3050", n, "two used packages both have ${w.eqname(key.name)}")
+        }
+        if vis is .Hidden {
+            // Remembered, so that what is overridden further out finds its way.
+            continue
+        }
+        w.pr.pkgs[p].comps.insert(key, Component { key, at, vis, home: old.home, prec: 0, used: true, node })
+        w.pr.pkgs[p].own.insert(key, at)
+        w.bind_comp(p, key, at)
+    }
+    // A name in xsl:accept that is not a wildcard must be there.
+    for a in accepts {
+        let toks = words(w.attr_or(x, a, "names", ""))
+        for t in 0..toks.len() {
+            if !toks[t].contains("*") && !hits.contains((a, t)) { fail w.at_node("XTSE3030", a, "there is no ${toks[t]} to accept") }
+            if toks[t].contains("*") { let _ = w.comp_token(x, a, toks[t], CKey { kind: .Mode, name: 0 })? }
+        }
+    }
+    // Rules that override a mode go before those of the used package.
+    for r in rules {
+        w.static_at(mut x, r.0)?
+        let before = x.rules.len()
+        let none: Vec<Todo> = []
+        w.add_rules(mut x, r.0, r.1, p, Decl { node: r.0, prec: (1000 - std.num.min(x.open_pkgs.len().to_u32(), 999)) * 1_000_000 + d.prec, lo: 0, pos: d.pos * 1000 + (r.0 - n) }, true, mut none)?
+        for i in before..x.rules.len() {
+            let m = x.rules[i].mode
+            let key = CKey { kind: .Mode, name: m }
+            let old = w.pr.pkgs[sub].comps.get_cloned(key) ?? { fail w.at_node("XTSE3440", r.0, "there is no mode ${w.eqname(m)} to add to in $name") }
+            if !(old.vis is .Public) { fail w.at_node("XTSE3060", r.0, "templates cannot be added to the mode ${w.eqname(m)}") }
+            x.rules[i].target = old.at
+        }
+    }
+}
+
+/// Does the `component` attribute cover this kind?
+fn World.kind_named(w: World, x: Xc, a: u32, k: CompKind) -> bool fails { Err } {
+    let v: str = own(trim_ws(w.attr_or(x, a, "component", "")))
+    match v {
+        "*" => true,
+        "template" => k == .Template,
+        "function" => k == .Function,
+        "variable" => k == .Variable,
+        "attribute-set" => k == .AttSet,
+        "mode" => k == .Mode,
+        _ => { fail w.at_node("XTSE0020", a, "unknown component kind ${show_short(v)}") },
+    }
+}
+
+/// How closely a token in `names` fits a component: -1 not at all, 0 for `*`, 1 for a namespace or local name, 2 for the name.
+fn World.comp_token(mut w: World, x: Xc, a: u32, t: str, key: CKey) -> i64 fails { Err } {
+    let comp: str = own(trim_ws(w.attr_or(x, a, "component", "")))
+    if t == "*" { return 0 }
+    if t == "#unnamed" { fail w.at_node("XTSE0020", a, "the unnamed mode is always private") }
+    if comp == "*" && !t.contains("*") { fail w.at_node(if w.is_xsl(a, "expose") { "XTSE3022" } else { "XTSE3032" }, a, "names must be a wildcard when component is *") }
+    if t.starts_with("*:") { return if w.symv(w.names[key.name].loc) == t[2..] { 1 } else { -1 } }
+    if t.ends_with(":*") {
+        let ps = w.sym(t[..t.len() - 2].clone())
+        let u = w.ns_get(w.nodes[a].nsm, ps) ?? { fail w.at_node("XTSE0280", a, "the prefix in $t is not declared") }
+        return if w.names[key.name].ns == u { 1 } else { -1 }
+    }
+    if t.starts_with("Q{") && t.ends_with("}*") { return if w.uri(key.name) == t[2..t.len() - 2] { 1 } else { -1 } }
+    let name: str = t.clone()
+    let arity: Option<u32> = .None
+    if (try t.find("#")).ok() is .Some(i) {
+        name = t[..i].clone()
+        // Only functions have an arity.
+        if key.kind != .Function { return -1 }
+        arity = .Some((std.num.parse_u64(t[i + 1..].clone()) ?? { fail w.at_node("XTSE0020", a, "$t is not a function") }).to_u32())
+    }
+    // A function is named with its arity, so without one it is not there.
+    if key.kind == .Function && arity is .None { return -1 }
+    let n = w.xname(a, name, "XTSE0020")?
+    if n != key.name { return -1 }
+    if arity is .Some(k) && k != key.n { return -1 }
+    2
+}
+
+/// `xsl:expose`: changes the visibility of a package's own components.
+fn World.expose_all(mut w: World, mut x: Xc, decls: Vec<Decl>, p: u32) needs { Outside } fails { Err } {
+    let list: Vec<u32> = [d.node for d in decls if w.is_xsl(d.node, "expose")]
+    if list.len() == 0 { return }
+    let hits: Map<(u32, u64), bool> = Map.new()
+    for a in list {
+        w.static_at(mut x, a)?
+        w.check_elem(mut x, a)?
+    }
+    for c in w.pr.pkgs[p].comps.values() {
+        if c.key.name == NONE { continue }
+        let rank: i64 = -1
+        let vis = c.vis
+        for a in list {
+            if !w.kind_named(x, a, c.key.kind)? { continue }
+            let toks = words(w.attr_or(x, a, "names", ""))
+            for t in 0..toks.len() {
+                let r = w.comp_token(x, a, toks[t], c.key)?
+                if r < 0 { continue }
+                hits.insert((a, t), true)
+                if r < rank { continue }
+                rank = r
+                let v: str = own(trim_ws(w.attr_or(x, a, "visibility", "")))
+                let to: Vis = match v {
+                    "public" => .Public,
+                    "private" => .Private,
+                    "final" => .Final,
+                    "abstract" => .Abstract,
+                    _ => { fail w.at_node("XTSE0020", a, "unknown visibility $v") },
+                }
+                // A visibility in the declaration itself limits what expose can do.
+                let said = c.node != NONE && w.xa(x, c.node, "visibility") is .Some(_)
+                if to is .Abstract && !(c.vis is .Abstract) {
+                    if r >= 2 && said { fail w.at_node("XTSE3010", a, "${w.eqname(c.key.name)} is not abstract") }
+                    fail w.at_node("XTSE3025", a, "only an abstract component can be exposed as abstract")
+                }
+                if said || c.used {
+                    let ok = match c.vis {
+                        .Public => true,
+                        .Final => to is .Private | .Final,
+                        .Private => to is .Private,
+                        .Abstract => to is .Abstract,
+                        .Hidden => false,
+                    }
+                    if !ok {
+                        if r >= 2 { fail w.at_node("XTSE3010", a, "${w.eqname(c.key.name)} cannot be exposed as $v") }
+                        continue
+                    }
+                }
+                vis = to
+            }
+        }
+        if vis != c.vis || c.implicit && rank >= 0 {
+            let d = c
+            d.implicit = false
+            d.vis = vis
+            w.pr.pkgs[p].comps.insert(c.key, d)
+        }
+    }
+    for a in list {
+        let toks = words(w.attr_or(x, a, "names", ""))
+        for t in 0..toks.len() {
+            if !toks[t].contains("*") && !hits.contains((a, t)) { fail w.at_node("XTSE3020", a, "there is no ${toks[t]} to expose") }
+            let _ = w.comp_token(x, a, toks[t], CKey { kind: .Mode, name: 0 })?
+        }
+    }
+}
+
+/// An override must have the same interface as what it replaces.
+fn World.compatible(mut w: World, key: CKey, at: u32, orig: u32, n: u32) fails { Err } {
+    let bad = w.at_node("XTSE3070", n, "${w.eqname(key.name)} does not fit what it overrides")
+    match key.kind {
+        .Function => {
+            let f = w.fns[at].params
+            let g = w.fns[orig].params
+            for i in 0..key.n { if w.kids[f + i] != w.kids[g + i] { fail bad } }
+            if w.fns[at].ret != w.fns[orig].ret || w.fns[at].once != w.fns[orig].once { fail bad }
+        },
+        .Variable => { if w.globals[at].ty != w.globals[orig].ty { fail bad } },
+        .Template => {
+            let f = w.pr.tpls[at].params.clone()
+            let g = w.pr.tpls[orig].params.clone()
+            for q in g {
+                let found = q.tunnel
+                for r in f { if r.name == q.name { found = r.tunnel == q.tunnel && r.required == q.required && r.ty == q.ty } }
+                if !found { fail bad }
+            }
+            for r in f {
+                let known = r.tunnel || !r.required
+                for q in g { if r.name == q.name { known = true } }
+                if !known { fail bad }
+            }
+            if w.pr.tpls[at].ret != w.pr.tpls[orig].ret { fail bad }
+            let a = w.pr.tpls[at].cx_type
+            let b = w.pr.tpls[orig].cx_type
+            if a != b || w.pr.tpls[at].cx_use != w.pr.tpls[orig].cx_use { fail bad }
+        },
+        _ => {},
+    }
+}

@@ -1,0 +1,308 @@
+namespace salt
+
+// The document type declaration: entities, default attributes, ID types, element-only content. Nothing is validated.
+
+/// From just after `<!DOCTYPE`. The answer is where the declaration ends.
+priv fn doctype(mut w: World, mut x: Xml, s: str, from: u64) -> u64 needs { Outside } fails { Err } {
+    let b: [u8] = s
+    let i = skip_ws(b, from)
+    let e = name_end(s, i)
+    if i == from || e == i { fail bad(x, s, from, "a malformed DOCTYPE") }
+    let (sys, _, j) = external_id(x, s, skip_ws(b, e))?
+    j = skip_ws(b, j)
+    if j < b.len() && b[j] == '[' {
+        j = subset(mut w, mut x, s, j + 1, false, x.opts.base.clone())?
+        if j >= b.len() || b[j] != ']' { fail bad(x, s, from, "the DTD has no ]") }
+        j = skip_ws(b, j + 1)
+    }
+    if j >= b.len() || b[j] != '>' { fail bad(x, s, from, "the DOCTYPE has no >") }
+    if sys != "" && x.opts.external {
+        let uri = resolve_uri(x.opts.base, sys)
+        let text = decode_xml(Outside.fetch(uri)?)?
+        external(mut w, mut x, text, uri)?
+    }
+    j + 1
+}
+
+/// Reads a whole external subset or parameter entity.
+priv fn external(mut w: World, mut x: Xml, text: str, base: str) needs { Outside } fails { Err } {
+    let start: u64 = if text.starts_with("<?xml") { ((try text.find("?>")).ok() ?? 0) + 2 } else { 0 }
+    x.depth += 1
+    if x.depth > 40 { fail bad(x, text, 0, "a parameter entity contains itself") }
+    let end = subset(mut w, mut x, text, start, true, base.clone())?
+    if end < text.len() { fail bad(x, text, end, "unexpected text in the DTD") }
+    x.depth -= 1
+}
+
+/// `SYSTEM "x"` or `PUBLIC "p" "x"`: the system identifier, the public one, and where they end.
+priv fn external_id(x: Xml, s: str, i: u64) -> (str, str, u64) fails { Err } {
+    let b: [u8] = s
+    let j = i
+    let pubid: str = ""
+    if starts(b, i, "SYSTEM") {
+        j = i + 6
+    } else if starts(b, i, "PUBLIC") {
+        let (p, e) = quoted(x, s, skip_ws(b, i + 6))?
+        pubid = collapse_ws(p)
+        j = e
+        let k = skip_ws(b, j)
+        // A notation may have no system identifier.
+        if k >= b.len() || b[k] != '"' && b[k] != '\'' { return ("", pubid, j) }
+    } else {
+        return ("", "", i)
+    }
+    let (sys, e) = quoted(x, s, skip_ws(b, j))?
+    (sys, pubid, e)
+}
+
+priv fn quoted(x: Xml, s: str, i: u64) -> (str, u64) fails { Err } {
+    let b: [u8] = s
+    if i >= b.len() || b[i] != '"' && b[i] != '\'' { fail bad(x, s, i, "a quoted string is missing") }
+    let j = i + 1
+    while j < b.len() && b[j] != b[i] { j += 1 }
+    if j >= b.len() { fail bad(x, s, i, "a quoted string has no end") }
+    (s[i + 1..j].clone(), j + 1)
+}
+
+/// Declarations up to a `]` or the end.
+priv fn subset(mut w: World, mut x: Xml, s: str, from: u64, ext: bool, move base: str) -> u64 needs { Outside } fails { Err } {
+    let b: [u8] = s
+    let i = from
+    while true {
+        i = skip_ws(b, i)
+        if i >= b.len() || b[i] == ']' { break }
+        if b[i] == '%' {
+            let e = name_end(s, i + 1)
+            if e >= b.len() || b[e] != ';' { fail bad(x, s, i, "a malformed parameter entity reference") }
+            let (text, uri) = param(mut x, s[i + 1..e].clone(), base)?
+            external(mut w, mut x, text, uri)?
+            i = e + 1
+        } else if starts(b, i, "<!--") {
+            let e = (try s.find_from("-->", i + 4)).ok() ?? { fail bad(x, s, i, "a comment has no end") }
+            if s[i + 4..e].contains("--") { fail bad(x, s, i, "-- inside a comment") }
+            i = e + 3
+        } else if starts(b, i, "<?") {
+            let e = (try s.find_from("?>", i + 2)).ok() ?? { fail bad(x, s, i, "a processing instruction has no end") }
+            i = e + 2
+        } else if ext && starts(b, i, "<![") {
+            i = conditional(mut w, mut x, s, i, base)?
+        } else if starts(b, i, "<!") {
+            let j = i + 2
+            let q: u8 = 0
+            while j < b.len() && (q != 0 || b[j] != '>') {
+                if q == 0 && (b[j] == '"' || b[j] == '\'') { q = b[j] } else if q == b[j] { q = 0 }
+                j += 1
+            }
+            if j >= b.len() { fail bad(x, s, i, "a declaration has no end") }
+            let decl: str = s[i + 2..j].clone()
+            if ext { decl = expand(mut x, decl, base, false)? }
+            declaration(mut x, decl, base)?
+            i = j + 1
+        } else {
+            fail bad(x, s, i, "unexpected text in the DTD")
+        }
+    }
+    i
+}
+
+priv fn conditional(mut w: World, mut x: Xml, s: str, i: u64, base: str) -> u64 needs { Outside } fails { Err } {
+    let b: [u8] = s
+    let open = (try s.find_from("[", i + 3)).ok() ?? { fail bad(x, s, i, "a malformed conditional section") }
+    let word: str = trim_ws(expand(mut x, s[i + 3..open].clone(), base, false)?).to_owned()
+    let depth: u64 = 1
+    let j = open + 1
+    while j < b.len() {
+        if starts(b, j, "<![") {
+            depth += 1
+            j += 3
+        } else if starts(b, j, "]]>") {
+            depth -= 1
+            if depth == 0 { break }
+            j += 3
+        } else {
+            j += 1
+        }
+    }
+    if j >= b.len() { fail bad(x, s, i, "a conditional section has no end") }
+    if word == "INCLUDE" {
+        let inner: str = s[open + 1..j].clone()
+        let _ = subset(mut w, mut x, inner, 0, true, base.clone())?
+    } else if word != "IGNORE" {
+        fail bad(x, s, i, "a malformed conditional section")
+    }
+    j + 3
+}
+
+/// The text of a parameter entity, and the base URI for what is in it.
+priv fn param(mut x: Xml, name: str, base: str) -> (str, str) needs { Outside } fails { Err } {
+    let en: Entity = x.params.get_cloned(name) ?? { fail bad(x, "", 0, "the parameter entity $name is not declared") }
+    if en.external && !x.opts.external { return ("", en.uri.clone()) }
+    if en.external && en.text == "" {
+        en.text = decode_xml(Outside.fetch(en.uri)?)?
+        x.grown += en.text.len()
+        let r = (en.text.clone(), en.uri.clone())
+        x.params.insert(name.clone(), en)
+        return r
+    }
+    x.grown += en.text.len()
+    if x.grown > 100_000_000 { fail bad(x, "", 0, "entities grow too big") }
+    (en.text.clone(), if en.external { en.uri.clone() } else { base.clone() })
+}
+
+/// Replaces parameter entity references. Inside an entity's value they get no spaces around them.
+priv fn expand(mut x: Xml, s: str, base: str, tight: bool) -> str needs { Outside } fails { Err } {
+    if !s.contains("%") { return s.clone() }
+    let out = std.bytes.Bytes.new()
+    let b: [u8] = s
+    let i: u64 = 0
+    let q: u8 = 0
+    while i < b.len() {
+        if b[i] == '%' {
+            let e = name_end(s, i + 1)
+            if e > i + 1 && e < b.len() && b[e] == ';' {
+                let (text, _) = param(mut x, s[i + 1..e].clone(), base)?
+                x.depth += 1
+                if x.depth > 40 { fail bad(x, s, 0, "a parameter entity contains itself") }
+                let t = expand(mut x, text, base, tight)?
+                x.depth -= 1
+                if tight || q != 0 { out.push_str(t) } else { out.push_str(" $t ") }
+                i = e + 1
+                continue
+            }
+        }
+        if q == 0 && (b[i] == '"' || b[i] == '\'') { q = b[i] } else if q == b[i] { q = 0 }
+        out.push_byte(b[i])
+        i += 1
+    }
+    out.to_str() ?? ""
+}
+
+priv fn declaration(mut x: Xml, d: str, base: str) needs { Outside } fails { Err } {
+    let b: [u8] = d
+    if d.starts_with("ENTITY") {
+        let i = skip_ws(b, 6)
+        let is_param = false
+        if i < b.len() && b[i] == '%' {
+            is_param = true
+            i = skip_ws(b, i + 1)
+        }
+        let e = name_end(d, i)
+        if e == i || i == 6 { fail bad(x, d, 0, "an entity needs a name") }
+        let name: str = d[i..e].clone()
+        let j = skip_ws(b, e)
+        let en = Entity {}
+        if j < b.len() && (b[j] == '"' || b[j] == '\'') {
+            let (v, _) = quoted(x, d, j)?
+            en.text = entity_value(mut x, v, base)?
+        } else {
+            let (sys, pubid, k) = external_id(x, d, j)?
+            if sys == "" { fail bad(x, d, 0, "the entity $name has no value") }
+            en.external = true
+            en.uri = resolve_uri(base, sys)
+            let n = skip_ws(b, k)
+            if starts(b, n, "NDATA") {
+                en.unparsed = true
+                x.unparsed.push(Unparsed { name: name.clone(), sys: en.uri.clone(), pubid })
+            } else if n < b.len() {
+                fail bad(x, d, 0, "a malformed declaration of $name")
+            }
+        }
+        // The first declaration counts.
+        if is_param {
+            if !x.params.contains(name) { x.params.insert(name, en) }
+        } else if !x.ents.contains(name) {
+            x.ents.insert(name, en)
+        }
+    } else if d.starts_with("ATTLIST") {
+        attlist(mut x, d)?
+    } else if d.starts_with("ELEMENT") {
+        let i = skip_ws(b, 7)
+        let e = name_end(d, i)
+        let model: view str = trim_ws(d[e..])
+        if e == i || model == "" { fail bad(x, d, 0, "a malformed element declaration") }
+        if model.starts_with("(") && !model.contains("#PCDATA") { let _ = x.elem_only.insert(d[i..e].clone()) }
+    } else if !d.starts_with("NOTATION") {
+        fail bad(x, d, 0, "an unknown declaration")
+    }
+}
+
+/// Character references are replaced when an entity is declared; general ones when it is used.
+priv fn entity_value(mut x: Xml, v: str, base: str) -> str needs { Outside } fails { Err } {
+    let v = expand(mut x, v, base, true)?
+    if !v.contains("&#") { return v }
+    let out: str = ""
+    let b: [u8] = v
+    let i: u64 = 0
+    let from: u64 = 0
+    while i < b.len() {
+        if b[i] == '&' && i + 1 < b.len() && b[i + 1] == '#' {
+            out.push(v[from..i])
+            let (c, e) = char_ref(x, v, i)?
+            out.push_scalar(c)
+            i = e
+            from = e
+        } else {
+            i += 1
+        }
+    }
+    out.push(v[from..])
+    out
+}
+
+priv fn attlist(mut x: Xml, d: str) fails { Err } {
+    let b: [u8] = d
+    let i = skip_ws(b, 7)
+    let e = name_end(d, i)
+    let elem: str = d[i..e].clone()
+    if e == i { fail bad(x, d, 0, "a malformed attribute declaration") }
+    let j = skip_ws(b, e)
+    while j < b.len() {
+        let ne = name_end(d, j)
+        if ne == j { fail bad(x, d, 0, "a malformed attribute declaration for $elem") }
+        let name: str = d[j..ne].clone()
+        j = skip_ws(b, ne)
+        let ty: AttType = .Token
+        if j < b.len() && b[j] == '(' {
+            while j < b.len() && b[j] != ')' { j += 1 }
+            j += 1
+        } else {
+            let te = name_end(d, j)
+            match d[j..te] {
+                "CDATA" => { ty = .Cdata },
+                "ID" => { ty = .Id },
+                "IDREF" | "IDREFS" => { ty = .Idref },
+                "NMTOKEN" | "NMTOKENS" | "ENTITY" | "ENTITIES" | "NOTATION" => {},
+                _ => { fail bad(x, d, 0, "a malformed attribute declaration for $elem") },
+            }
+            j = skip_ws(b, te)
+            if j < b.len() && b[j] == '(' {
+                while j < b.len() && b[j] != ')' { j += 1 }
+                j += 1
+            }
+        }
+        j = skip_ws(b, j)
+        let value: Option<str> = .None
+        if starts(b, j, "#REQUIRED") {
+            j += 9
+        } else if starts(b, j, "#IMPLIED") {
+            j += 8
+        } else {
+            if starts(b, j, "#FIXED") { j = skip_ws(b, j + 6) }
+            let (v, k) = quoted(x, d, j)?
+            let out = std.bytes.Bytes.new()
+            att_value(mut x, v, mut out, 0)?
+            let t = out.to_str() ?? ""
+            value = .Some(if ty is .Cdata { t } else { collapse_ws(t) })
+            j = k
+        }
+        let known = false
+        for a in x.atts {
+            if a.elem == elem && a.name == name { known = true }
+        }
+        if !known {
+            let _ = x.has_atts.insert(elem.clone())
+            x.atts.push(AttDef { elem: elem.clone(), name, ty, value })
+        }
+        j = skip_ws(b, j)
+    }
+}

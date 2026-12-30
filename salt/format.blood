@@ -1,0 +1,949 @@
+namespace salt
+
+// format-number(), format-integer(), format-date() and the numbering of xsl:number. The rules, and many of the choices
+// where the specification leaves one, are those of Saxon's FormatNumber, FormatInteger, FormatDate and Numberer_en.
+
+// ---- Numbers in words and letters -----------------------------------------------------------------------------------
+
+const UNITS: [str; 20] = [
+    "Zero", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten", "Eleven", "Twelve", "Thirteen",
+    "Fourteen", "Fifteen", "Sixteen", "Seventeen", "Eighteen", "Nineteen",
+]
+const TENS: [str; 10] = ["", "Ten", "Twenty", "Thirty", "Forty", "Fifty", "Sixty", "Seventy", "Eighty", "Ninety"]
+const UNITS_TH: [str; 20] = [
+    "Zeroth", "First", "Second", "Third", "Fourth", "Fifth", "Sixth", "Seventh", "Eighth", "Ninth", "Tenth", "Eleventh",
+    "Twelfth", "Thirteenth", "Fourteenth", "Fifteenth", "Sixteenth", "Seventeenth", "Eighteenth", "Nineteenth",
+]
+const TENS_TH: [str; 10] = [
+    "", "Tenth", "Twentieth", "Thirtieth", "Fortieth", "Fiftieth", "Sixtieth", "Seventieth", "Eightieth", "Ninetieth",
+]
+
+/// A number in English words, with capitals.
+pub fn in_words(n: i64, ordinal: bool) -> str {
+    let scales: [i64; 3] = [1_000_000_000, 1_000_000, 1_000]
+    let names: [str; 3] = ["Billion", "Million", "Thousand"]
+    for i in 0..scales.len() {
+        if n >= scales[i] {
+            let rem = n % scales[i]
+            let head = "${in_words(n / scales[i], false)} ${names[i]}"
+            if rem == 0 { return if ordinal { "${head}th" } else { head } }
+            return "$head${if rem < 100 { " and " } else { " " }}${in_words(rem, ordinal)}"
+        }
+    }
+    if n >= 100 {
+        let head = "${in_words(n / 100, false)} Hundred"
+        if n % 100 == 0 { return if ordinal { "${head}th" } else { head } }
+        return "$head and ${in_words(n % 100, ordinal)}"
+    }
+    if n < 20 { return if ordinal { UNITS_TH[n.to_u64()].clone() } else { UNITS[n.to_u64()].clone() } }
+    let t = (n / 10).to_u64()
+    let u = (n % 10).to_u64()
+    if u == 0 { return if ordinal { TENS_TH[t].clone() } else { TENS[t].clone() } }
+    "${TENS[t]}-${if ordinal { UNITS_TH[u] } else { UNITS[u] }}"
+}
+
+fn ordinal_suffix(n: i64) -> str {
+    if n % 100 / 10 == 1 { return "th" }
+    match n % 10 { 1 => "st", 2 => "nd", 3 => "rd", _ => "th" }
+}
+
+pub fn roman(n: i64) -> str {
+    if n <= 0 || n > 9999 { return "$n" }
+    let vals: [i64; 13] = [1000, 900, 500, 400, 100, 90, 50, 40, 10, 9, 5, 4, 1]
+    let marks: [str; 13] = ["m", "cm", "d", "cd", "c", "xc", "l", "xl", "x", "ix", "v", "iv", "i"]
+    let n = n
+    let out: str = ""
+    for i in 0..vals.len() {
+        while n >= vals[i] {
+            out.push(marks[i])
+            n -= vals[i]
+        }
+    }
+    out
+}
+
+fn in_letters(n: i64, letters: str) -> str {
+    if n <= 0 { return "$n" }
+    let cs: Vec<u32> = []
+    for c in letters.chars() {
+        let u: u32 = c
+        cs.push(u)
+    }
+    let k = cs.len().to_i64()
+    let ds: Vec<u32> = []
+    let n = n
+    while n > 0 {
+        ds.push(cs[((n - 1) % k).to_u64()])
+        n = (n - 1) / k
+    }
+    ds.reverse()
+    let out: str = ""
+    for d in ds { out.push_scalar(d) }
+    out
+}
+
+fn letter_span(from: u32) -> str {
+    let out: str = ""
+    let c = from
+    while c < 0x1100 {
+        let g = category(c)
+        if !(g <= 4 || g == 8) { break }
+        out.push_scalar(c)
+        c += 1
+    }
+    out
+}
+
+/// Digits of a family, at least `width` of them.
+fn in_digits(n: i64, zero: u32, width: u64) -> str {
+    let s = "$n"
+    let out: str = ""
+    for _ in s.len()..std.num.max(width, s.len()) { out.push_scalar(zero) }
+    let b: [u8] = s
+    for c in b { out.push_scalar(zero + (c - '0').to_u32()) }
+    out
+}
+
+/// Runs of numbered characters: the first, how many there are, and the one for zero (or 0).
+const RUNS: [(u32, i64, u32); 14] = [
+    (0x2460, 20, 0x24EA), (0x2474, 20, 0), (0x2488, 20, 0x1F100), (0x2776, 10, 0x24FF), (0x2780, 10, 0x1F10B), (0x24F5, 10, 0),
+    (0x278A, 10, 0x1F10C), (0x3220, 10, 0), (0x3280, 10, 0), (0x10107, 10, 0), (0x10E60, 10, 0), (0x11052, 10, 0), (0x1D360, 9, 0),
+    (0x1F102, 9, 0x1F101),
+]
+
+const GREEK_UPPER: str = "ΑΒΓΔΕΖΗΘΙΚΛΜΝΞΟΠΡ\u{3A2}ΣΤΥΦΧΨΩ"
+const GREEK_LOWER: str = "αβγδεζηθικλμνξοπρςστυφχψω"
+const CYRILLIC_UPPER: str = "АБВГДЕЖЗИКЛМНОПРССУФХЦЧШЩЫЭЮЯ"
+const CYRILLIC_LOWER: str = "абвгдежзиклмнопрссуфхцчшщыэюя"
+const HEBREW: str = "אבגדהוזחטיכלמנסעפצקרשת"
+const HIRAGANA_A: str = "あいうえおかきくけこさしすせそたちつてとなにぬねのはひふへほまみむめもやゆよらりるれろわをん"
+const KATAKANA_A: str = "アイウエオカキクケコサシスセソタチツテトナニヌネノハヒフヘホマミムメモヤユヨラリルレロワヲン"
+const HIRAGANA_I: str = "いろはにほへとちりぬるをわかよたれそつねならむうゐのおくやまけふこえてあさきゆめみしゑひもせす"
+const KATAKANA_I: str = "イロハニホヘトチリヌルヲワカヨタレソツネナラムウヰノオクヤマケフコエテアサキユメミシヱヒモセス"
+const HAN: str = "〇一二三四五六七八九"
+
+fn japanese(n: i64) -> str {
+    let cs: Vec<u32> = []
+    for c in HAN.chars() {
+        let u: u32 = c
+        cs.push(u)
+    }
+    let out: str = ""
+    if n == 0 {
+        out.push_scalar(cs[0])
+        return out
+    }
+    if n > 9999 { return "$n" }
+    let units: [(i64, u32); 3] = [(1000, 0x5343), (100, 0x767E), (10, 0x5341)]
+    let n = n
+    for u in units {
+        let d = n / u.0
+        if d > 0 {
+            if d > 1 { out.push_scalar(cs[d.to_u64()]) }
+            out.push_scalar(u.1)
+        }
+        n %= u.0
+    }
+    if n > 0 { out.push_scalar(cs[n.to_u64()]) }
+    out
+}
+
+/// How separators go between the digits of a number.
+pub struct Grouping {
+    /// The digits, `#` and zeros without separators.
+    pub plain: str
+    /// Counted from the right.
+    at: Vec<u64> = []
+    marks: Vec<u32> = []
+    regular: bool = false
+    pub zero: u32 = 48
+    /// The digits that must be there.
+    pub min: u64 = 0
+}
+
+fn pic_err(msg: str) -> Err { err("FODF1310", "the picture is wrong: $msg") }
+
+/// Reads a decimal digit pattern such as `#,##0`.
+pub fn read_grouping(pic: str) -> Grouping fails { Err } {
+    let cs: Vec<u32> = []
+    for c in pic.chars() {
+        let u: u32 = c
+        cs.push(u)
+    }
+    let g = Grouping { plain: "" }
+    let zero = NONE
+    let digits: u64 = 0
+    let seen_hash = false
+    let n = cs.len()
+    for k in 0..n {
+        let i = n - 1 - k
+        let c = cs[i]
+        if digit_value(c) is .Some(d) {
+            if seen_hash { fail pic_err("# must come before the digits") }
+            if zero == NONE { zero = c - d } else if zero != c - d { fail pic_err("digits of different families") }
+            digits += 1
+            g.min += 1
+        } else if c == '#' {
+            seen_hash = true
+            digits += 1
+        } else {
+            let t = category(c)
+            if t <= 4 || t == 9 || t == 10 { fail pic_err("letters among digits") }
+            if i == n - 1 { fail pic_err("a separator at the end") }
+            if i == 0 { fail pic_err("a separator at the start") }
+            if g.at.contains(digits) { fail pic_err("two separators together") }
+            g.at.push(digits)
+            g.marks.push(c)
+        }
+    }
+    if g.min == 0 { fail pic_err("no digit that must be there") }
+    g.zero = zero
+    for c in cs {
+        if c == '#' || digit_value(c) is .Some(_) { g.plain.push_scalar(c) }
+    }
+    if g.at.len() > 0 {
+        let first = g.at[0]
+        g.regular = true
+        for i in 0..g.at.len() {
+            if g.at[i] != first * (i + 1) || g.marks[i] != g.marks[0] { g.regular = false }
+        }
+        if digits - g.at[g.at.len() - 1] > first { g.regular = false }
+    }
+    g
+}
+
+/// Puts separators into a string of digits.
+pub fn Grouping.apply(g: Grouping, s: str) -> str {
+    if g.at.len() == 0 { return s.clone() }
+    let cs: Vec<u32> = []
+    for c in s.chars() {
+        let u: u32 = c
+        cs.push(u)
+    }
+    let out: str = ""
+    let n = cs.len()
+    for i in 0..n {
+        let right = n - i
+        if i > 0 {
+            if g.regular {
+                if right % g.at[0] == 0 { out.push_scalar(g.marks[0]) }
+            } else {
+                for j in 0..g.at.len() {
+                    if g.at[j] == right { out.push_scalar(g.marks[j]) }
+                }
+            }
+        }
+        out.push_scalar(cs[i])
+    }
+    out
+}
+
+/// Formats a whole number that is not negative with one format token: `1`, `001`, `a`, `I`, `Ww` and so on.
+pub fn format_token(n: i64, token: str, ordinal: bool, alphabetic: bool, grouping: Option<Grouping>) -> str {
+    if token == "" { return "$n" }
+    let first: u32 = std.text.decode_char(token, 0).c
+    let len = char_count(token)
+    match first {
+        'A' => { if len == 1 { return if n == 0 { "0" } else { in_letters(n, "ABCDEFGHIJKLMNOPQRSTUVWXYZ") } } },
+        'a' => { if len == 1 { return if n == 0 { "0" } else { in_letters(n, "abcdefghijklmnopqrstuvwxyz") } } },
+        'w' | 'W' => {
+            let s = in_words(n, ordinal)
+            if token == "w" { return std.text.lower(s) }
+            if token == "W" { return std.text.upper(s) }
+            if token == "Ww" { return s }
+        },
+        'i' => { if len == 1 { return if n == 0 { "0" } else if alphabetic { in_letters(n, letter_span('i')) } else { roman(n) } } },
+        'I' => { if len == 1 { return if n == 0 { "0" } else if alphabetic { in_letters(n, letter_span('I')) } else { std.text.upper(roman(n)) } } },
+        0x391 => { return if n == 0 { "0" } else { in_letters(n, GREEK_UPPER.replace("\u{3A2}", "")) } },
+        0x3B1 => { return if n == 0 { "0" } else { in_letters(n, GREEK_LOWER) } },
+        0x410 => { return if n == 0 { "0" } else { in_letters(n, CYRILLIC_UPPER) } },
+        0x430 => { return if n == 0 { "0" } else { in_letters(n, CYRILLIC_LOWER) } },
+        0x5D0 => { return if n == 0 { "0" } else { in_letters(n, HEBREW) } },
+        0x3042 => { return if n == 0 { "0" } else { in_letters(n, HIRAGANA_A) } },
+        0x30A2 => { return if n == 0 { "0" } else { in_letters(n, KATAKANA_A) } },
+        0x3044 => { return if n == 0 { "0" } else { in_letters(n, HIRAGANA_I) } },
+        0x30A4 => { return if n == 0 { "0" } else { in_letters(n, KATAKANA_I) } },
+        0x4E00 => { return japanese(n) },
+        _ => {},
+    }
+    for r in RUNS {
+        if r.0 == first {
+            if n == 0 && r.2 != 0 {
+                let s: str = ""
+                s.push_scalar(r.2)
+                return s
+            }
+            if first == 0x2460 && n > 20 && n <= 50 {
+                let s: str = ""
+                s.push_scalar(if n <= 35 { 0x3251 + n.to_u32() - 21 } else { 0x32B1 + n.to_u32() - 36 })
+                return s
+            }
+            if first == 0x2776 && n > 10 && n <= 20 {
+                let s: str = ""
+                s.push_scalar(0x24EB + n.to_u32() - 11)
+                return s
+            }
+            if n == 0 || n > r.1 { return "$n" }
+            let s: str = ""
+            s.push_scalar(first + n.to_u32() - 1)
+            return s
+        }
+    }
+    if digit_value(first) is .Some(_) || grouping is .Some(_) {
+        if grouping is .Some(g) {
+            let s = g.apply(in_digits(n, g.zero, g.min))
+            return if ordinal { "$s${ordinal_suffix(n)}" } else { s }
+        }
+        let z: u32 = first - (digit_value(first) ?? 0)
+        let s = in_digits(n, z, len)
+        return if ordinal { "$s${ordinal_suffix(n)}" } else { s }
+    }
+    if first < 0x1100 && category(first) <= 4 && n > 0 { return in_letters(n, letter_span(first)) }
+    let s = "$n"
+    if ordinal { "$s${ordinal_suffix(n)}" } else { s }
+}
+
+/// `fn:format-integer`.
+pub fn World.format_integer(w: World, x: Item, pic: str) -> str fails { Err } {
+    if pic == "" { fail pic_err("it is empty") }
+    let token: str = pic.clone()
+    let modifier: str = ""
+    let semi: Option<u64> = .None
+    let b: [u8] = pic
+    for i in 0..b.len() {
+        if b[i] == ';' { semi = .Some(i) }
+    }
+    if semi is .Some(i) {
+        token = pic[..i].clone()
+        modifier = pic[i + 1..].clone()
+        if token == "" { fail pic_err("nothing before the ;") }
+        let m: str = modifier.clone()
+        if m.starts_with("c") || m.starts_with("o") {
+            m = m[1..].clone()
+            if m.starts_with("(") {
+                let e = (try m.find(")")).ok() ?? { fail pic_err("a ) is missing in the modifier") }
+                m = m[e + 1..].clone()
+            }
+        }
+        if m != "" && m != "a" && m != "t" { fail pic_err("an unknown modifier") }
+    }
+    let has_digit = false
+    for c in token.chars() {
+        if digit_value(c) is .Some(_) { has_digit = true }
+    }
+    let grouping: Option<Grouping> = .None
+    if has_digit { grouping = .Some(read_grouping(token)?) } else if token.contains("#") { token = "1" }
+    let ordinal = modifier.starts_with("o")
+    let alphabetic = modifier.ends_with("a")
+    let neg = w.num_cmp(x, int(0)) is .Some(.Less)
+    let s: str = match x {
+        .Int { v, .. } => if v == std.i64.MIN { "9223372036854775808" } else { format_token(if neg { -v } else { v }, token, ordinal, alphabetic, grouping) },
+        _ => {
+            // Beyond 64 bits only digits make sense.
+            let digits = w.big_of(x).abs().to_str()
+            if grouping is .Some(g) {
+                let out: str = ""
+                let d: [u8] = digits
+                for c in d { out.push_scalar(g.zero + (c - '0').to_u32()) }
+                g.apply(out)
+            } else { digits }
+        },
+    }
+    if neg { "-$s" } else { s }
+}
+
+// ---- format-number --------------------------------------------------------------------------------------------------
+
+/// A decimal format: `xsl:decimal-format`.
+pub struct DecFormat {
+    pub name: u32 = NONE
+    pub pkg: u32 = 0
+    pub point: u32 = 46
+    pub group: u32 = 44
+    pub infinity: str = "Infinity"
+    pub minus: u32 = 45
+    pub nan: str = "NaN"
+    pub percent: u32 = 37
+    pub per_mille: u32 = 0x2030
+    pub zero: u32 = 48
+    pub digit: u32 = 35
+    pub sep: u32 = 59
+    pub exp: u32 = 101
+}
+
+struct SubPic {
+    prefix: str = ""
+    suffix: str = ""
+    min_int: u64 = 0
+    max_int: u64 = 0
+    min_frac: u64 = 0
+    max_frac: u64 = 0
+    min_exp: u64 = 0
+    scale: u64 = 0
+    percent: bool = false
+    mille: bool = false
+    /// Separators in the whole part from the right, and in the fraction from the left.
+    int_at: Vec<u64> = []
+    regular: bool = false
+    frac_at: Vec<u64> = []
+}
+
+fn read_subpic(cs: Vec<u32>, f: DecFormat) -> SubPic fails { Err } {
+    let p = SubPic {}
+    let phase: u64 = 0
+    let point = false
+    let exps: u64 = 0
+    let ints: Vec<u64> = []
+    let is_digit: Vec<bool> = [c == f.digit || c >= f.zero && c < f.zero + 10 for c in cs]
+    if !is_digit.contains(true) { fail pic_err("no digit") }
+    for c in cs {
+        if c == f.percent || c == f.per_mille {
+            if p.percent || p.mille { fail pic_err("two percent signs") }
+            if c == f.percent { p.percent = true } else { p.mille = true }
+            if phase == 0 { p.prefix.push_scalar(c) } else {
+                if exps > 0 { fail pic_err("a percent sign and an exponent") }
+                phase = 6
+                p.suffix.push_scalar(c)
+            }
+        } else if c == f.digit {
+            match phase {
+                0 | 1 => {
+                    phase = 1
+                    p.max_int += 1
+                },
+                3 | 4 => {
+                    phase = 4
+                    p.max_frac += 1
+                },
+                _ => { fail pic_err("a # in the wrong place") },
+            }
+        } else if c >= f.zero && c < f.zero + 10 {
+            match phase {
+                0 | 1 | 2 => {
+                    phase = 2
+                    p.min_int += 1
+                    p.max_int += 1
+                },
+                3 => {
+                    p.min_frac += 1
+                    p.max_frac += 1
+                },
+                5 => { p.min_exp += 1 },
+                _ => { fail pic_err("a digit in the wrong place") },
+            }
+        } else if c == f.point {
+            if point { fail pic_err("two decimal points") }
+            if phase > 2 { fail pic_err("a decimal point in the wrong place") }
+            phase = 3
+            point = true
+        } else if c == f.group {
+            match phase {
+                0 | 1 | 2 => {
+                    if ints.contains(p.max_int) { fail pic_err("two separators together") }
+                    ints.push(p.max_int)
+                },
+                3 | 4 => {
+                    if p.max_frac == 0 { fail pic_err("a separator beside the decimal point") }
+                    if p.frac_at.contains(p.max_frac) { fail pic_err("two separators together") }
+                    p.frac_at.push(p.max_frac)
+                },
+                _ => { fail pic_err("a separator in the wrong place") },
+            }
+        } else if c == f.exp && phase > 0 {
+            if phase < 5 {
+                phase = 5
+                exps += 1
+            } else {
+                phase = 6
+                p.suffix.push_scalar(c)
+            }
+        } else if phase == 0 {
+            p.prefix.push_scalar(c)
+        } else {
+            if p.min_exp == 0 && exps > 0 && phase == 5 { p.suffix.push_scalar(f.exp) }
+            phase = 6
+            p.suffix.push_scalar(c)
+        }
+    }
+    if p.max_int == 0 && p.max_frac == 0 { fail pic_err("no digit before the exponent") }
+    p.scale = p.min_int
+    if p.min_int == 0 && p.max_frac == 0 {
+        if p.min_exp != 0 {
+            p.min_frac = 1
+            p.max_frac = 1
+        } else {
+            p.min_int = 1
+        }
+    }
+    if p.min_exp != 0 && p.min_int == 0 && p.max_int != 0 { p.min_int = 1 }
+    if p.min_int == 0 && p.min_frac == 0 { p.min_frac = 1 }
+    for i in 0..ints.len() { p.int_at.push(p.max_int - ints[ints.len() - 1 - i]) }
+    if p.int_at.len() > 0 {
+        let first = p.int_at[0]
+        if first == 0 { fail pic_err("a separator at the end of the whole part") }
+        p.regular = true
+        if p.int_at.len() == 1 { p.regular = first * 2 >= p.max_int } else {
+            for i in 0..p.int_at.len() {
+                if p.int_at[i] != first * (i + 1) { p.regular = false }
+            }
+            if p.max_int - p.int_at[p.int_at.len() - 1] > first { p.regular = false }
+        }
+    }
+    p
+}
+
+/// A double as the decimal its shortest text says.
+fn short_dec(d: f64) -> BigDec {
+    let s: str = ""
+    s.push_f64_shortest(d.abs())
+    let (digits, exp) = shortest(s)
+    let m = std.bigint.BigInt.parse(digits) ?? std.bigint.BigInt.zero()
+    let n = digits.len().to_i64() - exp
+    if n >= 0 { BigDec { m, s: n.to_u32() } } else { BigDec { m: std.bigint.BigInt.mul(m, pow10((-n).to_u32())), s: 0 } }
+}
+
+/// `fn:format-number`.
+pub fn World.format_number(w: World, x: Item, pic: str, f: DecFormat) -> str fails { Err } {
+    if pic == "" { fail pic_err("it is empty") }
+    let parts: Vec<Vec<u32>> = [[]]
+    for c in pic.chars() {
+        let u: u32 = c
+        if u == f.sep { parts.push([]) } else {
+            let k = parts.len() - 1
+            parts[k].push(u)
+        }
+    }
+    if parts.len() > 2 { fail pic_err("more than two parts") }
+    let pos = read_subpic(parts[0], f)?
+    let neg_pic: Option<SubPic> = if parts.len() == 2 { .Some(read_subpic(parts[1], f)?) } else { .None }
+    let d = w.to_dbl(x)
+    let floaty = num_kind(x) is .Dbl | .Flt
+    if floaty && d.is_nan() { return f.nan.clone() }
+    let neg = if floaty { d < 0.0 || d == 0.0 && d.to_bits() >> 63 == 1 } else { w.num_cmp(x, int(0)) is .Some(.Less) }
+    let sign: str = ""
+    let p: SubPic = pos.clone()
+    if neg {
+        if neg_pic is .Some(q) { p = q.clone() } else { sign.push_scalar(f.minus) }
+    }
+    if floaty && d.is_infinite() { return "$sign${p.prefix}${f.infinity}${p.suffix}" }
+    let v: BigDec = match x {
+        .Dbl(y) => short_dec(y),
+        .Flt(y) => BigDec.parse(plain_flt(y.abs())) ?? BigDec.of(0, 0),
+        _ => {
+            let y = w.dec_of(x)
+            BigDec { m: y.m.abs(), s: y.s }
+        },
+    }
+    if floaty && (p.percent || p.mille) && (d * (if p.percent { 100.0 } else { 1000.0 })).is_infinite() { return "$sign${p.prefix}${f.infinity}${p.suffix}" }
+    if p.percent { v = v.mul(BigDec.of(100, 0)) }
+    if p.mille { v = v.mul(BigDec.of(1000, 0)) }
+    let exp: i64 = 0
+    if p.min_exp > 0 && !v.is_zero() {
+        // Move the point so that the whole part has as many digits as the picture asks for.
+        v = BigDec.trimmed(move v)
+        exp = v.m.to_str().len().to_i64() - v.s.to_i64() - p.scale.to_i64()
+        let s = v.s.to_i64() + exp
+        v = if s >= 0 { BigDec { m: v.m.clone(), s: s.to_u32() } } else { BigDec { m: std.bigint.BigInt.mul(v.m, pow10((-s).to_u32())), s: 0 } }
+    }
+    v = v.round(p.max_frac.to_i64(), .HalfEven)
+    let text = v.to_str()
+    let whole: str = text.clone()
+    let frac: str = ""
+    if (try text.find(".")).ok() is .Some(i) {
+        whole = text[..i].clone()
+        frac = text[i + 1..].clone()
+    }
+    while frac.len() > p.min_frac && frac.ends_with("0") { frac = frac[..frac.len() - 1].clone() }
+    while frac.len() < p.min_frac { frac.push("0") }
+    if p.min_int == 0 && whole == "0" { whole = "" }
+    while whole.len() < p.min_int { whole = "0$whole" }
+    let out: str = ""
+    out.push(sign)
+    out.push(p.prefix)
+    let b: [u8] = whole
+    for i in 0..b.len() {
+        let right = b.len() - i
+        if i > 0 && p.int_at.len() > 0 {
+            if if p.regular { right % p.int_at[0] == 0 } else { p.int_at.contains(right) } { out.push_scalar(f.group) }
+        }
+        out.push_scalar(f.zero + (b[i] - '0').to_u32())
+    }
+    if frac != "" {
+        out.push_scalar(f.point)
+        let c: [u8] = frac
+        for i in 0..c.len() {
+            if p.frac_at.contains(i) { out.push_scalar(f.group) }
+            out.push_scalar(f.zero + (c[i] - '0').to_u32())
+        }
+    }
+    if p.min_exp > 0 {
+        out.push_scalar(f.exp)
+        if exp < 0 { out.push_scalar(f.minus) }
+        out.push(in_digits(if exp < 0 { -exp } else { exp }, f.zero, p.min_exp))
+    }
+    out.push(p.suffix)
+    out
+}
+
+/// A float in plain digits.
+fn plain_flt(x: f32) -> str {
+    let s: str = ""
+    s.push_f32_shortest(x)
+    let (d, e) = shortest(s)
+    if d == "" { return "0" }
+    sci_or_plain(false, d, e, true)
+}
+
+// ---- Dates ----------------------------------------------------------------------------------------------------------
+
+const MONTHS: [str; 12] = [
+    "January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December",
+]
+const DAYS: [str; 7] = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+const DAYS_SHORT: [str; 7] = ["Mon", "Tues", "Weds", "Thurs", "Fri", "Sat", "Sun"]
+const DAYS_UNIQUE: [u64; 7] = [1, 2, 1, 2, 1, 2, 2]
+
+fn date_err(msg: str) -> Err { err("FOFD1340", "the date picture is wrong: $msg") }
+
+/// `,min-max` as two numbers; `*` or nothing means no limit.
+fn widths(s: str) -> (i64, i64) fails { Err } {
+    if s == "" { return (-1, -1) }
+    let body: str = s[1..].clone()
+    let lo: str = body.clone()
+    let hi: str = "*"
+    if (try body.find("-")).ok() is .Some(i) {
+        lo = body[..i].clone()
+        hi = body[i + 1..].clone()
+        if hi == "" { fail date_err("a width is missing") }
+    }
+    let a: i64 = if lo == "*" { 1 } else { std.num.parse_i64(lo) ?? { fail date_err("the width $lo") } }
+    let b: i64 = if hi == "*" { std.i32.MAX.to_i64() } else { std.num.parse_i64(hi) ?? { fail date_err("the width $hi") } }
+    if a < 1 || b < a { fail date_err("the widths $body") }
+    (a, b)
+}
+
+fn cut(s: str, max: i64) -> str { if s.len().to_i64() > max { s[..max.to_u64()].clone() } else { s.clone() } }
+
+fn padded(s: str, min: i64) -> str {
+    let s: str = s.clone()
+    while s.len().to_i64() < min { s.push(" ") }
+    s
+}
+
+fn reversed(s: str) -> str {
+    let cs: Vec<u32> = []
+    for c in s.chars() {
+        let u: u32 = c
+        cs.push(u)
+    }
+    cs.reverse()
+    let out: str = ""
+    for c in cs { out.push_scalar(c) }
+    out
+}
+
+/// One component as a number, name or fraction. `f` is what follows its letter.
+fn date_number(comp: u8, value: i64, f: str, defaulted: bool) -> str fails { Err } {
+    let value = value
+    let wide: str = ""
+    let primary: str = f.clone()
+    let comma: Option<u64> = .None
+    let fb: [u8] = f
+    for i in 0..fb.len() {
+        if fb[i] == ',' { comma = .Some(i) }
+    }
+    if comma is .Some(i) {
+        wide = f[i..].clone()
+        primary = f[..i].clone()
+    }
+    let ordinal = false
+    if primary.len() > 1 && primary.ends_with("o") {
+        ordinal = true
+        primary = primary[..primary.len() - 1].clone()
+    } else if primary.len() > 1 && primary.ends_with("t") {
+        primary = primary[..primary.len() - 1].clone()
+    }
+    let all_digits = primary != ""
+    let some_digits = false
+    let hashes_or_digits = primary != ""
+    let count: i64 = 0
+    for c in primary.chars() {
+        count += 1
+        if digit_value(c) is .Some(_) { some_digits = true } else {
+            all_digits = false
+            if c != '#' { hashes_or_digits = false }
+        }
+    }
+    let no_max: i64 = std.i32.MAX.to_i64()
+    let min: i64 = 1
+    let max = no_max
+    if all_digits && count > 1 {
+        min = count
+        max = count
+    }
+    if comp == 'Y' {
+        min = 0
+        max = 0
+        if wide != "" { max = widths(wide)?.1 } else if some_digits {
+            for c in primary.chars() {
+                if c == '#' { max += 1 } else if digit_value(c) is .Some(_) {
+                    min += 1
+                    max += 1
+                }
+            }
+        }
+        if max <= 1 { max = no_max }
+        if max < 4 || max < no_max && value > 9999 { value = value % pow10_small(std.num.min(max, 18).to_u32()) }
+    }
+    if primary == "I" || primary == "i" {
+        let lo = widths(wide)?.0
+        return padded(format_token(value, primary, ordinal, false, .None), lo)
+    }
+    if wide != "" {
+        let r = widths(wide)?
+        min = std.num.max(min, r.0)
+        max = if max == no_max { r.1 } else { std.num.max(max, r.1) }
+        if defaulted && primary.ends_with("1") && min != primary.len().to_i64() {
+            primary = ""
+            for _ in 1..min { primary.push("0") }
+            primary.push("1")
+        }
+    }
+    if comp == 'P' {
+        if primary != "N" && primary != "n" && primary != "Nn" { primary = "n" }
+        if max == no_max { max = 4 }
+    } else if comp == 'Y' {
+        if max < no_max { value = value % pow10_small(std.num.min(max, 18).to_u32()) }
+    } else if comp == 'f' {
+        if !some_digits { return date_number(comp, value, "1", defaulted)? }
+        if !hashes_or_digits {
+            // Separators: format the digits backwards as a whole number.
+            let digits = pad(value, 6)
+            let back = std.num.parse_i64(reversed(digits)) ?? 0
+            let r = reversed(date_number('s', back, reversed(primary), false)?)
+            let out: str = ""
+            let n: i64 = 0
+            for c in r.chars() {
+                if n < max { out.push_scalar(c) }
+                n += 1
+            }
+            return out
+        }
+        let first_hash = (try primary.find("#")).ok()
+        if first_hash is .Some(i) {
+            let rest: str = primary[i..].clone()
+            if i == 0 || rest.replace("#", "") != "" { fail date_err("fractional seconds $primary") }
+        }
+        let s: str = if value == 0 { "0" } else { cut(pad(value, 6), max) }
+        while s.len().to_i64() < min { s.push("0") }
+        while s.len().to_i64() > min && s.ends_with("0") { s = s[..s.len() - 1].clone() }
+        let c: u32 = std.text.decode_char(primary, 0).c
+        let z = c - (digit_value(c) ?? 0)
+        let out: str = ""
+        let b: [u8] = s
+        for d in b { out.push_scalar(z + (d - '0').to_u32()) }
+        return out
+    }
+    if primary == "N" || primary == "n" || primary == "Nn" {
+        let s: str = match comp {
+            'M' => padded(cut(MONTHS[value.to_u64() - 1], std.num.max(max, 3)), min),
+            'F' => {
+                let d = value.to_u64() - 1
+                let hi = std.num.max(max, 2)
+                let t: str = DAYS[d].clone()
+                if t.len().to_i64() > hi { t = cut(DAYS_SHORT[d], hi) }
+                t = padded(t, min)
+                if min == 1 && max == 2 { t = t[..DAYS_UNIQUE[d]].clone() }
+                t
+            },
+            'P' => {
+                let pm = value >= 720
+                if max == 1 { if pm { "P" } else { "A" } } else if max <= 3 { if pm { "Pm" } else { "Am" } } else if pm { "P.M." } else { "A.M." }
+            },
+            _ => "",
+        }
+        if comp == 'M' || comp == 'F' || comp == 'P' {
+            return if primary == "N" { std.text.upper(s) } else if primary == "n" { std.text.lower(s) } else { s }
+        }
+        primary = "1"
+        some_digits = true
+    }
+    let grouping: Option<Grouping> = .None
+    if some_digits {
+        grouping = .Some(read_grouping(primary) catch { Err { msg, .. } => { fail err("FOFD1340", msg) } })
+    } else if primary.contains("#") {
+        fail date_err("# without a digit")
+    }
+    let s = format_token(value, primary, ordinal, false, grouping)
+    let n = char_count(s).to_i64()
+    if n < min && some_digits {
+        let z: u32 = if grouping is .Some(g) { g.zero } else { 48 }
+        let front: str = ""
+        for _ in n..min { front.push_scalar(z) }
+        return "$front$s"
+    }
+    s
+}
+
+fn zone_text(tz: i16, comp: u8, f: str) -> str fails { Err } {
+    let f: str = f.clone()
+    let wide: str = ""
+    if (try f.find(",")).ok() is .Some(i) {
+        wide = f[i..].clone()
+        f = f[..i].clone()
+    }
+    if tz == NO_TZ { return if f == "Z" { "J" } else { "" } }
+    if f == "" && wide != "" {
+        let (min, max) = widths(wide)?
+        f = if min <= 1 { if max >= 4 { "0:00" } else { "0" } } else if min <= 4 { if max >= 5 { "00:00" } else { "00" } } else { "00:00" }
+    }
+    if f == "" { f = "00:00" }
+    if f.ends_with("t") {
+        if tz == 0 { return "Z" }
+        f = f[..f.len() - 1].clone()
+    }
+    let digits: u64 = 0
+    let seps: u64 = 0
+    let sep: u32 = ':'
+    let zero = NONE
+    for c in f.chars() {
+        if digit_value(c) is .Some(d) {
+            digits += 1
+            let u: u32 = c
+            if zero == NONE { zero = u - d }
+        } else {
+            seps += 1
+            let u: u32 = c
+            sep = u
+        }
+    }
+    let a: i64 = if tz < 0 { -tz.to_i64() } else { tz.to_i64() }
+    let h = a / 60
+    let m = a % 60
+    if digits == 0 {
+        if f == "Z" && m == 0 && h <= 12 {
+            let letters: [u8] = "YXWVUTSRQPONZABCDEFGHIKLM"
+            let k = (if tz < 0 { -h } else { h }) + 12
+            let out: str = ""
+            out.push_byte(letters[k.to_u64()])
+            return out
+        }
+        return zone_text(tz, 'Z', "00:00")?
+    }
+    let out: str = if comp == 'z' { "GMT" } else { "" }
+    out.push(if tz < 0 { "-" } else { "+" })
+    let minutes = m != 0 || digits >= 3 || seps > 0
+    let with_sep = m != 0 && digits <= 2 || seps > 0 && (m != 0 || digits >= 3)
+    let hour_digits = if digits <= 2 { digits } else { digits - 2 }
+    if h > 9 || hour_digits >= 2 { out.push_scalar(zero + (h / 10).to_u32()) }
+    out.push_scalar(zero + (h % 10).to_u32())
+    if with_sep { out.push_scalar(sep) }
+    if minutes {
+        out.push_scalar(zero + (m / 10).to_u32())
+        out.push_scalar(zero + (m % 10).to_u32())
+    }
+    out
+}
+
+/// The ISO week of a date. Weeks start on Monday, and week 1 has the year's first Thursday.
+pub fn iso_week(s: i64) -> i64 {
+    let c = civil(s, 0)
+    let days = floor_div(s, DAY)
+    let thursday = days - (weekday(s) - 1) + 3
+    let y = civil(thursday * DAY, 0).y
+    let _ = c
+    (thursday - days_of(y, 1, 1)) / 7 + 1
+}
+
+/// The week of the month: week 1 has its first Thursday, and days before it belong to the month before.
+fn week_in_month(s: i64) -> i64 {
+    let c = civil(s, 0)
+    let first = weekday(days_of(c.y, c.m, 1) * DAY)
+    if first > 4 && first + c.d <= 8 { return week_in_month((days_of(c.y, c.m, 1) - 1) * DAY) }
+    let extra: i64 = if first < 5 { 1 } else { 0 }
+    (c.d + first - 2) / 7 + extra
+}
+
+/// `fn:format-dateTime` and the other two. `part` is 0 for date and time, 1 for a date, 2 for a time.
+pub fn format_dt(s: i64, ns: u32, tz: i16, part: u32, pic: str, lang: str, calendar: str) -> str fails { Err } {
+    let out: str = ""
+    if calendar != "" {
+        let c = trim_ws(calendar)
+        let name: str = c.to_owned()
+        if name.starts_with("Q{}") { name = name[3..].clone() }
+        if name.starts_with("Q{") || !is_ncname(name) { if !name.contains(":") && !name.starts_with("Q{") { fail err("FOFD1340", "the calendar ${show_short(name)} is not a name") } }
+        let known: [str; 26] = [
+            "AD", "AH", "AME", "AM", "AP", "AS", "BE", "CB", "CE", "CL", "CS", "EE", "FE", "ISO", "JE", "KE", "KY", "ME", "MS",
+            "NS", "OS", "RS", "SE", "SH", "SS", "TE",
+        ]
+        if name != "AD" && name != "ISO" {
+            let ok = name.contains(":") || name.starts_with("Q{") || name == "VE" || name == "VS"
+            for k in known { if name == k { ok = true } }
+            if name.starts_with(":") || name.ends_with(":") { ok = false }
+            if !ok { fail err("FOFD1340", "unknown calendar $name") }
+            out.push("[Calendar: AD]")
+        }
+    }
+    if lang != "" && !lang.starts_with("en") { out.push("[Language: en]") }
+    let c = civil(s, ns)
+    let b: [u8] = pic
+    let i: u64 = 0
+    while i < b.len() {
+        if b[i] == ']' {
+            if i + 1 >= b.len() || b[i + 1] != ']' { fail date_err("a ] on its own") }
+            out.push("]")
+            i += 2
+            continue
+        }
+        if b[i] != '[' {
+            let from = i
+            while i < b.len() && b[i] != '[' && b[i] != ']' { i += 1 }
+            out.push(pic[from..i])
+            continue
+        }
+        if i + 1 < b.len() && b[i + 1] == '[' {
+            out.push("[")
+            i += 2
+            continue
+        }
+        let close = (try pic.find_from("]", i)).ok() ?? { fail date_err("a [ has no ]") }
+        let spec: str = ""
+        for x in pic[i + 1..close].chars() {
+            if !(x == 32 || x == 9 || x == 10 || x == 13) { spec.push_scalar(x) }
+        }
+        i = close + 1
+        if spec == "" { fail date_err("an empty component") }
+        let sb: [u8] = spec
+        let comp = sb[0]
+        if comp >= 128 { fail date_err("an unknown component $spec") }
+        let f: str = spec[1..].clone()
+        let defaulted = f == "" || f.starts_with(",")
+        if defaulted {
+            let d: str = match comp { 'F' => "Nn", 'P' => "n", 'C' | 'E' => "N", 'm' | 's' => "01", 'z' | 'Z' => "", _ => "1" }
+            f = "$d$f"
+        }
+        let is_date = comp == 'Y' || comp == 'M' || comp == 'D' || comp == 'd' || comp == 'W' || comp == 'w' || comp == 'F' || comp == 'E'
+        let is_time = comp == 'H' || comp == 'h' || comp == 'm' || comp == 's' || comp == 'f' || comp == 'P'
+        if is_date && part == 2 || is_time && part == 1 { fail err("FOFD1350", "the picture asks for a component that the value does not have: $spec") }
+        match comp {
+            'Y' => out.push(date_number(comp, if c.y < 0 { -c.y } else { c.y }, f, defaulted)?),
+            'M' => out.push(date_number(comp, c.m, f, defaulted)?),
+            'D' => out.push(date_number(comp, c.d, f, defaulted)?),
+            'd' => out.push(date_number(comp, days_of(c.y, c.m, c.d) - days_of(c.y, 1, 1) + 1, f, defaulted)?),
+            'W' => out.push(date_number(comp, iso_week(s), f, defaulted)?),
+            'w' => out.push(date_number(comp, week_in_month(s), f, defaulted)?),
+            'F' => out.push(date_number(comp, weekday(s), f, defaulted)?),
+            'H' => out.push(date_number(comp, c.h, f, defaulted)?),
+            'h' => out.push(date_number(comp, if c.h % 12 == 0 { 12 } else { c.h % 12 }, f, defaulted)?),
+            'm' => out.push(date_number(comp, c.mi, f, defaulted)?),
+            's' => out.push(date_number(comp, c.s, f, defaulted)?),
+            'f' => out.push(date_number(comp, (c.ns / 1000).to_i64(), f, defaulted)?),
+            'P' => out.push(date_number(comp, c.h * 60 + c.mi, f, defaulted)?),
+            'z' | 'Z' => out.push(zone_text(tz, comp, f)?),
+            'C' => out.push("Gregorian"),
+            'E' => out.push(if c.y > 0 { "AD" } else { "BC" }),
+            _ => { fail date_err("an unknown component $spec") },
+        }
+    }
+    out
+}

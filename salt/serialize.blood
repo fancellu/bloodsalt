@@ -1,0 +1,1273 @@
+namespace salt
+
+// Serialization: xml, html, xhtml, text, json and adaptive. Indentation follows Saxon's XMLIndenter and HTMLIndenter,
+// so that the output is the same to the space.
+
+pub struct OutProps {
+    /// Empty until it is known: then it depends on the first element.
+    pub method: str = ""
+    pub version: str = ""
+    pub html_version: str = ""
+    pub encoding: str = "UTF-8"
+    /// Empty means the default: yes for html, xhtml and nothing else.
+    pub indent: str = ""
+    pub omit: str = ""
+    /// yes, no or omit.
+    pub standalone: str = ""
+    pub public_id: str = ""
+    pub system_id: str = ""
+    pub has_public: bool = false
+    pub has_system: bool = false
+    pub cdata: Vec<u32> = []
+    pub no_indent: Vec<u32> = []
+    pub undeclare: bool = false
+    pub media: str = ""
+    pub form: str = ""
+    pub chars: Vec<(u32, str)> = []
+    pub meta: bool = true
+    pub escape_uris: bool = true
+    pub bom: bool = false
+    pub json_nodes: str = "xml"
+    pub json_dups: bool = false
+    pub separator: Option<str> = .None
+    pub build_tree: str = ""
+    /// Character maps to look up, by name.
+    pub map_names: Vec<u32> = []
+    /// What was said at which import precedence, to find contradictions.
+    pub said: Vec<(str, u32, str)> = []
+    /// The stylesheet is for version 1.0, which knows no XHTML.
+    pub v1: bool = false
+    /// For adaptive output, which nothing can stop: what the encoding does not have is written as it is.
+    pub lenient: bool = false
+}
+
+struct Ser {
+    out: std.bytes.Bytes
+    p: OutProps
+    html: bool = false
+    xhtml: bool = false
+    five: bool = false
+    /// HTML 5 was asked for by name, so the encoding goes into `<meta charset>`.
+    charset_only: bool = false
+    indent: bool = false
+    /// The highest character that the encoding has.
+    limit: u32 = 0x10_FFFF
+    /// Character maps are not for this piece of text.
+    no_maps: bool = false
+    started: bool = false
+    /// `<a` is written, but not yet its `>`.
+    open_tag: bool = false
+    script: u64 = 0
+    // The state of the XML indenter.
+    level: i64 = 0
+    same_line: bool = false
+    after_start: bool = false
+    after_end: bool = true
+    pending: str = ""
+    line: i64 = 0
+    col: i64 = 0
+    quiet: i64 = -1
+    // The state of the HTML indenter.
+    formatted: bool = false
+    formats: u64 = 0
+    after_inline: bool = false
+    kinds: Vec<u8> = []
+}
+
+fn sere(code: str, msg: str) -> Err { err(code, msg) }
+
+fn in_list(s: str, list: [str]) -> bool {
+    for x in list { if x == s { return true } }
+    false
+}
+
+const VOID4: [str; 14] = ["area", "base", "basefont", "br", "col", "embed", "frame", "hr", "img", "input", "isindex", "link", "meta", "param"]
+const VOID5: [str; 16] = [
+    "area", "base", "basefont", "br", "col", "embed", "frame", "hr", "img", "input", "keygen", "link", "meta", "param", "source", "track",
+]
+const INLINE: [str; 58] = [
+    "a", "abbr", "acronym", "applet", "area", "audio", "b", "basefont", "bdi", "bdo", "big", "br", "button", "canvas", "cite",
+    "code", "data", "datalist", "del", "dfn", "em", "embed", "font", "i", "iframe", "img", "input", "ins", "kbd", "label", "map",
+    "mark", "math", "meter", "noscript", "object", "output", "picture", "progress", "q", "ruby", "s", "samp", "script", "select",
+    "small", "span", "strike", "strong", "sub", "sup", "svg", "template", "textarea", "time", "tt", "u", "var",
+]
+const FORMATTED: [str; 6] = ["pre", "script", "style", "textarea", "title", "xmp"]
+const BOOLEAN_ATTS: [str; 55] = [
+    "area+nohref", "audio+autoplay", "audio+controls", "audio+loop", "audio+muted", "button+disabled", "button+autofocus",
+    "button+formnovalidate", "details+open", "dialog+open", "dir+compact", "dl+compact", "fieldset+disabled", "form+novalidate",
+    "frame+noresize", "hr+noshade", "img+ismap", "input+checked", "input+disabled", "input+multiple", "input+readonly",
+    "input+required", "input+autofocus", "input+formnovalidate", "iframe+seamless", "keygen+autofocus", "keygen+disabled",
+    "menu+compact", "object+declare", "object+typemustmatch", "ol+compact", "ol+reversed", "optgroup+disabled", "option+selected",
+    "option+disabled", "script+defer", "script+async", "select+multiple", "select+disabled", "select+autofocus", "select+required",
+    "style+scoped", "td+nowrap", "textarea+disabled", "textarea+readonly", "textarea+autofocus", "textarea+required", "th+nowrap",
+    "track+default", "ul+compact", "video+autoplay", "video+controls", "video+loop", "video+muted", "*+hidden",
+]
+const URI_ATTS: [str; 24] = [
+    "form+action", "object+archive", "body+background", "q+cite", "blockquote+cite", "del+cite", "ins+cite", "object+classid",
+    "object+codebase", "applet+codebase", "object+data", "button+datasrc", "div+datasrc", "input+datasrc", "object+datasrc",
+    "script+for", "a+href", "area+href", "link+href", "base+href", "head+profile", "script+src", "input+src", "img+src",
+]
+const URI_ATTS2: [str; 8] = ["frame+src", "iframe+src", "img+longdesc", "frame+longdesc", "iframe+longdesc", "img+usemap", "input+usemap", "object+usemap"]
+
+fn Ser.ascii(mut o: Ser, s: str) { o.out.push_str(s) }
+
+fn Ser.char_ref(mut o: Ser, c: u32) { o.out.push_str("&#x${std.text.fmt_hex_u64(c.to_u64(), 1)};") }
+
+/// Writes text with escapes. `att` is for an attribute's value.
+fn Ser.escaped(mut o: Ser, s: str, att: bool) fails { Err } {
+    let b: [u8] = s
+    let i: u64 = 0
+    let from: u64 = 0
+    let maps = o.p.chars.len() > 0 && !o.no_maps
+    if maps && o.p.form != "" {
+        // What a map replaces is not normalized, and what is normalized is not looked up again.
+        let form: str = o.p.form.clone()
+        o.no_maps = true
+        let seg: str = ""
+        for c in s.chars() {
+            let u: u32 = c
+            let rep: Option<str> = .None
+            for m in o.p.chars { if m.0 == u { rep = .Some(m.1.clone()) } }
+            if rep is .Some(r) {
+                o.escaped(normalize(seg, form), att)?
+                o.out.push_str(r)
+                seg = ""
+            } else { seg.push_scalar(c) }
+        }
+        o.escaped(normalize(seg, form), att)?
+        o.no_maps = false
+        return
+    }
+    while i < b.len() {
+        let c = b[i]
+        if c < 127 && c >= 32 && c != '<' && c != '>' && c != '&' && c != '"' && c != '\'' && !maps {
+            i += 1
+            continue
+        }
+        let (u, next) = step_char(b, i)
+        let rep: Option<str> = .None
+        if maps {
+            for m in o.p.chars { if m.0 == u { rep = .Some(m.1.clone()) } }
+        }
+        let plain = rep is .None
+        if plain {
+            rep = match u {
+                '<' => if att && o.html { .None } else { .Some("&lt;") },
+                '>' => .Some("&gt;"),
+                '&' => if att && o.html && next < b.len() && b[next] == '{' { .None } else { .Some("&amp;") },
+                '"' => if att { .Some("&#34;") } else { .None },
+                10 => if att { .Some("&#xA;") } else { .None },
+                9 => if att { .Some("&#x9;") } else { .None },
+                13 => .Some("&#xD;"),
+                160 => if o.html { .Some("&nbsp;") } else if o.limit < 160 { .Some("&#xa0;") } else { .None },
+                _ => .None,
+            }
+            if rep is .None && u >= 127 {
+                if u < 160 && o.html && !o.five { fail sere("SERE0014", "the character ${u} is not allowed in HTML") }
+                if u < 160 || u > o.limit || u == 0x2028 && !o.html { rep = .Some("&#x${std.text.fmt_hex_u64(u.to_u64(), 1)};") }
+            }
+            if u < 32 && u != 10 && u != 9 && u != 13 && !o.html && o.p.version != "1.1" { fail sere("SERE0006", "the character ${u} is not allowed in XML 1.0") }
+            if rep is .None && u < 32 && u != 10 && u != 9 { rep = .Some("&#x${std.text.fmt_hex_u64(u.to_u64(), 1)};") }
+        }
+        if rep is .Some(r) {
+            o.out.push_str(s[from..i])
+            o.out.push_str(r)
+            from = next
+        }
+        i = next
+    }
+    o.out.push_str(s[from..])
+}
+
+/// Writes text without escapes, as in a script. What the encoding does not have cannot be written.
+fn Ser.raw(mut o: Ser, s: str) fails { Err } {
+    if o.limit < 0x10_FFFF {
+        for c in s.chars() {
+            if c > o.limit && !o.p.lenient { fail sere("SERE0008", "the encoding ${o.p.encoding} does not have the character ${show_short(s)}") }
+        }
+    }
+    o.out.push_str(s)
+}
+
+fn Ser.close_tag(mut o: Ser) {
+    if o.open_tag {
+        o.out.push_str(">")
+        o.open_tag = false
+    }
+}
+
+fn Ser.spaces(mut o: Ser, lines: u64, n: i64) {
+    o.close_tag()
+    for _ in 0..lines { o.out.push_str("\n") }
+    for _ in 0..n { o.out.push_str(" ") }
+}
+
+/// XMLIndenter.indent.
+fn Ser.xml_indent(mut o: Ser) fails { Err } {
+    if o.quiet >= 0 { return o.flush_white()? }
+    o.pending = ""
+    let n = o.level * 3
+    if o.line > 0 {
+        n -= o.col
+        if n <= 0 { return }
+    }
+    o.spaces(if o.line == 0 { 1 } else { 0 }, n)
+    o.same_line = false
+}
+
+fn Ser.flush_white(mut o: Ser) fails { Err } {
+    if o.pending != "" {
+        o.close_tag()
+        let s = std.mem.take(mut o.pending)
+        o.escaped(s, false)?
+    }
+}
+
+fn Ser.html_indent(mut o: Ser) {
+    o.spaces(1, o.level * 3)
+    o.same_line = false
+}
+
+/// Text, with `raw` when it must not be escaped.
+fn Ser.text(mut o: Ser, s: str, raw: bool, cdata: bool) fails { Err } {
+    if s == "" { return }
+    if o.indent && (o.html || o.xhtml) {
+        let calm = o.kinds.len() > 0 && o.kinds[o.kinds.len() - 1] & 4 != 0
+        if o.formatted || calm || raw || cdata {
+            o.put_text(s, raw, cdata)?
+        } else {
+            let b: [u8] = s
+            let last: u64 = 0
+            let count: u64 = 0
+            let i: u64 = 0
+            while i < b.len() {
+                let c = b[i]
+                if c == '\n' || count > 80 && c == ' ' {
+                    o.same_line = false
+                    o.put_text(s[last..i], false, false)?
+                    o.html_indent()
+                    last = i + 1
+                    count = 0
+                    while last < b.len() && b[last] == ' ' { last += 1 }
+                    i = std.num.max(i + 1, last)
+                    continue
+                }
+                if c & 0xC0 != 0x80 { count += 1 }
+                i += 1
+            }
+            if last < b.len() { o.put_text(s[last..], false, false)? }
+        }
+        o.after_inline = false
+        o.after_end = false
+        return
+    }
+    if o.indent {
+        if o.quiet < 0 && all_ws(s) && !raw && !cdata {
+            o.flush_white()?
+            o.pending = s.clone()
+            return
+        }
+        o.flush_white()?
+        for c in s.chars() {
+            if c == '\n' {
+                o.same_line = false
+                o.line += 1
+                o.col = 0
+            }
+            o.col += 1
+        }
+        o.after_start = false
+        o.after_end = false
+    }
+    o.put_text(s, raw, cdata)?
+}
+
+fn Ser.put_text(mut o: Ser, s: str, raw: bool, cdata: bool) fails { Err } {
+    o.close_tag()
+    if cdata {
+        // Characters that the encoding does not have go outside the section.
+        let open = false
+        let b: [u8] = s
+        let i: u64 = 0
+        while i < b.len() {
+            let (u, next) = step_char(b, i)
+            if u > o.limit {
+                if open { o.out.push_str("]]>") }
+                open = false
+                o.char_ref(u)
+            } else {
+                if !open { o.out.push_str("<![CDATA[") }
+                open = true
+                if u == ']' && starts(b, i, "]]>") {
+                    o.out.push_str("]]]]><![CDATA[>")
+                    next = i + 3
+                } else {
+                    o.out.push_str(s[i..next])
+                }
+            }
+            i = next
+        }
+        if open { o.out.push_str("]]>") }
+    } else if raw || o.script > 0 {
+        o.raw(s)?
+    } else {
+        o.escaped(s, false)?
+    }
+}
+
+fn Ser.declaration(mut o: Ser) fails { Err } {
+    o.started = true
+    if o.html { return }
+    let omit = o.p.omit == "yes"
+    if !omit {
+        let v: str = if o.p.version == "" || o.xhtml && o.five { "1.0" } else { o.p.version.clone() }
+        o.out.push_str("<?xml version=\"$v\" encoding=\"${o.p.encoding}\"")
+        if o.p.standalone != "" && o.p.standalone != "omit" { o.out.push_str(" standalone=\"${o.p.standalone}\"") }
+        o.out.push_str("?>")
+    }
+}
+
+fn is_html_name(s: str) -> bool { std.text.ascii_lower_str(s) == "html" }
+
+fn World.serialize_node(mut w: World, mut o: Ser, n: u32, up: u32) fails { Err } {
+    let x = w.nodes[n]
+    match x.kind {
+        .Doc => {
+            let i = n + 1
+            while i < x.end {
+                w.serialize_node(mut o, i, up)?
+                i = w.nodes[i].end
+            }
+        },
+        .Text => {
+            let s: str = w.view(x.at, x.n).to_owned()
+            if o.p.form != "" && o.p.chars.len() == 0 { s = normalize(s, o.p.form) }
+            let cdata = false
+            if o.p.cdata.len() > 0 && x.parent != NONE && !o.html { cdata = o.p.cdata.contains(w.nodes[x.parent].name) }
+            o.text(s, x.flags & RAW != 0, cdata)?
+        },
+        .Comment => {
+            o.before_misc()?
+            o.close_tag()
+            o.out.push_str("<!--")
+            o.raw(w.view(x.at, x.n))?
+            o.out.push_str("-->")
+            if o.html || o.xhtml { o.after_end = false }
+        },
+        .Pi => {
+            let s = w.view(x.at, x.n)
+            if o.html && s.contains(">") { fail sere("SERE0015", "a > in a processing instruction in HTML") }
+            o.before_misc()?
+            o.close_tag()
+            o.out.push_str("<?${w.local(x.name)}${if s == "" && !o.html { "" } else { " " }}$s${if o.html { ">" } else { "?>" }}")
+            if o.html || o.xhtml { o.after_end = false }
+        },
+        .Elem => w.serialize_elem(mut o, n, up)?,
+        .Attr | .Ns => { fail sere("SENR0001", "an attribute or namespace node cannot be serialized on its own") },
+    }
+}
+
+/// Indents before a comment or processing instruction.
+fn Ser.before_misc(mut o: Ser) fails { Err } {
+    if !o.indent { return }
+    if o.html || o.xhtml {
+        if o.after_end && o.level != 0 && o.kinds[o.kinds.len() - 1] & 1 == 0 { o.html_indent() }
+    } else if o.after_end {
+        o.xml_indent()?
+    } else {
+        o.flush_white()?
+    }
+}
+
+fn World.serialize_elem(mut w: World, mut o: Ser, n: u32, up: u32) fails { Err } {
+    let x = w.nodes[n]
+    let local: str = w.local(x.name).to_owned()
+    let uri: str = w.uri(x.name).to_owned()
+    let low = std.text.ascii_lower_str(local)
+    // Is this an HTML element, as the method sees it?
+    let is_html = o.html && (uri == "" || uri == NS_XHTML && o.five) || o.xhtml && uri == NS_XHTML
+    let pfx = x.pfx
+    let nsm = x.nsm
+    if (o.html || o.xhtml) && o.five && (uri == NS_XHTML || uri == "http://www.w3.org/2000/svg" || uri == "http://www.w3.org/1998/Math/MathML") && pfx != 0 {
+        // HTML5 has no prefixes for these.
+        nsm = w.ns_with(nsm, pfx, 0)
+        let u = w.names[x.name].ns
+        nsm = w.ns_with(nsm, 0, u)
+        pfx = 0
+    }
+    let tag: str = w.qname(x.name, pfx)
+    if !o.started { o.declaration()? }
+    // Indentation.
+    let kind: u8 = 0
+    if o.indent && (o.html || o.xhtml) {
+        let calm: u8 = if o.kinds.len() > 0 { o.kinds[o.kinds.len() - 1] & 4 } else { 0 }
+        if in_list(low, INLINE) || low == "video" || low == "wbr" { kind |= 1 }
+        if in_list(low, FORMATTED) { kind |= 2 }
+        for m in o.p.no_indent { if std.text.ascii_lower_str(w.local(m).to_owned()) == low { kind |= 4 } }
+        kind |= calm
+        if kind & 1 == 0 && !o.formatted && !o.after_inline && calm == 0 && o.level != 0 { o.html_indent() }
+        o.kinds.push(kind)
+    } else if o.indent {
+        if o.after_start || o.after_end { o.xml_indent()? } else { o.flush_white()? }
+    }
+    o.close_tag()
+    if o.level == 0 && x.parent != NONE && w.nodes[x.parent].kind is .Doc || o.level == 0 && x.parent == NONE { w.doctype_out(mut o, tag, low, uri) }
+    o.level += 1
+    if o.indent && !(o.html || o.xhtml) {
+        if o.quiet < 0 {
+            let sp = w.name_of(NS_XML, "space")
+            if w.attr_of(n, sp) is .Some(a) && trim_ws(w.view(w.nodes[a].at, w.nodes[a].n)) == "preserve" { o.quiet = o.level }
+        }
+        o.same_line = true
+        o.after_start = true
+        o.after_end = false
+        o.line = 0
+        if o.quiet < 0 && o.p.no_indent.contains(x.name) { o.quiet = o.level }
+    }
+    o.out.push_str("<$tag")
+    // Namespaces that the parent does not have.
+    let decls: Vec<(str, str)> = []
+    if nsm != up {
+        for b in w.nsmaps[nsm] {
+            if b.uri != 0 && !(w.ns_get(up, b.pfx) is .Some(u) && u == b.uri) { decls.push((w.symv(b.pfx).to_owned(), w.symv(b.uri).to_owned())) }
+        }
+        for b in w.nsmaps[up] {
+            if b.uri != 0 && w.ns_get(nsm, b.pfx) is .None {
+                if b.pfx == 0 { decls.push(("", "")) } else if o.p.undeclare && o.p.version == "1.1" { decls.push((w.symv(b.pfx).to_owned(), "")) }
+            }
+        }
+    }
+    if o.five {
+        // HTML 5 has no prefixes for these: they are declared only where an attribute has one.
+        decls.retain { d => d.0 == "" || !in_list(d.1, [NS_XHTML, NS_SVG, NS_MATHML]) }
+        let i = n + 1
+        while i < x.end && w.nodes[i].kind is .Attr {
+            let a = w.nodes[i]
+            i += 1
+            let u: str = own(w.uri(a.name))
+            if !in_list(u, [NS_XHTML, NS_SVG, NS_MATHML]) { continue }
+            let known = false
+            for d in decls { if d.0 == w.symv(a.pfx) { known = true } }
+            if !known { decls.push((own(w.symv(a.pfx)), u)) }
+        }
+    }
+    let wrap: Option<i64> = .None
+    if o.indent && !(o.html || o.xhtml) && o.quiet < 0 {
+        // Long tags put each attribute on a line of its own.
+        let len: i64 = 0
+        for d in decls { len += (d.0.len() + 10 + d.1.len()).to_i64() }
+        let i = n + 1
+        while i < x.end && w.nodes[i].kind is .Attr {
+            let a = w.nodes[i]
+            len += w.local(a.name).len().to_i64() + a.n.to_i64() + 4 + (if a.pfx == 0 { 4 } else { w.symv(a.pfx).len().to_i64() + 5 })
+            i += 1
+        }
+        if len > 80 { wrap = .Some((o.level - 1) * 3 + 2) }
+    }
+    let first = true
+    for d in decls {
+        o.att_gap(wrap, first, tag)
+        first = false
+        o.out.push_str(if d.0 == "" { "xmlns" } else { "xmlns:${d.0}" })
+        o.out.push_str("=\"")
+        o.escaped(d.1, true)?
+        o.out.push_str("\"")
+    }
+    let i = n + 1
+    while i < x.end && w.nodes[i].kind is .Attr {
+        let a = w.nodes[i]
+        let name = w.qname(a.name, a.pfx)
+        let v: str = w.view(a.at, a.n).to_owned()
+        o.att_gap(wrap, first, tag)
+        first = false
+        let an = std.text.ascii_lower_str(w.local(a.name).to_owned())
+        if is_html && o.html && std.text.ascii_lower_str(v) == an && (in_list("$low+$an", BOOLEAN_ATTS) || in_list("*+$an", BOOLEAN_ATTS)) {
+            o.out.push_str(name)
+            i += 1
+            continue
+        }
+        if (is_html || o.html) && o.p.escape_uris && w.names[a.name].ns == 0 && (in_list("$low+$an", URI_ATTS) || in_list("$low+$an", URI_ATTS2) || low == "a" && an == "name") {
+            v = escape_html_uri(normalize(v, "NFC"))
+            o.no_maps = true
+        } else if o.p.form != "" && o.p.chars.len() == 0 {
+            v = normalize(v, o.p.form)
+        }
+        o.out.push_str("$name=\"")
+        if a.flags & RAW != 0 { o.raw(v)? } else { o.escaped(v, true)? }
+        o.no_maps = false
+        o.out.push_str("\"")
+        i += 1
+    }
+    o.open_tag = true
+    if o.html || o.xhtml {
+        if kind & 2 != 0 { o.formats += 1 }
+        o.formatted = o.formats > 0
+        o.same_line = true
+        o.after_inline = false
+        o.after_end = false
+    }
+    let scripted = is_html && o.html && (low == "script" || low == "style")
+    let in_script = scripted || o.script > 0
+    if in_script { o.script += 1 }
+    if is_html && low == "head" && o.p.meta {
+        // Say what the encoding is.
+        let media: str = if o.p.media == "" { "text/html" } else { o.p.media.clone() }
+        if o.indent {
+            o.kinds.push(0)
+            o.html_indent()
+            let _ = o.kinds.pop() ?? 0
+            o.after_end = true
+        }
+        o.close_tag()
+        let content = "$media; charset=${o.p.encoding}"
+        if o.charset_only { o.out.push_str("<meta charset=\"${o.p.encoding}\"") } else {
+            o.out.push_str("<meta http-equiv=\"Content-Type\" content=\"${if o.p.chars.len() > 0 { map_chars(content, o.p.chars) } else { content }}\"")
+        }
+        o.out.push_str(if o.html { ">" } else if o.five { "/>" } else { " />" })
+    }
+    // Content.
+    let c = i
+    while c < x.end {
+        if is_html && low == "head" && o.p.meta && w.is_content_type_meta(c) {
+            c = w.nodes[c].end
+            continue
+        }
+        w.serialize_node(mut o, c, nsm)?
+        c = w.nodes[c].end
+    }
+    // The end tag.
+    o.level -= 1
+    if o.indent && (o.html || o.xhtml) {
+        let k = o.kinds.pop() ?? 0
+        if o.after_end && k & 1 == 0 && k & 4 == 0 && !o.after_inline && !o.same_line && !o.formatted {
+            o.html_indent()
+            o.after_inline = false
+        } else {
+            o.after_inline = k & 1 != 0
+        }
+        if k & 2 != 0 { o.formats -= 1 }
+        o.formatted = o.formats > 0
+    } else if o.indent {
+        if o.after_end && !o.same_line { o.xml_indent()? } else { o.flush_white()? }
+    }
+    let void5 = in_list(low, VOID5) || low == "wbr"
+    if o.html {
+        if is_html && (if o.five { void5 } else { in_list(low, VOID4) }) {
+            o.close_tag()
+        } else if o.open_tag && !is_html {
+            o.out.push_str("/>")
+        } else {
+            o.close_tag()
+            o.out.push_str("</$tag>")
+        }
+    } else if o.open_tag {
+        if o.xhtml {
+            let known = is_html || o.five && uri == ""
+            if known && (if o.five { void5 } else { in_list(local, VOID4) }) { o.out.push_str(if o.five { "/>" } else { " />" }) } else { o.out.push_str("></$tag>") }
+        } else {
+            o.out.push_str("/>")
+        }
+    } else {
+        o.out.push_str("</$tag>")
+    }
+    o.open_tag = false
+    if in_script { o.script -= 1 }
+    o.same_line = false
+    o.after_end = true
+    if o.indent && !(o.html || o.xhtml) {
+        o.after_start = false
+        o.line = 0
+        if o.level == o.quiet - 1 { o.quiet = -1 }
+    }
+}
+
+fn Ser.att_gap(mut o: Ser, wrap: Option<i64>, first: bool, tag: str) {
+    match wrap {
+        .Some(n) => if first { o.out.push_str(" ") } else {
+            o.out.push_str("\n")
+            for _ in 0..n { o.out.push_str(" ") }
+            for _ in 0u64..tag.len() { o.out.push_str(" ") }
+        },
+        .None => o.out.push_str(" "),
+    }
+}
+
+/// `<meta http-equiv="Content-Type">`, which gives way to the one we write.
+fn World.is_content_type_meta(mut w: World, n: u32) -> bool {
+    if !(w.nodes[n].kind is .Elem) || std.text.ascii_lower_str(w.local(w.nodes[n].name).to_owned()) != "meta" { return false }
+    let i = n + 1
+    while i < w.nodes[n].end && w.nodes[i].kind is .Attr {
+        let a = w.nodes[i]
+        if std.text.ascii_lower_str(own(w.local(a.name))) == "charset" { return true }
+        if std.text.ascii_lower_str(own(w.local(a.name))) == "http-equiv" { return std.text.ascii_lower_str(own(trim_ws(w.view(a.at, a.n)))) == "content-type" }
+        i += 1
+    }
+    false
+}
+
+pub fn escape_html_uri(s: str) -> str {
+    let out: str = ""
+    let hex: [u8] = "0123456789ABCDEF"
+    let b: [u8] = s
+    for c in b {
+        if c >= 32 && c < 127 { out.push_byte(c) } else {
+            out.push_byte('%')
+            out.push_byte(hex[c >> 4])
+            out.push_byte(hex[c & 15])
+        }
+    }
+    out
+}
+
+fn World.doctype_out(w: World, mut o: Ser, tag: str, low: str, uri: str) {
+    let _ = w
+    if (o.html || o.xhtml) && o.five && !o.p.has_system {
+        if o.html && !o.p.has_public || o.xhtml && low == "html" && (uri == NS_XHTML || uri == "") {
+            if low == "html" {
+                o.out.push_str(if o.html { "<!DOCTYPE HTML>" } else { "<!DOCTYPE $tag>" })
+                if o.html && o.indent { o.out.push_str("\n") }
+            }
+            return
+        }
+    }
+    let name: str = if o.html { "html" } else { tag.clone() }
+    if o.html && o.p.has_public && !o.p.has_system {
+        o.out.push_str("<!DOCTYPE $name\n  PUBLIC \"${o.p.public_id}\">\n")
+        return
+    }
+    if !o.p.has_system { return }
+    let sys = o.p.system_id.clone()
+    let q: str = if sys.contains("\"") { "'" } else { "\"" }
+    if o.p.has_public {
+        o.out.push_str("<!DOCTYPE $name\n  PUBLIC \"${o.p.public_id}\" $q$sys$q>\n")
+    } else {
+        o.out.push_str("<!DOCTYPE $name\n  SYSTEM $q$sys$q>\n")
+    }
+}
+
+// ---- Items ----------------------------------------------------------------------------------------------------------
+
+fn encoding_limit(enc: str) -> Option<u32> {
+    match std.text.ascii_lower_str(enc) {
+        "utf-8" | "utf8" | "utf-16" | "utf-16le" | "utf-16be" | "utf-32" => .Some(0x10_FFFF),
+        "iso-8859-1" | "latin1" | "windows-1252" | "cp1252" => .Some(255),
+        "us-ascii" | "ascii" => .Some(127),
+        // Known names whose extra characters are written as references.
+        "iso-8859-2" | "iso-8859-5" | "iso-8859-7" | "iso-8859-8" | "iso-8859-9" | "iso-8859-15" | "windows-1250" | "windows-1251" | "shift_jis"
+            | "euc-jp" | "euc-kr" | "koi8-r" | "big5" | "gb2312" | "ebcdic-cp-us" | "cp1250" | "cp1251" | "cp852" => .Some(127),
+        _ => .None,
+    }
+}
+
+/// Joins the items above `base` into one tree, as `xsl:document` would.
+fn World.normalize_items(mut w: World, base: u64, sep: Option<str>) -> u32 fails { Err } {
+    let h = w.bs.len()
+    errdefer w.abandon(h)
+    let b = w.sym("")
+    w.begin(b)
+    w.start_doc(NONE)
+    let flat = w.st.len()
+    for i in base..flat {
+        let x = w.st[i]
+        w.push_flat(x)
+    }
+    let end = w.st.len()
+    for i in flat..end {
+        let x = w.st[i]
+        if sep is .Some(s) && i > flat { w.write_text(s.clone()) }
+        match x {
+            .Node(n) => {
+                if w.nodes[n].kind is .Attr | .Ns { fail sere("SENR0001", "an attribute or namespace node cannot be serialized on its own") }
+                w.copy_node(n, true)
+            },
+            .Ns { .. } => { fail sere("SENR0001", "a namespace node cannot be serialized on its own") },
+            .Map(_) | .Fun(_) => { fail sere("SENR0001", "${w.show_kind(x)} cannot be serialized as XML") },
+            _ => {
+                let s = w.atom_str(x)
+                if sep is .None && i > flat && is_atomic(w.st[i - 1]) { s = " $s" }
+                w.write_text(s)
+            },
+        }
+    }
+    w.st.truncate(flat)
+    w.end_node()
+    w.finish()
+}
+
+/// Copies a node and all in it into the builder on top.
+pub fn World.copy_node(mut w: World, n: u32, inherit: bool) {
+    let x = w.nodes[n]
+    match x.kind {
+        .Doc => {
+            let i = n + 1
+            while i < x.end {
+                w.copy_node(i, inherit)
+                i = w.nodes[i].end
+            }
+        },
+        .Elem => {
+            let k = w.bs.len() - 1
+            let depth = w.bs[k].open.len()
+            w.start_elem(x.name, x.pfx, x.nsm, false)
+            // What the elements around the copy pass on goes to everything in it.
+            let extra: u32 = 0
+            if inherit && depth > 0 && w.bs[k].inherit[depth - 1] {
+                let up = w.bs[k].nodes[w.bs[k].open[depth - 1].node]
+                if up.kind is .Elem { extra = up.nsm }
+            }
+            w.copy_inside(n, extra)
+            w.end_node()
+        },
+        .Attr => w.add_attr(x.name, x.pfx, x.at, x.n, x.flags),
+        .Text => w.add_text(x.at, x.n, x.flags),
+        _ => w.add_leaf(x.kind, x.name, x.at, x.n),
+    }
+}
+
+/// Copies the content of an element that has just been started. `extra` has namespaces for all of it.
+fn World.copy_inside(mut w: World, n: u32, extra: u32) {
+    let k = w.bs.len() - 1
+    let i = n + 1
+    let end = w.nodes[n].end
+    while i < end && w.nodes[i].kind is .Attr {
+        let x = w.nodes[i]
+        w.add_attr(x.name, x.pfx, x.at, x.n, x.flags)
+        i += 1
+    }
+    while i < end {
+        let x = w.nodes[i]
+        if x.kind is .Elem {
+            let m = x.nsm
+            if extra != 0 && extra != m {
+                m = w.ns_merge(extra, m)
+                if w.names[x.name].ns == 0 && x.pfx == 0 && w.ns_get(m, 0) is .Some(_) { m = w.ns_with(m, 0, 0) }
+            }
+            w.start_elem(x.name, x.pfx, m, false)
+            // It has all it needs.
+            w.bs[k].starting = false
+            w.copy_inside(i, extra)
+            w.end_node()
+        } else { w.copy_node(i, false) }
+        i = x.end
+    }
+}
+
+/// Serializes what is on the stack above `base`.
+pub fn World.serialize(mut w: World, base: u64, p: OutProps) -> str fails { Err } {
+    w.expand(base)?
+    let limit = encoding_limit(p.encoding) ?? { fail sere("SESU0007", "the encoding ${p.encoding} is not supported") }
+    if p.form != "" && !in_list(p.form, ["NFC", "NFD", "NFKC", "NFKD"]) { fail sere("SESU0011", "the normalization form ${p.form} is not supported") }
+    if p.method == "json" { return w.json_out(base, p)? }
+    if p.method == "adaptive" { return w.adaptive_out(base, p)? }
+    let sole: u32 = if w.st.len() == base + 1 && w.st[base] is .Node(n) && w.nodes[n].kind is .Doc { n } else { NONE }
+    let doc = if sole != NONE { sole } else { w.normalize_items(base, p.separator.clone())? }
+    let method = p.method.clone()
+    // How many elements and texts are at the top?
+    let roots: u64 = 0
+    let first = NONE
+    let texts = false
+    let early = false
+    let i = w.first_child(doc)
+    while i != NONE {
+        let k = w.nodes[i]
+        if k.kind is .Elem {
+            roots += 1
+            if first == NONE { first = i }
+        } else if k.kind is .Text {
+            texts = true
+            if first == NONE && !all_ws(w.view(k.at, k.n)) { early = true }
+        }
+        i = w.next_sibling(i)
+    }
+    if method == "" {
+        method = "xml"
+        if first != NONE && !early && is_html_name(w.local(w.nodes[first].name).to_owned()) {
+            let u: str = w.uri(w.nodes[first].name).to_owned()
+            if u == "" { method = "html" } else if u == NS_XHTML && w.local(w.nodes[first].name) == "html" && !p.v1 { method = "xhtml" }
+        }
+    }
+    if method == "text" {
+        let (at, n) = w.node_text(doc)
+        let s: str = w.view(at, n).to_owned()
+        if p.form != "" || p.chars.len() > 0 {
+            let t: str = ""
+            for q in mapped_parts(s, p) { t.push(q.0) }
+            s = t
+        }
+        let o = Ser { out: std.bytes.Bytes.new(), p: p.clone(), limit }
+        if p.bom { o.ascii("\u{FEFF}") }
+        o.raw(s)?
+        return o.out.to_str() ?? ""
+    }
+    let html = method == "html"
+    let xhtml = method == "xhtml"
+    if !html && !xhtml && method != "xml" { fail sere("SEPM0016", "unknown output method $method") }
+    let v: str = if html || xhtml { if p.html_version != "" { p.html_version.clone() } else if html { p.version.clone() } else { "" } } else { p.version.clone() }
+    if html && v != "" && !in_list(v, ["4.0", "4.01", "4", "5", "5.0"]) { fail sere("SESU0013", "HTML version $v is not supported") }
+    if method == "xml" && v != "" && v != "1.0" && v != "1.1" { fail sere("SESU0013", "XML version $v is not supported") }
+    let five = html && !v.starts_with("4") || xhtml && v.starts_with("5")
+    if method == "xml" {
+        let alone = p.standalone != "" && p.standalone != "omit"
+        if p.omit == "yes" && (alone || p.has_system && p.version == "1.1") { fail sere("SEPM0009", "no XML declaration, but standalone or a DTD needs one") }
+        if (alone || p.has_system) && (roots != 1 || texts) { fail sere("SEPM0004", "standalone or a DTD needs one root element and no text beside it") }
+        if p.undeclare && p.version != "1.1" { fail sere("SEPM0010", "undeclare-prefixes needs XML 1.1") }
+    }
+    let indent = p.indent == "yes" || p.indent == "" && (html || xhtml)
+    let o = Ser { out: std.bytes.Bytes.new(), p: p.clone(), html, xhtml, five, charset_only: v.starts_with("5"), indent, limit }
+    if p.bom { o.ascii("\u{FEFF}") }
+    if html { o.p.cdata = [] }
+    o.after_end = p.omit != "yes" || p.has_system
+    if html || xhtml { o.after_end = false }
+    if !html { o.declaration()? }
+    w.serialize_node(mut o, doc, 0)?
+    if indent && !html && !xhtml && o.after_end { o.out.push_str("\n") }
+    o.out.to_str() ?? ""
+}
+
+/// Cuts text into what a character map replaces (true) and the normalized rest.
+fn mapped_parts(s: str, p: OutProps) -> Vec<(str, bool)> {
+    let out: Vec<(str, bool)> = []
+    let seg: str = ""
+    for c in s.chars() {
+        let u: u32 = c
+        let rep: Option<str> = .None
+        for m in p.chars { if m.0 == u { rep = .Some(m.1.clone()) } }
+        if rep is .Some(r) {
+            if seg != "" { out.push((if p.form == "" { seg } else { normalize(seg, p.form) }, false)) }
+            seg = ""
+            out.push((r, true))
+        } else { seg.push_scalar(c) }
+    }
+    if seg != "" { out.push((if p.form == "" { seg } else { normalize(seg, p.form) }, false)) }
+    out
+}
+
+fn map_chars(s: str, m: Vec<(u32, str)>) -> str {
+    let out = std.bytes.Bytes.new()
+    for c in s.chars() {
+        let done = false
+        for x in m {
+            if x.0 == c {
+                out.push_str(x.1)
+                done = true
+            }
+        }
+        if !done { push_char(mut out, c) }
+    }
+    out.to_str() ?? ""
+}
+
+// ---- JSON -----------------------------------------------------------------------------------------------------------
+
+fn World.json_out(mut w: World, base: u64, p: OutProps) -> str fails { Err } {
+    let out = std.bytes.Bytes.new()
+    let n = w.st.len() - base
+    if n > 1 { fail sere("SERE0023", "JSON output takes one item, not $n") }
+    if n == 0 { out.push_str("null") } else {
+        let x = w.st[base]
+        w.json_item(x, p, mut out, 0)?
+    }
+    out.to_str() ?? ""
+}
+
+fn World.json_str(w: World, s: str, p: OutProps) -> str fails { Err } {
+    let _ = w
+    if p.chars.len() > 0 {
+        // What a map gives is written as it is.
+        let all: str = ""
+        let plain = OutProps { encoding: p.encoding.clone() }
+        for q in mapped_parts(s, p) { all.push(if q.1 { q.0 } else { w.json_str(q.0, plain)? }) }
+        return all
+    }
+    let s = if p.form != "" { normalize(s, p.form) } else { s.clone() }
+    let limit = encoding_limit(p.encoding) ?? 0x10_FFFF
+    if limit == 0x10_FFFF { return json_escape(s, false)? }
+    let out = std.bytes.Bytes.new()
+    for c in s.chars() {
+        let one: str = ""
+        one.push_scalar(c)
+        if c <= limit { out.push_str(json_escape(one, false)?) } else if c < 0x10000 { out.push_str(json_u(c)) } else {
+            let v: u32 = c - 0x10000
+            out.push_str(json_u(0xD800 + (v >> 10)))
+            out.push_str(json_u(0xDC00 + (v & 1023)))
+        }
+    }
+    out.to_str() ?? ""
+}
+
+fn World.json_item(mut w: World, x: Item, p: OutProps, mut out: std.bytes.Bytes, depth: u64) fails { Err } {
+    let indent = p.indent == "yes"
+    match x {
+        .Map(m) => {
+            let list = w.map_entries(m)
+            out.push_str("{")
+            let seen: Set<str> = Set.new()
+            for i in 0..list.len() {
+                if i > 0 { out.push_str(",") }
+                if indent { json_newline(mut out, depth + 1) }
+                let e = w.entries[list[i]]
+                let k = w.atom_str(e.key)
+                if !seen.insert(k.clone()) && !p.json_dups { fail sere("SERE0022", "the key ${show_short(k)} appears twice in JSON") }
+                out.push_str("\"${w.json_str(k, p)?}\":")
+                if indent { out.push_str(" ") }
+                w.json_val(e.val, p, mut out, depth + 1)?
+            }
+            if indent && list.len() > 0 { json_newline(mut out, depth) }
+            out.push_str("}")
+        },
+        .Arr(a) => {
+            let ms = w.arr_members(a)
+            out.push_str("[")
+            for i in 0..ms.len() {
+                if i > 0 { out.push_str(",") }
+                if indent { json_newline(mut out, depth + 1) }
+                w.json_val(ms[i], p, mut out, depth + 1)?
+            }
+            if indent && ms.len() > 0 { json_newline(mut out, depth) }
+            out.push_str("]")
+        },
+        .Fun(_) => { fail sere("SERE0021", "a function cannot be written as JSON") },
+        .Bool(b) => out.push_str(if b { "true" } else { "false" }),
+        .Node(_) | .Ns { .. } => {
+            let q = OutProps { method: p.json_nodes.clone(), omit: "yes", indent: if p.indent == "" { "no" } else { p.indent.clone() }, encoding: p.encoding.clone() }
+            let b = w.st.len()
+            w.push(x)
+            let s = w.serialize(b, q)?
+            w.st.truncate(b)
+            out.push_str("\"${w.json_str(s, OutProps { encoding: p.encoding.clone() })?}\"")
+        },
+        _ => {
+            if num_kind(x) == .Not { out.push_str("\"${w.json_str(w.atom_str(x), p)?}\"") } else {
+                let d = w.to_dbl(x)
+                if num_kind(x) is .Dbl | .Flt {
+                    if d.is_nan() || d.is_infinite() { fail sere("SERE0020", "${fmt_dbl(d)} cannot be written as JSON") }
+                    out.push_str(w.atom_str(x))
+                } else {
+                    out.push_str(w.atom_str(x))
+                }
+            }
+        },
+    }
+}
+
+fn World.json_val(mut w: World, v: Val, p: OutProps, mut out: std.bytes.Bytes, depth: u64) fails { Err } {
+    if v.n == 0 {
+        out.push_str("null")
+        return
+    }
+    if v.n > 1 { fail sere("SERE0023", "a sequence of ${v.n} items cannot be written as JSON") }
+    let x = w.val_at(v, 0)
+    w.json_item(x, p, mut out, depth)?
+}
+
+// ---- Adaptive -------------------------------------------------------------------------------------------------------
+
+fn World.adaptive_out(mut w: World, base: u64, p: OutProps) -> str fails { Err } {
+    let out = std.bytes.Bytes.new()
+    let sep: str = match p.separator { .Some(s) => s.clone(), .None => "\n" }
+    for i in base..w.st.len() {
+        if i > base { out.push_str(sep) }
+        let x = w.st[i]
+        w.adaptive_item(x, p, mut out)?
+    }
+    out.to_str() ?? ""
+}
+
+fn World.adaptive_item(mut w: World, x: Item, p: OutProps, mut out: std.bytes.Bytes) fails { Err } {
+    match x {
+        .Node(n) => {
+            let y = w.nodes[n]
+            if y.kind is .Attr {
+                let o = Ser { out: std.bytes.Bytes.new(), p: OutProps {} }
+                o.escaped(w.view(y.at, y.n), true)?
+                out.push_str("${w.qname(y.name, y.pfx)}=\"${o.out.to_str() ?? ""}\"")
+                return
+            }
+            let q = OutProps { method: "xml", omit: "yes", indent: p.indent.clone(), encoding: p.encoding.clone(), chars: p.chars.clone(), lenient: true }
+            let b = w.st.len()
+            w.push(x)
+            let s = w.serialize(b, q)?
+            w.st.truncate(b)
+            out.push_str(s)
+        },
+        .Ns { pfx, uri, .. } => out.push_str(if pfx == 0 { "xmlns=\"${w.symv(uri)}\"" } else { "xmlns:${w.symv(pfx)}=\"${w.symv(uri)}\"" }),
+        .Map(m) => {
+            let list = w.map_entries(m)
+            out.push_str("map{")
+            for i in 0..list.len() {
+                if i > 0 { out.push_str(",") }
+                let e = w.entries[list[i]]
+                w.adaptive_item(e.key, p, mut out)?
+                out.push_str(":")
+                w.adaptive_val(e.val, p, mut out)?
+            }
+            out.push_str("}")
+        },
+        .Arr(a) => {
+            let ms = w.arr_members(a)
+            out.push_str("[")
+            for i in 0..ms.len() {
+                if i > 0 { out.push_str(",") }
+                w.adaptive_val(ms[i], p, mut out)?
+            }
+            out.push_str("]")
+        },
+        .Fun(f) => {
+            let g = w.funs[f]
+            let name: str = if g.name == NONE { "(anonymous-function)" } else {
+                let u: str = w.uri(g.name).to_owned()
+                let l: str = w.local(g.name).to_owned()
+                if u == NS_FN { "fn:$l" } else if u == NS_MATH { "math:$l" } else if u == NS_MAP { "map:$l" } else if u == NS_ARRAY { "array:$l" } else if u == NS_XS { "xs:$l" } else { w.eqname(g.name) }
+            }
+            out.push_str("$name#${g.arity}")
+        },
+        .Bool(b) => out.push_str(if b { "true()" } else { "false()" }),
+        .Str { t, .. } => {
+            let s = w.atom_str(x)
+            let mapped = if p.chars.len() > 0 { map_chars(s, p.chars) } else { s }
+            let _ = t
+            out.push_str("\"${mapped.replace("\"", "\"\"")}\"")
+        },
+        .Dbl(d) => out.push_str(sci_dbl(d)),
+        .Int { .. } | .BigInt { .. } | .Dec { .. } | .BigDec(_) | .Range { .. } => out.push_str(w.atom_str(x)),
+        .QName { name, .. } => out.push_str("Q{${w.uri(name)}}${w.local(name)}"),
+        _ => out.push_str("xs:${type_of(x).prim().name()}(\"${w.atom_str(x)}\")"),
+    }
+}
+
+fn World.adaptive_val(mut w: World, v: Val, p: OutProps, mut out: std.bytes.Bytes) fails { Err } {
+    if v.n != 1 { out.push_str("(") }
+    for i in 0..v.n {
+        if i > 0 { out.push_str(",") }
+        let x = w.val_at(v, i)
+        w.adaptive_item(x, p, mut out)?
+    }
+    if v.n != 1 { out.push_str(")") }
+}
+
+/// A double with an exponent, always.
+fn sci_dbl(d: f64) -> str {
+    if d.is_nan() || d.is_infinite() { return fmt_dbl(d) }
+    if d == 0.0 { return if d.to_bits() >> 63 == 1 { "-0.0e0" } else { "0.0e0" } }
+    let s: str = ""
+    s.push_f64_shortest(d.abs())
+    let (digits, exp) = shortest(s)
+    sci_or_plain(d < 0.0, digits, exp, false).replace("E", "e")
+}
+
+// ---- Parameters -----------------------------------------------------------------------------------------------------
+
+pub const NS_OUT: str = "http://www.w3.org/2010/xslt-xquery-serialization"
+
+/// Sets one parameter from its text. `nsm` resolves prefixes in lists of names.
+pub fn World.set_param(mut w: World, mut p: OutProps, name: str, value: str, nsm: u32, elem_ns: bool, bad: str) fails { Err } {
+    let v: str = trim_ws(value).to_owned()
+    let flag: str = match v { "yes" | "true" | "1" => "yes", "no" | "false" | "0" => "no", _ => "" }
+    let need = err(bad, "${show_short(value)} is not a value for the output parameter $name")
+    match name {
+        "method" => {
+            if !in_list(v, ["xml", "html", "xhtml", "text", "json", "adaptive"]) && !(v.contains(":") && is_qname(v) || v.starts_with("Q{")) { fail need }
+            p.method = v
+        },
+        "version" => { p.version = v },
+        "html-version" => {
+            if BigDec.parse(v) is .None { fail need }
+            p.html_version = v
+        },
+        "encoding" => {
+            let b: [u8] = v
+            if b.len() == 0 { fail need }
+            for c in b { if c <= ' ' || c > 126 { fail need } }
+            p.encoding = v
+        },
+        "indent" => {
+            if flag == "" { fail need }
+            p.indent = flag
+        },
+        "omit-xml-declaration" => {
+            if flag == "" { fail need }
+            p.omit = flag
+        },
+        "standalone" => {
+            if flag == "" && v != "omit" { fail need }
+            p.standalone = if flag == "" { v } else { flag }
+        },
+        "doctype-public" => {
+            p.public_id = value.clone()
+            p.has_public = value != ""
+        },
+        "doctype-system" => {
+            p.system_id = value.clone()
+            p.has_system = value != ""
+        },
+        "cdata-section-elements" | "suppress-indentation" => {
+            for q in words(v) {
+                let n = w.eq_or_qname(q, nsm, elem_ns)?
+                if name == "cdata-section-elements" { p.cdata.push(n) } else { p.no_indent.push(n) }
+            }
+        },
+        "undeclare-prefixes" => {
+            if flag == "" { fail need }
+            p.undeclare = flag == "yes"
+        },
+        "media-type" => { p.media = v },
+        "normalization-form" => { p.form = if std.text.ascii_lower_str(v) == "none" { "" } else { std.text.ascii_upper_str(v) } },
+        "include-content-type" => {
+            if flag == "" { fail need }
+            p.meta = flag == "yes"
+        },
+        "escape-uri-attributes" => {
+            if flag == "" { fail need }
+            p.escape_uris = flag == "yes"
+        },
+        "byte-order-mark" => {
+            if flag == "" { fail need }
+            p.bom = flag == "yes"
+        },
+        "json-node-output-method" => {
+            if !in_list(v, ["xml", "html", "xhtml", "text"]) && !v.contains(":") { fail need }
+            p.json_nodes = v
+        },
+        "allow-duplicate-names" => {
+            if flag == "" { fail need }
+            p.json_dups = flag == "yes"
+        },
+        "item-separator" => { p.separator = if value == "#absent" { .None } else { .Some(value.clone()) } },
+        "build-tree" => {
+            if flag == "" { fail need }
+            p.build_tree = flag
+        },
+        _ => { fail err("SEPM0017", "unknown output parameter $name") },
+    }
+}
+
+/// A name written as `Q{uri}local`, `prefix:local` or `local`.
+pub fn World.eq_or_qname(mut w: World, s: str, nsm: u32, use_default: bool) -> u32 fails { Err } {
+    if s.starts_with("Q{") {
+        let e = (try s.find("}")).ok() ?? { fail err("XPST0003", "${show_short(s)} is not a name") }
+        let u: str = s[2..e].clone()
+        let l: str = s[e + 1..].clone()
+        if !is_ncname(l) { fail err("XPST0003", "${show_short(s)} is not a name") }
+        return w.name_of(u, l)
+    }
+    match w.read_qname(s, nsm, use_default)? { .QName { name, .. } => name, _ => NONE }
+}
+
+/// The second argument of `fn:serialize`: a map or an `output:serialization-parameters` element.
+pub fn World.serialize_params(mut w: World, a: Args) -> OutProps fails { Err } {
+    let p = OutProps { method: "xml", omit: "yes" }
+    if a.n < 2 || a.len(1) == 0 { return p }
+    match w.st[a.b[1]] {
+        .Map(m) => {
+            p.omit = "yes"
+            for e in w.map_entries(m) {
+                let x = w.entries[e]
+                let name: str = match x.key {
+                    .Str { .. } => w.atom_str(x.key),
+                    .QName { name, .. } => if w.names[name].ns == 0 { w.local(name).to_owned() } else { continue },
+                    _ => { fail err("XPTY0004", "an output parameter is named by a string or QName") },
+                }
+                if x.val.n == 0 { continue }
+                w.set_map_param(mut p, name, x.val)?
+            }
+            p
+        },
+        .Node(n) => {
+            w.params_from(mut p, n)?
+            p
+        },
+        _ => { fail err("XPTY0004", "output parameters are a map or an element") },
+    }
+}
+
+fn World.set_map_param(mut w: World, mut p: OutProps, name: str, v: Val) fails { Err } {
+    let bad = err("XPTY0004", "the output parameter $name has a value of the wrong type")
+    if name == "use-character-maps" {
+        if v.n != 1 { fail bad }
+        let .Map(m) = w.val_at(v, 0) else { fail bad }
+        for e in w.map_entries(m) {
+            let x = w.entries[e]
+            if !(x.key is .Str { .. }) || x.val.n != 1 { fail bad }
+            let k = w.atom_str(x.key)
+            let y = w.val_at(x.val, 0)
+            if !(y is .Str { .. }) { fail bad }
+            if char_count(k) != 1 { fail err("SEPM0016", "a character map maps single characters") }
+            let c: u32 = std.text.decode_char(k, 0).c
+            p.chars.push((c, w.atom_str(y)))
+        }
+        return
+    }
+    if name == "cdata-section-elements" || name == "suppress-indentation" {
+        for i in 0..v.n {
+            let .QName { name: q, .. } = w.val_at(v, i) else { fail bad }
+            if name == "cdata-section-elements" { p.cdata.push(q) } else { p.no_indent.push(q) }
+        }
+        return
+    }
+    if v.n != 1 { fail bad }
+    let x = w.val_at(v, 0)
+    let is_flag = in_list(name, [
+        "indent", "omit-xml-declaration", "undeclare-prefixes", "include-content-type", "escape-uri-attributes", "byte-order-mark", "allow-duplicate-names",
+    ])
+    if is_flag || name == "standalone" {
+        if !(x is .Bool(_)) && !(type_of(x) is .Untyped) { fail bad }
+    } else if name == "html-version" {
+        if num_kind(x) is .Not && !(type_of(x) is .Untyped) { fail bad }
+    } else if !(x is .Str { .. }) && !(x is .QName { .. }) {
+        fail bad
+    }
+    if !in_list(name, [
+        "method", "version", "html-version", "encoding", "indent", "omit-xml-declaration", "standalone", "doctype-public", "doctype-system",
+        "undeclare-prefixes", "media-type", "normalization-form", "include-content-type", "escape-uri-attributes", "byte-order-mark",
+        "json-node-output-method", "allow-duplicate-names", "item-separator", "build-tree",
+    ]) { return }
+    let s = w.atom_str(x)
+    if name == "html-version" && s.contains(".") == false { s = "$s.0" }
+    w.set_param(mut p, name, s, 0, false, "SEPM0016")?
+}
+
+/// Reads an `output:serialization-parameters` element.
+pub fn World.params_from(mut w: World, mut p: OutProps, n: u32) fails { Err } {
+    let n = n
+    if w.nodes[n].kind is .Doc { n = w.first_child(n) }
+    if n == NONE || !(w.nodes[n].kind is .Elem) || w.uri(w.nodes[n].name) != NS_OUT || w.local(w.nodes[n].name) != "serialization-parameters" {
+        fail err("XPTY0004", "output parameters are an output:serialization-parameters element")
+    }
+    let val = w.name_of("", "value")
+    let seen: Vec<u32> = []
+    let i = w.first_child(n)
+    while i != NONE {
+        let x = w.nodes[i]
+        if x.kind is .Elem {
+            if seen.contains(x.name) { fail err("SEPM0019", "the output parameter ${w.local(x.name)} twice") }
+            seen.push(x.name)
+            let l: str = w.local(x.name).to_owned()
+            if w.uri(x.name) == NS_OUT {
+                if l == "use-character-maps" {
+                    let k = w.name_of("", "character")
+                    let ms = w.name_of("", "map-string")
+                    let c = w.first_child(i)
+                    while c != NONE {
+                        if w.nodes[c].kind is .Elem {
+                            let a1 = w.attr_of(c, k) ?? { fail err("SEPM0017", "a character map without a character") }
+                            let a2 = w.attr_of(c, ms) ?? { fail err("SEPM0017", "a character map without a string") }
+                            let from: str = w.view(w.nodes[a1].at, w.nodes[a1].n).to_owned()
+                            if char_count(from) != 1 { fail err("SEPM0017", "a character map maps single characters") }
+                            let u: u32 = std.text.decode_char(from, 0).c
+                            for m in p.chars { if m.0 == u { fail err("SEPM0018", "a character is mapped twice") } }
+                            p.chars.push((u, w.view(w.nodes[a2].at, w.nodes[a2].n).to_owned()))
+                        }
+                        c = w.next_sibling(c)
+                    }
+                } else {
+                    let a = w.attr_of(i, val) ?? { fail err("SEPM0017", "the output parameter $l has no value") }
+                    let s: str = w.view(w.nodes[a].at, w.nodes[a].n).to_owned()
+                    w.set_param(mut p, l, s, x.nsm, true, "SEPM0017")?
+                }
+            } else if w.uri(x.name) == "" {
+                fail err("SEPM0017", "unknown output parameter $l")
+            }
+        }
+        i = w.next_sibling(i)
+    }
+}

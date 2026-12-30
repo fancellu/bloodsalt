@@ -1,0 +1,238 @@
+namespace salt
+
+// Functions on maps and arrays that call no other functions.
+
+fn World.arg_map(w: World, a: Args, i: u64) -> u32 { match w.arg(a, i) { .Some(x) => match x { .Map(m) => m, _ => 0 }, .None => 0 } }
+fn World.arg_arr(w: World, a: Args, i: u64) -> u32 { match w.arg(a, i) { .Some(x) => match x { .Arr(m) => m, _ => 0 }, .None => 0 } }
+
+/// Argument `i` as a value in the heap.
+fn World.arg_keep(mut w: World, a: Args, i: u64) -> Val fails { Err } {
+    let b = w.st.len()
+    w.push_arg(a, i)
+    w.expand(b)?
+    w.keep(b)
+}
+
+/// An option in a map of options, by its name.
+pub fn World.option(mut w: World, m: u32, name: str) -> Option<Val> {
+    let k = w.str(name)
+    let e = w.map_find(m, k)
+    if e == NONE { .None } else { .Some(w.entries[e].val) }
+}
+
+fn World.fn_maps(mut w: World, g: Builtin, a: Args) fails { Err } {
+    match g.f {
+        .MapSize => w.push_int(w.maps[w.arg_map(a, 0)].n.to_i64()),
+        .MapKeys => {
+            let list = w.map_entries(w.arg_map(a, 0))
+            for e in list { let k = w.entries[e].key; w.push(k) }
+        },
+        .MapContains => { let k = w.arg(a, 1) ?? .Bool(false); w.push_bool(w.map_find(w.arg_map(a, 0), k) != NONE) },
+        .MapGet => {
+            let k = w.arg(a, 1) ?? .Bool(false)
+            let e = w.map_find(w.arg_map(a, 0), k)
+            if e != NONE { let v = w.entries[e].val; w.load(v) }
+        },
+        .MapPut => {
+            let v = w.arg_keep(a, 2)?
+            let k = w.arg(a, 1) ?? .Bool(false)
+            let r = w.map_put(w.arg_map(a, 0), k, v)
+            w.push(.Map(r))
+        },
+        .MapEntry => {
+            let v = w.arg_keep(a, 1)?
+            let k = w.arg(a, 0) ?? .Bool(false)
+            let r = w.new_map()
+            let f = w.fresh()
+            let _ = w.map_set(r, k, v, f)
+            w.push(.Map(r))
+        },
+        .MapRemove => {
+            let m = w.arg_map(a, 0)
+            for i in 0..w.count_arg(a, 1) {
+                let k = w.nth_of_arg(a, 1, i)
+                m = w.map_del(m, k)
+            }
+            w.push(.Map(m))
+        },
+        .MapMerge => {
+            let how: str = "use-first"
+            if a.n > 1 && w.option(w.arg_map(a, 1), "duplicates") is .Some(v) {
+                if v.n != 1 { fail err("XPTY0004", "the option duplicates must be one string") }
+                let x = w.val_at(v, 0)
+                if !(x is .Str { .. }) { fail err("XPTY0004", "the option duplicates must be a string") }
+                how = w.atom_str(x)
+            }
+            if how != "use-first" && how != "use-last" && how != "use-any" && how != "combine" && how != "reject" {
+                fail err("FOJS0005", "unknown value $how for the option duplicates")
+            }
+            let r = w.new_map()
+            let fresh = w.fresh()
+            for i in a.b[0]..a.b[1] {
+                let .Map(m) = w.st[i] else { continue }
+                if i == a.b[0] && a.b[1] - a.b[0] == 1 {
+                    w.push(.Map(m))
+                    return
+                }
+                let list = w.map_entries(m)
+                for e in list {
+                    let x = w.entries[e]
+                    let old = w.map_find(r, x.key)
+                    if old == NONE {
+                        let _ = w.map_set(r, x.key, x.val, fresh)
+                        continue
+                    }
+                    match how {
+                        "reject" => { fail err("FOJS0003", "the key ${show_short(w.atom_str(x.key))} is in two maps") },
+                        "use-last" => { let _ = w.map_set(r, x.key, x.val, fresh) },
+                        "combine" => {
+                            let b = w.st.len()
+                            let v = w.entries[old].val
+                            w.load(v)
+                            w.load(x.val)
+                            let both = w.keep(b)
+                            let k = w.entries[old].key
+                            let _ = w.map_set(r, k, both, fresh)
+                        },
+                        _ => {},
+                    }
+                }
+            }
+            w.push(.Map(r))
+        },
+        .MapFind => {
+            let k = w.arg(a, 1) ?? .Bool(false)
+            let found: Vec<Val> = []
+            for i in a.b[0]..a.b[1] {
+                let x = w.st[i]
+                w.find_deep(x, k, mut found)
+            }
+            let r = w.mk_arr(found)
+            w.push(r)
+        },
+        .ArrSize => w.push_int(w.arrs[w.arg_arr(a, 0)].n.to_i64()),
+        .ArrGet => {
+            let k = w.arg(a, 1) ?? .Bool(false)
+            let v = w.member(w.arg_arr(a, 0), k)?
+            w.load(v)
+        },
+        .ArrPut => {
+            let k = w.arg(a, 1) ?? .Bool(false)
+            let arr = w.arg_arr(a, 0)
+            let _ = w.member(arr, k)?
+            let ms = w.arr_members(arr)
+            ms[w.arg_int(a, 1).to_u64() - 1] = w.arg_keep(a, 2)?
+            let r = w.mk_arr(ms)
+            w.push(r)
+        },
+        .ArrAppend => {
+            let ms = w.arr_members(w.arg_arr(a, 0))
+            ms.push(w.arg_keep(a, 1)?)
+            let r = w.mk_arr(ms)
+            w.push(r)
+        },
+        .ArrSubarray => {
+            let ms = w.arr_members(w.arg_arr(a, 0))
+            let n = ms.len().to_i64()
+            let s = w.arg_int(a, 1)
+            if s < 1 || s > n + 1 { fail err("FOAY0001", "a subarray cannot start at $s in an array of $n") }
+            let len = if a.n > 2 { w.arg_int(a, 2) } else { n - s + 1 }
+            if len < 0 { fail err("FOAY0002", "the length of a subarray is negative") }
+            if len > n - s + 1 { fail err("FOAY0001", "a subarray of $len from $s is too long for an array of $n") }
+            let part: Vec<Val> = [ms[i] for i in s.to_u64() - 1..(s - 1 + len).to_u64()]
+            let r = w.mk_arr(part)
+            w.push(r)
+        },
+        .ArrRemove => {
+            let ms = w.arr_members(w.arg_arr(a, 0))
+            let gone: Vec<i64> = []
+            for i in a.b[1]..a.b[2] {
+                let v: i64 = match w.st[i] { .Int { v, .. } => v, _ => 0 }
+                if v < 1 || v > ms.len().to_i64() { fail err("FOAY0001", "there is no member $v in an array of ${ms.len()}") }
+                gone.push(v)
+            }
+            let left: Vec<Val> = []
+            for i in 0..ms.len() {
+                if !gone.contains(i.to_i64() + 1) { left.push(ms[i]) }
+            }
+            let r = w.mk_arr(left)
+            w.push(r)
+        },
+        .ArrInsert => {
+            let ms = w.arr_members(w.arg_arr(a, 0))
+            let k = w.arg_int(a, 1)
+            if k < 1 || k > ms.len().to_i64() + 1 { fail err("FOAY0001", "cannot insert at $k in an array of ${ms.len()}") }
+            let v = w.arg_keep(a, 2)?
+            let out: Vec<Val> = []
+            for i in 0..ms.len() + 1 {
+                if i.to_i64() + 1 == k { out.push(v) }
+                if i < ms.len() { out.push(ms[i]) }
+            }
+            let r = w.mk_arr(out)
+            w.push(r)
+        },
+        .ArrHead => {
+            let ms = w.arr_members(w.arg_arr(a, 0))
+            if ms.len() == 0 { fail err("FOAY0001", "an empty array has no head") }
+            w.load(ms[0])
+        },
+        .ArrTail => {
+            let ms = w.arr_members(w.arg_arr(a, 0))
+            if ms.len() == 0 { fail err("FOAY0001", "an empty array has no tail") }
+            let r = w.mk_arr([ms[i] for i in 1..ms.len()])
+            w.push(r)
+        },
+        .ArrReverse => {
+            let ms = w.arr_members(w.arg_arr(a, 0))
+            ms.reverse()
+            let r = w.mk_arr(ms)
+            w.push(r)
+        },
+        .ArrJoin => {
+            let out: Vec<Val> = []
+            for i in a.b[0]..a.b[1] {
+                if w.st[i] is .Arr(x) {
+                    for m in w.arr_members(x) { out.push(m) }
+                }
+            }
+            let r = w.mk_arr(out)
+            w.push(r)
+        },
+        .ArrFlatten => {
+            for i in a.b[0]..a.b[1] {
+                let x = w.st[i]
+                w.push_flat(x)
+            }
+        },
+        _ => {},
+    }
+}
+
+fn World.push_flat(mut w: World, x: Item) {
+    let .Arr(a) = x else {
+        w.push(x)
+        return
+    }
+    for m in w.arr_members(a) {
+        for i in 0..m.n {
+            let y = w.val_at(m, i)
+            w.push_flat(y)
+        }
+    }
+}
+
+fn World.find_deep(w: World, x: Item, k: Item, mut found: Vec<Val>) {
+    match x {
+        .Map(m) => {
+            let e = w.map_find(m, k)
+            if e != NONE { found.push(w.entries[e].val) }
+            for i in w.map_entries(m) { w.find_in(w.entries[i].val, k, mut found) }
+        },
+        .Arr(a) => { for m in w.arr_members(a) { w.find_in(m, k, mut found) } },
+        _ => {},
+    }
+}
+
+fn World.find_in(w: World, v: Val, k: Item, mut found: Vec<Val>) {
+    for i in 0..v.n { w.find_deep(w.val_at(v, i), k, mut found) }
+}

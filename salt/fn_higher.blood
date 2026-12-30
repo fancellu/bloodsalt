@@ -1,0 +1,241 @@
+namespace salt
+
+// Functions that call functions.
+
+/// Calls `f` with one item.
+fn World.call1(mut w: World, f: Item, x: Item) needs { Outside } fails { Err } {
+    let mark = w.vs.len()
+    w.vs.push(x)
+    w.call_item(f, [Val { at: mark.to_u32(), n: 1 }])?
+    w.vs.truncate(mark)
+}
+
+/// Calls a predicate on values and gives its answer.
+fn World.call_test(mut w: World, f: Item, vals: Vec<Val>) -> bool needs { Outside } fails { Err } {
+    let b = w.st.len()
+    w.call_item(f, vals)?
+    let ty = w.sty(.Atom(.Bool), .One)
+    let role = w.sym("the result of a filter function")
+    w.convert(b, ty, role)?
+    let r = w.st[b] is .Bool(true)
+    w.st.truncate(b)
+    r
+}
+
+fn World.fn_higher(mut w: World, g: Builtin, sc: u32, a: Args) needs { Outside } fails { Err } {
+    let mark = w.vs.len()
+    match g.f {
+        .FunctionArity => {
+            let n: u32 = match w.arg(a, 0) { .Some(x) => match x { .Fun(h) => w.funs[h].arity, _ => 1 }, .None => 0 }
+            w.push_int(n.to_i64())
+        },
+        .FunctionName => {
+            if w.arg(a, 0) is .Some(x) && x is .Fun(h) && w.funs[h].name != NONE {
+                let n = w.funs[h].name
+                let u: str = w.uri(n).to_owned()
+                let p = w.sym(if u == NS_FN { "fn" } else if u == NS_XS { "xs" } else if u == NS_MATH { "math" } else if u == NS_MAP { "map" } else if u == NS_ARRAY { "array" } else { "" })
+                w.push(.QName { t: .QName, name: n, pfx: p })
+            }
+        },
+        .FunctionLookup => {
+            let .QName { name, .. } = w.st[a.b[0]] else { return }
+            let n = w.arg_int(a, 1)
+            if n < 0 || n > 1_000_000 { return }
+            let c = Comp { sc: w.scs[sc], xslt: w.is_xslt }
+            if w.fn_item(mut c, name, n.to_u32())? is .Some(f) {
+                // The package's own function, even where something overrides it.
+                let k = CKey { kind: .Function, name, n: n.to_u32() }
+                if w.funs[f].kind is .User { .. } && w.pr.pkgs[c.sc.pkg].own.get_cloned(k) is .Some(at) { w.funs[f].kind = .User { f: at, at: 0 } }
+                let e = w.op(.FnRef { f, sc })
+                w.eval(e)?
+            }
+        },
+        .Apply => {
+            let .Some(f) = w.arg(a, 0) else { return }
+            let vals = w.arr_members(w.arg_arr(a, 1))
+            let arity: u32 = if f is .Fun(h) { w.funs[h].arity } else { 1 }
+            if arity.to_u64() != vals.len() { fail err("FOAP0001", "a function with $arity parameters is applied to ${vals.len()} arguments") }
+            w.call_item(f, vals)?
+        },
+        .ForEach => {
+            let f = w.st[a.b[1]]
+            for i in 0..w.count_arg(a, 0) {
+                let x = w.nth_of_arg(a, 0, i)
+                w.call1(f, x)?
+            }
+        },
+        .FilterFn => {
+            let f = w.st[a.b[1]]
+            for i in 0..w.count_arg(a, 0) {
+                let x = w.nth_of_arg(a, 0, i)
+                w.vs.push(x)
+                if w.call_test(f, [Val { at: mark.to_u32(), n: 1 }])? { w.push(x) }
+                w.vs.truncate(mark)
+            }
+        },
+        .ForEachPair => {
+            let f = w.st[a.b[2]]
+            for i in 0..std.num.min(w.count_arg(a, 0), w.count_arg(a, 1)) {
+                let x = w.nth_of_arg(a, 0, i)
+                let y = w.nth_of_arg(a, 1, i)
+                w.vs.push(x)
+                w.vs.push(y)
+                w.call_item(f, [Val { at: mark.to_u32(), n: 1 }, Val { at: mark.to_u32() + 1, n: 1 }])?
+                w.vs.truncate(mark)
+            }
+        },
+        .FoldLeft | .FoldRight => {
+            let f = w.st[a.b[2]]
+            let n = w.count_arg(a, 0)
+            let acc = w.arg_val(a, 1)
+            for i in 0..n {
+                let x = w.nth_of_arg(a, 0, if g.f == .FoldLeft { i } else { n - 1 - i })
+                let at = w.vs.len().to_u32()
+                w.vs.push(x)
+                let one = Val { at, n: 1 }
+                let b = w.st.len()
+                w.call_item(f, if g.f == .FoldLeft { [acc, one] } else { [one, acc] })?
+                w.expand(b)?
+                // The new accumulator takes the place of the old one.
+                w.vs.truncate(mark)
+                acc = w.to_vars(b)
+            }
+            w.load(acc)
+        },
+        .MapForEach => {
+            let f = w.st[a.b[1]]
+            for e in w.map_entries(w.arg_map(a, 0)) {
+                let k = w.entries[e].key
+                let v = w.entries[e].val
+                w.vs.push(k)
+                w.call_item(f, [Val { at: mark.to_u32(), n: 1 }, v])?
+                w.vs.truncate(mark)
+            }
+        },
+        .ArrForEach => {
+            let f = w.st[a.b[1]]
+            let out: Vec<Val> = []
+            for m in w.arr_members(w.arg_arr(a, 0)) {
+                let b = w.st.len()
+                w.call_item(f, [m])?
+                out.push(w.keep(b))
+            }
+            let r = w.mk_arr(out)
+            w.push(r)
+        },
+        .ArrFilter => {
+            let f = w.st[a.b[1]]
+            let out: Vec<Val> = []
+            for m in w.arr_members(w.arg_arr(a, 0)) {
+                if w.call_test(f, [m])? { out.push(m) }
+            }
+            let r = w.mk_arr(out)
+            w.push(r)
+        },
+        .ArrFoldLeft | .ArrFoldRight => {
+            let f = w.st[a.b[2]]
+            let acc = w.arg_val(a, 1)
+            let ms = w.arr_members(w.arg_arr(a, 0))
+            for i in 0..ms.len() {
+                let m = ms[if g.f == .ArrFoldLeft { i } else { ms.len() - 1 - i }]
+                let b = w.st.len()
+                w.call_item(f, if g.f == .ArrFoldLeft { [acc, m] } else { [m, acc] })?
+                w.vs.truncate(mark)
+                acc = w.to_vars(b)
+            }
+            w.load(acc)
+        },
+        .ArrPair => {
+            let f = w.st[a.b[2]]
+            let x = w.arr_members(w.arg_arr(a, 0))
+            let y = w.arr_members(w.arg_arr(a, 1))
+            let out: Vec<Val> = []
+            for i in 0..std.num.min(x.len(), y.len()) {
+                let b = w.st.len()
+                w.call_item(f, [x[i], y[i]])?
+                out.push(w.keep(b))
+            }
+            let r = w.mk_arr(out)
+            w.push(r)
+        },
+        .SortFn | .ArrSort => {
+            let coll = w.arg_coll(a, 1, sc)?
+            let items: Vec<Val> = []
+            if g.f == .ArrSort { items = w.arr_members(w.arg_arr(a, 0)) } else {
+                let b = w.st.len()
+                w.push_arg(a, 0)
+                w.expand(b)?
+                let v = w.keep(b)
+                for i in 0..v.n { items.push(Val { at: v.at + i, n: 1 }) }
+            }
+            let keys: Vec<Val> = []
+            for v in items {
+                let b = w.st.len()
+                if a.n > 2 {
+                    let f = w.st[a.b[2]]
+                    w.call_item(f, [v])?
+                } else {
+                    w.load(v)
+                }
+                w.atomize(b)?
+                keys.push(w.keep(b))
+            }
+            let order = w.sort_order(keys, coll)?
+            if g.f == .ArrSort {
+                let r = w.mk_arr([items[i] for i in order])
+                w.push(r)
+            } else {
+                for i in order { let v = items[i]; w.load(v) }
+            }
+        },
+        _ => {},
+    }
+    w.vs.truncate(mark)
+}
+
+/// The order that sorts these keys, keeping equal ones as they are.
+fn World.sort_order(w: World, keys: Vec<Val>, coll: u32) -> Vec<u64> fails { Err } {
+    let idx: Vec<u64> = [i for i in 0..keys.len()]
+    // A merge sort, because comparing can fail.
+    let width: u64 = 1
+    while width < idx.len() {
+        let next: Vec<u64> = Vec.with_capacity(idx.len())
+        let lo: u64 = 0
+        while lo < idx.len() {
+            let mid = std.num.min(lo + width, idx.len())
+            let hi = std.num.min(lo + width * 2, idx.len())
+            let i = lo
+            let j = mid
+            while i < mid || j < hi {
+                if j >= hi || i < mid && !(w.cmp_vals(keys[idx[i]], keys[idx[j]], coll)? is .Greater) {
+                    next.push(idx[i])
+                    i += 1
+                } else {
+                    next.push(idx[j])
+                    j += 1
+                }
+            }
+            lo = hi
+        }
+        idx = next
+        width *= 2
+    }
+    idx
+}
+
+/// Compares sort keys: item by item, a shorter one first, NaN before other numbers.
+fn World.cmp_vals(w: World, a: Val, b: Val, coll: u32) -> Ordering fails { Err } {
+    for i in 0..std.num.min(a.n, b.n) {
+        let x = w.typed(w.val_at(a, i))
+        let y = w.typed(w.val_at(b, i))
+        let nx = num_kind(x) is .Dbl | .Flt && w.to_dbl(x).is_nan()
+        let ny = num_kind(y) is .Dbl | .Flt && w.to_dbl(y).is_nan()
+        if nx || ny {
+            if nx && ny { continue }
+            return if nx { .Less } else { .Greater }
+        }
+        let o = w.atom_cmp(x, y, coll, false)? ?? .Equal
+        if !(o is .Equal) { return o }
+    }
+    a.n.cmp(b.n)
+}

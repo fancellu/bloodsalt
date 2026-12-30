@@ -1,0 +1,38 @@
+namespace salt
+
+test "names" {
+    assert is_ncname("a-b.c")
+    assert is_ncname("é1")
+    assert !is_ncname("1a")
+    assert !is_ncname("a:b")
+    assert is_qname("a:b")
+    assert !is_qname("a:b:c")
+    assert !is_qname(":b")
+}
+
+test "relative URIs resolve as RFC 3986 says" {
+    let base = "http://a/b/c/d;p?q"
+    assert resolve_uri(base, "g") == "http://a/b/c/g"
+    assert resolve_uri(base, "./g/") == "http://a/b/c/g/"
+    assert resolve_uri(base, "/g") == "http://a/g"
+    assert resolve_uri(base, "//g") == "http://g"
+    assert resolve_uri(base, "?y") == "http://a/b/c/d;p?y"
+    assert resolve_uri(base, "#s") == "http://a/b/c/d;p?q#s"
+    assert resolve_uri(base, "..") == "http://a/b/"
+    assert resolve_uri(base, "../../../g") == "http://a/g"
+    assert resolve_uri(base, "") == base
+    assert resolve_uri("file:///C:/x/y.xml", "z.xml") == "file:///C:/x/z.xml"
+    assert resolve_uri(base, "urn:x") == "urn:x"
+}
+
+test "encodings" {
+    assert decode([0xE9], "iso-8859-1")? == "é"
+    assert decode([0xFE, 0xFF, 0, 0x41, 0xD8, 0x3D, 0xDE, 0x00], "")? == "A😀"
+    assert decode_xml(std.bytes.of_str("<?xml version='1.0' encoding='us-ascii'?>\r\n<a/>"))? == "<?xml version='1.0' encoding='us-ascii'?>\n<a/>"
+}
+
+test "whitespace" {
+    assert collapse_ws("  a \n b ") == "a b"
+    assert trim_ws(" a b\t") == "a b"
+    assert words(" x  yy ").len() == 2
+}

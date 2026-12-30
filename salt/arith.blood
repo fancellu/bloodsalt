@@ -1,0 +1,119 @@
+namespace salt
+
+// Arithmetic between items of any type, dates and durations included.
+
+const NANO: i64 = 1_000_000_000
+
+/// The seconds of a duration or time as an exact decimal.
+pub fn seconds_dec(s: i64, ns: i64) -> BigDec {
+    if ns == 0 { return BigDec.of(s, 0) }
+    BigDec.of(s, 0).add(BigDec.of(ns, 9))
+}
+
+/// An exact number of seconds as a duration, rounded to nanoseconds.
+fn dur_of(t: T, d: BigDec) -> Item fails { Err } {
+    let n = d.round(9, .HalfEven).scaled_up(9)
+    let (q, r) = std.bigint.BigInt.div_rem(n, std.bigint.BigInt.from_i64(NANO)) ?? { fail err("FODT0002", "a duration is out of range") }
+    let s = q.to_i64_checked() ?? { fail err("FODT0002", "a duration is out of range") }
+    let ns = r.to_i64_checked() ?? 0
+    if s > 9_000_000_000_000_000 || s < -9_000_000_000_000_000 { fail err("FODT0002", "a duration is out of range") }
+    .Dur { t, m: 0, s, ns: ns.to_i32() }
+}
+
+/// The number times 10^s, for a value with at most `s` digits after the point.
+fn BigDec.scaled_up(d: BigDec, s: u32) -> std.bigint.BigInt { d.scaled(s) }
+
+fn months_of(t: T, x: f64) -> Item fails { Err } {
+    let r = (x + 0.5).floor()
+    if r.abs() > 2_147_483_647.0 { fail err("FODT0002", "a duration is out of range") }
+    .Dur { t, m: r.to_i32(), s: 0, ns: 0 }
+}
+
+fn World.date_plus(w: World, t: T, tz: i16, ns: u32, s: i64, m: i64, ds: i64, dns: i32) -> Item fails { Err } {
+    let _ = w
+    let s = if m == 0 { s } else { add_months(s, m) }
+    let n = ns.to_i64() + dns.to_i64()
+    let carry = floor_div(n, NANO)
+    let total = s.checked_add(ds) ?? { fail err("FODT0001", "a date is out of range") }
+    total = total.checked_add(carry) ?? { fail err("FODT0001", "a date is out of range") }
+    if t is .Date {
+        // Only whole days count.
+        total = floor_div(total, DAY) * DAY
+        n = 0
+    }
+    if t is .Time { total = floor_mod(total, DAY) + days_of(1972, 12, 31) * DAY }
+    if total.abs() > 6_000_000_000_000_000_000 { fail err("FODT0001", "a date is out of range") }
+    .Dt { t, tz, ns: floor_mod(n, NANO).to_u32(), s: total }
+}
+
+/// `a op b` for two atomic values.
+pub fn World.arith(mut w: World, op: Arith, a: Item, b: Item, v1: bool) -> Item fails { Err } {
+    let x = a
+    let y = b
+    if v1 {
+        if num_kind(x) == .Not && !(x is .Dt { .. } | .Dur { .. }) { x = .Dbl(w.number_fn(x)?) }
+        if num_kind(y) == .Not && !(y is .Dt { .. } | .Dur { .. }) { y = .Dbl(w.number_fn(y)?) }
+        // Numbers are doubles in version 1.0.
+        if num_kind(x) != .Not && num_kind(y) != .Not {
+            x = .Dbl(w.to_dbl(x))
+            y = .Dbl(w.to_dbl(y))
+        }
+    }
+    if type_of(x) is .Untyped { x = w.cast(x, .Dbl, 0)? }
+    if type_of(y) is .Untyped { y = w.cast(y, .Dbl, 0)? }
+    if num_kind(x) != .Not && num_kind(y) != .Not { return w.arith_num(op, x, y)? }
+    // Dates.
+    if x is .Dt { t, tz, ns, s } {
+        if y is .Dur { t: dt, m, s: ds, ns: dns } && op is .Add | .Sub && (dt is .Ymd && t.prim() is .DateTime | .Date || dt is .Dtd && t.prim() is .DateTime | .Date | .Time) {
+            let base: T = t.prim()
+            if op == .Add { return w.date_plus(base, tz, ns, s, m.to_i64(), ds, dns)? }
+            return w.date_plus(base, tz, ns, s, -m.to_i64(), -ds, -dns)?
+        }
+        if y is .Dt { t: t2, tz: z2, ns: n2, s: s2 } && op == .Sub && t.prim() == t2.prim() && t.prim() is .DateTime | .Date | .Time {
+            let d = utc(s, tz, w.tz) - utc(s2, z2, w.tz)
+            return dur_of(.Dtd, seconds_dec(d, ns.to_i64() - n2.to_i64()))?
+        }
+    }
+    if op == .Add && x is .Dur { .. } && y is .Dt { .. } { return w.arith(op, y, x, false)? }
+    // Durations.
+    if x is .Dur { t, m, s, ns } {
+        if y is .Dur { t: t2, m: m2, s: s2, ns: n2 } && t == t2 && !(t is .Dur) {
+            match op {
+                .Add | .Sub => {
+                    let k: i64 = if op == .Add { 1 } else { -1 }
+                    if t is .Ymd {
+                        let r = m.to_i64() + k * m2.to_i64()
+                        if r > 2_147_483_647 || r < -2_147_483_648 { fail err("FODT0002", "a duration is out of range") }
+                        return .Dur { t, m: r.to_i32(), s: 0, ns: 0 }
+                    }
+                    let p = seconds_dec(s, ns.to_i64())
+                    let q = seconds_dec(s2, n2.to_i64())
+                    return dur_of(t, if op == .Add { p.add(q) } else { p.sub(q) })?
+                },
+                .Div => {
+                    let p = if t is .Ymd { BigDec.of(m.to_i64(), 0) } else { seconds_dec(s, ns.to_i64()) }
+                    let q = if t is .Ymd { BigDec.of(m2.to_i64(), 0) } else { seconds_dec(s2, n2.to_i64()) }
+                    if q.is_zero() { fail err("FOAR0001", "division by a duration of zero") }
+                    return w.mk_dec(p.div(q))
+                },
+                _ => {},
+            }
+        }
+        if num_kind(y) != .Not && op is .Mul | .Div && !(t is .Dur) {
+            let f = w.to_dbl(y)
+            if f.is_nan() { fail err("FOCA0005", "a duration cannot be multiplied or divided by NaN") }
+            if op == .Div && f == 0.0 { fail err("FODT0002", "a duration divided by zero") }
+            if f.is_infinite() {
+                if op == .Mul { fail err("FODT0002", "a duration multiplied by infinity") }
+                return .Dur { t, m: 0, s: 0, ns: 0 }
+            }
+            if t is .Ymd { return months_of(t, if op == .Mul { m.to_f64() * f } else { m.to_f64() / f })? }
+            let n = w.exact(y)
+            let p = seconds_dec(s, ns.to_i64())
+            return dur_of(t, if op == .Mul { p.mul(n) } else { p.div(n) })?
+        }
+    }
+    if op == .Mul && num_kind(x) != .Not && y is .Dur { .. } { return w.arith(op, y, x, false)? }
+    let sign = match op { .Add => "+", .Sub => "-", .Mul => "*", .Div => "div", .Idiv => "idiv", .Mod => "mod" }
+    fail err("XPTY0004", "$sign does not work on ${w.show_kind(a)} and ${w.show_kind(b)}")
+}

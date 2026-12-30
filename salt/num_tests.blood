@@ -1,0 +1,58 @@
+namespace salt
+
+fn dec(s: str) -> BigDec { BigDec.parse(s) ?? BigDec.of(0, 0) }
+
+test "decimals add, multiply and divide" {
+    assert dec("1.10").add(dec("2.205")).to_str() == "3.305"
+    assert dec("-1.5").mul(dec("0.5")).to_str() == "-0.75"
+    assert BigDec.trimmed(dec("1").div(dec("3"))).to_str() == "0.333333333333333333"
+    assert BigDec.trimmed(dec("2").div(dec("-3"))).to_str() == "-0.666666666666666667"
+    assert BigDec.trimmed(dec("10").div(dec("4"))).to_str() == "2.5"
+    assert BigDec.trimmed(dec("0.00001").div(dec("100000"))).to_str() == "0.0000000001"
+}
+
+test "rounding" {
+    assert dec("2.5").round(0, .HalfUp).to_str() == "3"
+    assert dec("-2.5").round(0, .HalfUp).to_str() == "-2"
+    assert dec("2.5").round(0, .HalfEven).to_str() == "2"
+    assert dec("1.125").round(2, .HalfEven).to_str() == "1.12"
+    assert dec("8452").round(-2, .HalfUp).to_str() == "8500"
+    assert dec("-1.1").round(0, .Floor).to_str() == "-2"
+}
+
+test "doubles print as XPath wants" {
+    assert fmt_dbl(1.0) == "1"
+    assert fmt_dbl(1.5) == "1.5"
+    assert fmt_dbl(0.000001) == "0.000001"
+    assert fmt_dbl(1000000.0) == "1.0E6"
+    assert fmt_dbl(123456789.5) == "1.234567895E8"
+    assert fmt_dbl(-0.0) == "-0"
+    assert fmt_dbl(1.0e-7) == "1.0E-7"
+    assert fmt_dbl(999999.5) == "999999.5"
+    assert fmt_flt(3.4028235e38) == "3.4028235E38"
+    assert fmt_flt(0.1) == "0.1"
+}
+
+test "doubles convert to decimals exactly" {
+    assert BigDec.from_f64(0.1).to_str() == "0.1000000000000000055511151231257827021181583404541015625"
+    assert BigDec.from_f64(-2.5).to_str() == "-2.5"
+    assert BigDec.from_f64(1.0e20).to_str() == "100000000000000000000"
+}
+
+test "arithmetic on items grows past 64 bits and back" {
+    let w = World.new()
+    let max = int(std.i64.MAX)
+    let big = w.arith_num(.Add, max, int(1))?
+    assert w.num_str(big) == "9223372036854775808"
+    let back = w.arith_num(.Sub, big, int(1))?
+    assert back is .Int { .. }
+    let m = w.arith_num(.Idiv, int(std.i64.MIN), int(-1))?
+    assert w.num_str(m) == "9223372036854775808"
+    let q = w.arith_num(.Div, int(7), int(2))?
+    assert w.num_str(q) == "3.5"
+    let r = w.arith_num(.Mod, int(-7), int(2))?
+    assert w.num_str(r) == "-1"
+    assert f_mod(5.5, 2.0) == 1.5
+    assert f_mod(-1.0e300, 7.0) == -1.0
+    assert f_mod(1.0, 0.1) == 0.09999999999999995
+}

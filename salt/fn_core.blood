@@ -1,0 +1,253 @@
+namespace salt
+
+// The built-in functions: dispatch, and the short ones.
+
+pub fn Args.len(a: Args, i: u64) -> u64 { a.b[i + 1] - a.b[i] }
+
+pub fn World.arg(w: World, a: Args, i: u64) -> Option<Item> {
+    if i >= a.n.to_u64() || a.len(i) == 0 { return .None }
+    .Some(w.st[a.b[i]])
+}
+
+/// A string argument; empty when there is none.
+pub fn World.arg_str(w: World, a: Args, i: u64) -> str {
+    match w.arg(a, i) { .Some(x) => w.atom_str(x), .None => "" }
+}
+
+/// An integer argument, cut to 64 bits.
+pub fn World.arg_int(w: World, a: Args, i: u64) -> i64 {
+    match w.arg(a, i) {
+        .Some(x) => match x {
+            .Int { v, .. } => v,
+            .BigInt { h, .. } => if w.bigs[h].is_neg() { std.i64.MIN } else { std.i64.MAX },
+            _ => 0,
+        },
+        .None => 0,
+    }
+}
+
+pub fn World.arg_dbl(w: World, a: Args, i: u64) -> f64 {
+    match w.arg(a, i) { .Some(x) => w.to_dbl(x), .None => std.f64.NAN }
+}
+
+/// The collation in argument `i`, or the default one.
+pub fn World.arg_coll(mut w: World, a: Args, i: u64, sc: u32) -> u32 fails { Err } {
+    if w.arg(a, i) is .None { return w.scs[sc].coll }
+    let base: str = w.symv(w.scs[sc].base).to_owned()
+    let s = w.arg_str(a, i)
+    w.coll_id(s, base)?
+}
+
+pub fn World.push(mut w: World, x: Item) { w.st.push(x) }
+pub fn World.push_str(mut w: World, s: str) { let x = w.str(s); w.st.push(x) }
+pub fn World.push_bool(mut w: World, b: bool) { w.st.push(.Bool(b)) }
+pub fn World.push_int(mut w: World, v: i64) { w.st.push(int(v)) }
+
+/// Pushes a copy of argument `i`.
+pub fn World.push_arg(mut w: World, a: Args, i: u64) {
+    for k in a.b[i]..a.b[i + 1] {
+        let x = w.st[k]
+        w.st.push(x)
+    }
+}
+
+/// Moves argument `i` to the variable stack.
+pub fn World.arg_val(mut w: World, a: Args, i: u64) -> Val {
+    let at = w.vs.len().to_u32()
+    for k in a.b[i]..a.b[i + 1] {
+        let x = w.st[k]
+        w.vs.push(x)
+    }
+    Val { at, n: a.len(i).to_u32() }
+}
+
+/// For functions that take the context item when they have no argument.
+fn World.with_context(mut w: World, mut a: Args) fails { Err } {
+    if !w.cx.has { fail err("XPDY0002", "there is no context item here") }
+    let x = w.cx.it
+    w.st.push(x)
+    a.n += 1
+    a.b[a.n] = w.st.len()
+}
+
+fn World.with_node(mut w: World, mut a: Args) fails { Err } {
+    w.with_context(mut a)?
+    if !is_node(w.cx.it) { fail err("XPTY0004", "the context item is ${w.show_kind(w.cx.it)}, not a node") }
+}
+
+/// Calls a built-in function; it pushes its result above its arguments.
+pub fn World.builtin(mut w: World, f: u32, sc: u32, a: Args) needs { Outside } fails { Err } {
+    let g = w.builtins[f]
+    if g.arity == 0 && g.focus {
+        let wants: u32 = match g.f {
+            .StringFn | .Data | .Number => 1,
+            .NameFn | .LocalName | .NamespaceUri | .NodeNameFn | .GenerateId | .RootFn | .HasChildren | .Nilled | .BaseUri | .DocumentUri | .PathFn => 2,
+            _ => 0,
+        }
+        if wants > 0 {
+            // The context item becomes the argument, and is taken away afterwards.
+            let top = w.st.len()
+            let b = a
+            if wants == 1 { w.with_context(mut b)? } else { w.with_node(mut b)? }
+            w.builtin_on(g, sc, b)?
+            w.drop_under(top, top + 1)
+            return
+        }
+    }
+    w.builtin_on(g, sc, a)?
+}
+
+fn World.builtin_on(mut w: World, g: Builtin, sc: u32, a: Args) needs { Outside } fails { Err } {
+    match g.f {
+        .Position => {
+            if !w.cx.has { fail err("XPDY0002", "position() needs a context item") }
+            w.push_int(w.cx.pos.to_i64())
+        },
+        .Last => {
+            if !w.cx.has { fail err("XPDY0002", "last() needs a context item") }
+            w.push_int(w.cx.last.to_i64())
+        },
+        .Count => w.push_int(w.count_arg(a, 0).to_i64()),
+        .Empty => w.push_bool(a.len(0) == 0),
+        .Exists => w.push_bool(a.len(0) != 0),
+        .NotFn => { let r = w.ebv_arg(a, 0)?; w.push_bool(!r) },
+        .Boolean => { let r = w.ebv_arg(a, 0)?; w.push_bool(r) },
+        .StringFn => {
+            match w.arg(a, 0) {
+                .None => w.push_str(""),
+                .Some(x) => match x {
+                    .Str { at, n, .. } => w.push(.Str { t: .Str, n, at }),
+                    .Node(k) => { let (at, n) = w.node_text(k); w.push(.Str { t: .Str, n, at }) },
+                    _ => { let s = w.string_fn(x)?; w.push_str(s) },
+                },
+            }
+        },
+        .Data => {
+            let b = w.st.len()
+            w.push_arg(a, 0)
+            w.atomize(b)?
+        },
+        .Number => {
+            let r = match w.arg(a, 0) { .Some(x) => w.number_fn(x)?, .None => std.f64.NAN }
+            w.push(.Dbl(r))
+        },
+        .TrueFn => w.push_bool(true),
+        .FalseFn => w.push_bool(false),
+        .ErrorFn => w.fn_error(a)?,
+        .Trace => {
+            let label = if a.n > 1 { w.arg_str(a, 1) } else { "trace" }
+            let n = w.count_arg(a, 0)
+            let shown: str = if n == 1 { let x = w.st[a.b[0]]; if is_atomic(x) || is_node(x) { w.text_of(x) } else { w.show_kind(x) } } else { "$n items" }
+            Outside.message("$label: $shown")
+            w.push_arg(a, 0)
+        },
+        .ZeroOrOne => { if w.count_arg(a, 0) > 1 { fail err("FORG0003", "zero-or-one() got several items") } else { w.push_arg(a, 0) } },
+        .OneOrMore => { if a.len(0) == 0 { fail err("FORG0004", "one-or-more() got nothing") } else { w.push_arg(a, 0) } },
+        .ExactlyOne => { if w.count_arg(a, 0) != 1 { fail err("FORG0005", "exactly-one() got ${w.count_arg(a, 0)} items") } else { w.push_arg(a, 0) } },
+        .Abs | .Ceiling | .Floor | .RoundFn | .RoundEven => {
+            if w.arg(a, 0) is .Some(x) {
+                let digits: i64 = if a.n > 1 { w.arg_int(a, 1) } else { 0 }
+                let r: Item = match g.f {
+                    .Abs => match x {
+                        .Dbl(d) => .Dbl(d.abs()),
+                        .Flt(d) => .Flt(d.abs()),
+                        _ => if w.num_cmp(x, int(0)) is .Some(.Less) { w.neg(x) } else { w.plain(x) },
+                    },
+                    .Ceiling => w.round_num(w.plain(x), 0, .Ceil),
+                    .Floor => w.round_num(w.plain(x), 0, .Floor),
+                    .RoundFn => w.round_num(w.plain(x), std.num.clamp(digits, -100_000, 100_000), .HalfUp),
+                    _ => w.round_num(w.plain(x), std.num.clamp(digits, -100_000, 100_000), .HalfEven),
+                }
+                w.push(r)
+            }
+        },
+        .Compare | .CodepointEqual | .CodepointsToString | .Contains | .ContainsToken | .EncodeForUri | .EndsWith | .EscapeHtmlUri
+            | .IriToUri | .LowerCase | .Matches | .NormalizeSpace | .NormalizeUnicode | .Replace | .StartsWith | .StringJoin
+            | .StringLength | .StringToCodepoints | .Substring | .SubstringAfter | .SubstringBefore | .Tokenize | .Translate
+            | .UpperCase | .AnalyzeString | .CollationKey | .ResolveUri | .FormatInteger | .FormatNumber => w.fn_string(g, sc, a)?,
+        .Head | .Tail | .Reverse | .Remove | .InsertBefore | .Subsequence | .IndexOf | .DistinctValues | .DeepEqual | .Unordered
+            | .Avg | .Sum | .MaxFn | .MinFn => w.fn_sequence(g, sc, a)?,
+        .AdjustDt | .DateTimeFn | .DayFrom | .DurPart | .FormatDate | .ParseIetf | .CurrentDate | .CurrentDateTime | .CurrentTime
+            | .ImplicitTz => w.fn_date(g, sc, a)?,
+        .BaseUri | .DocumentUri | .ElementWithId | .GenerateId | .HasChildren | .IdFn | .Idref | .InScopePrefixes | .Innermost
+            | .LangFn | .LocalName | .LocalNameFromQName | .NameFn | .NamespaceUri | .NamespaceUriForPrefix | .NamespaceUriFromQName
+            | .Nilled | .NodeNameFn | .Outermost | .PathFn | .PrefixFromQName | .QNameFn | .ResolveQName | .RootFn => w.fn_node(g, sc, a)?,
+        .Doc | .DocAvailable | .Collection | .UriCollection | .UnparsedText | .UnparsedTextAvailable | .UnparsedTextLines | .EnvVar
+            | .EnvVars | .ParseXml | .ParseXmlFragment | .ParseJson | .JsonDoc | .JsonToXml | .XmlToJson | .Serialize | .DefaultCollation
+            | .DefaultLanguage | .StaticBaseUri | .RandomGen | .LoadXquery => w.fn_outside(g, sc, a)?,
+        .Apply | .FilterFn | .FoldLeft | .FoldRight | .ForEach | .ForEachPair | .FunctionArity | .FunctionLookup | .FunctionName | .SortFn
+            | .MapForEach | .ArrForEach | .ArrFilter | .ArrFoldLeft | .ArrFoldRight | .ArrPair | .ArrSort => w.fn_higher(g, sc, a)?,
+        .MapMerge | .MapSize | .MapKeys | .MapContains | .MapGet | .MapFind | .MapPut | .MapEntry | .MapRemove | .ArrSize | .ArrGet
+            | .ArrPut | .ArrAppend | .ArrSubarray | .ArrRemove | .ArrInsert | .ArrHead | .ArrTail | .ArrReverse | .ArrJoin | .ArrFlatten => w.fn_maps(g, a)?,
+        .MathPi | .MathExp | .MathExp10 | .MathLog | .MathLog10 | .MathPow | .MathSqrt | .MathSin | .MathCos | .MathTan | .MathAsin
+            | .MathAcos | .MathAtan | .MathAtan2 => w.fn_math(g.f, a),
+        _ => w.fn_xslt(g, sc, a)?,
+    }
+}
+
+/// An integer of a derived type as a plain one.
+fn World.plain(w: World, x: Item) -> Item {
+    let _ = w
+    match x { .Int { v, .. } => int(v), .BigInt { h, .. } => .BigInt { t: .Int, h }, _ => x }
+}
+
+pub fn World.count_arg(w: World, a: Args, i: u64) -> u64 {
+    let n = a.len(i)
+    if n == 1 && w.st[a.b[i]] is .Range { a: x, b: y } { span(x, y) } else { n }
+}
+
+fn World.ebv_arg(mut w: World, a: Args, i: u64) -> bool fails { Err } {
+    let b = w.st.len()
+    if a.len(i) > 0 && is_node(w.st[a.b[i]]) { return true }
+    w.push_arg(a, i)
+    let r = w.ebv(b)?
+    w.st.truncate(b)
+    r
+}
+
+fn World.fn_error(mut w: World, a: Args) fails { Err } {
+    let e = Err { code: "FOER0000", msg: if a.n > 1 { w.arg_str(a, 1) } else { "fn:error() was called" } }
+    if w.arg(a, 0) is .Some(q) && q is .QName { name, pfx, .. } {
+        e.code = w.local(name).to_owned()
+        let u: str = w.uri(name).to_owned()
+        if u != NS_ERR {
+            e.ns = if u == "" { "-" } else { u }
+            e.pfx = w.symv(pfx).to_owned()
+        }
+    }
+    if a.n > 2 {
+        let b = w.st.len()
+        w.push_arg(a, 2)
+        let v = w.keep(b)
+        e.at = v.at
+        e.n = v.n
+        e.has_val = true
+    }
+    fail e
+}
+
+fn World.fn_math(mut w: World, f: F, a: Args) {
+    if f == .MathPi {
+        w.push(.Dbl(std.f64.PI))
+        return
+    }
+    if a.len(0) == 0 { return }
+    let x = w.arg_dbl(a, 0)
+    let y = if a.n > 1 { w.arg_dbl(a, 1) } else { 0.0 }
+    let r = match f {
+        .MathExp => x.exp(),
+        .MathExp10 => std.f64.pow(10.0, x),
+        .MathLog => x.ln(),
+        .MathLog10 => x.log10(),
+        .MathPow => std.f64.pow(x, y),
+        .MathSqrt => x.sqrt(),
+        .MathSin => x.sin(),
+        .MathCos => x.cos(),
+        .MathTan => x.tan(),
+        .MathAsin => x.asin(),
+        .MathAcos => x.acos(),
+        .MathAtan => x.atan(),
+        _ => std.f64.atan2(x, y),
+    }
+    w.push(.Dbl(r))
+}

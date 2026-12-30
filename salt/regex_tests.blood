@@ -1,0 +1,49 @@
+namespace salt
+
+fn hits(p: str, flags: str, s: str) -> str fails { Err } {
+    let r = compile_regex(p, flags, false)?
+    let all = r.find_all(s)
+    let k = (r.groups.to_u64() + 1) * 2
+    std.text.join([s[all[i * k]..all[i * k + 1]].clone() for i in 0..all.len() / k], "|")
+}
+
+fn bad_regex(p: str) -> bool { (try compile_regex(p, "", false)).is_err() }
+
+test "matching" {
+    assert hits("a+", "", "baaca")? == "aa|a"
+    assert hits("a+?", "", "aa")? == "a|a"
+    assert hits("(ab|a)(c|bcd)", "", "abcd")? == "abc"
+    assert hits("(a)\\1", "", "aabaa")? == "aa|aa"
+    assert hits("[a-z-[aeiou]]+", "", "hello")? == "h|ll"
+    assert hits("\\p{Lu}", "", "aBcÉ")? == "B|É"
+    assert hits("STRASSE", "i", "strasse")? == "strasse"
+    assert hits("^b", "m", "a\nb\nb")? == "b|b"
+    assert hits("a.c", "", "a\nc")? == ""
+    assert hits("a.c", "s", "a\nc")? == "a\nc"
+    assert hits("a b", "x", "ab")? == "ab"
+    assert hits("a.b", "q", "axb a.b")? == "a.b"
+    assert hits("(a*)*b", "", "aaab")? == "aaab"
+    assert hits("x{2,3}", "", "xxxxx")? == "xxx|xx"
+    assert hits("\\p{IsGreek}+", "", "abγδ")? == "γδ"
+}
+
+test "a pattern that explodes still ends" {
+    let s: str = ""
+    for _ in 0..2000 { s.push("a") }
+    assert hits("(a+)+b", "", s)? == ""
+}
+
+test "what is not a regular expression" {
+    assert bad_regex("(")
+    assert bad_regex("a)")
+    assert bad_regex("[")
+    assert bad_regex("[]")
+    assert bad_regex("*")
+    assert bad_regex("a**")
+    assert bad_regex("a{2,1}")
+    assert bad_regex("\\q")
+    assert bad_regex("(a\\1)")
+    assert bad_regex("[b-a]")
+    assert bad_regex("\\p{Foo}")
+    assert bad_regex("(?=a)")
+}

@@ -1,0 +1,243 @@
+namespace salt
+
+// Functions on dates, times and durations.
+
+fn World.fn_date(mut w: World, g: Builtin, sc: u32, a: Args) fails { Err } {
+    let _ = sc
+    match g.f {
+        .CurrentDateTime => {
+            let x = w.now
+            if x is .Dt { tz, ns, s, .. } { w.push(.Dt { t: .Stamp, tz, ns, s }) }
+        },
+        .CurrentDate => { let x = w.cast(w.now, .Date, 0)?; w.push(x) },
+        .CurrentTime => { let x = w.cast(w.now, .Time, 0)?; w.push(x) },
+        .ImplicitTz => w.push(.Dur { t: .Dtd, m: 0, s: w.tz.to_i64() * 60, ns: 0 }),
+        .DateTimeFn => {
+            if a.len(0) == 0 || a.len(1) == 0 { return }
+            let .Dt { tz: z1, s: d, .. } = w.st[a.b[0]] else { return }
+            let .Dt { tz: z2, s: t, ns, .. } = w.st[a.b[1]] else { return }
+            if z1 != NO_TZ && z2 != NO_TZ && z1 != z2 { fail err("FORG0008", "the date and the time have different timezones") }
+            w.push(.Dt { t: .DateTime, tz: if z1 == NO_TZ { z2 } else { z1 }, ns, s: floor_div(d, DAY) * DAY + floor_mod(t, DAY) })
+        },
+        .DayFrom => {
+            let .Some(x) = w.arg(a, 0) else { return }
+            let .Dt { tz, ns, s, .. } = x else { return }
+            let c = civil(s, ns)
+            match g.part {
+                1 => w.push_int(c.y),
+                2 => w.push_int(c.m),
+                3 => w.push_int(c.d),
+                4 => w.push_int(c.h),
+                5 => w.push_int(c.mi),
+                6 => { let r = w.mk_dec(seconds_dec(c.s, ns.to_i64())); w.push(r) },
+                _ => { if tz != NO_TZ { w.push(.Dur { t: .Dtd, m: 0, s: tz.to_i64() * 60, ns: 0 }) } },
+            }
+        },
+        .DurPart => {
+            let .Some(x) = w.arg(a, 0) else { return }
+            let .Dur { m, s, ns, .. } = x else { return }
+            match g.part {
+                1 => w.push_int((m / 12).to_i64()),
+                2 => w.push_int((m % 12).to_i64()),
+                3 => w.push_int(s / DAY),
+                4 => w.push_int(s % DAY / 3600),
+                5 => w.push_int(s % 3600 / 60),
+                _ => { let r = w.mk_dec(seconds_dec(s % 60, ns.to_i64())); w.push(r) },
+            }
+        },
+        .AdjustDt => {
+            let .Some(x) = w.arg(a, 0) else { return }
+            let .Dt { t, tz, ns, s } = x else { return }
+            let to = w.tz
+            if a.n > 1 {
+                if w.arg(a, 1) is .Some(d) {
+                    let .Dur { s: ds, ns: dn, .. } = d else { return }
+                    if ds % 60 != 0 || dn != 0 || ds > 50400 || ds < -50400 { fail err("FODT0003", "a timezone must be whole minutes, at most 14 hours") }
+                    to = (ds / 60).to_i16()
+                } else {
+                    to = NO_TZ
+                }
+            }
+            let moved = if tz == NO_TZ || to == NO_TZ { s } else { s + (to.to_i64() - tz.to_i64()) * 60 }
+            if t.prim() is .Date { moved = floor_div(moved, DAY) * DAY }
+            if t.prim() is .Time { moved = floor_mod(moved, DAY) + days_of(1972, 12, 31) * DAY }
+            let t: T = if t is .Stamp { .DateTime } else { t }
+            w.push(.Dt { t, tz: to, ns, s: moved })
+        },
+        .FormatDate => {
+            let .Some(x) = w.arg(a, 0) else { return }
+            let .Dt { tz, ns, s, .. } = x else { return }
+            let r = format_dt(s, ns, tz, g.part, w.arg_str(a, 1), w.arg_str(a, 2), w.arg_str(a, 3))?
+            w.push_str(r)
+        },
+        .ParseIetf => {
+            if a.len(0) == 0 { return }
+            let s = w.arg_str(a, 0)
+            let x = parse_ietf(s) ?? { fail err("FORG0010", "${show_short(s)} is not a date in an IETF format") }
+            w.push(x)
+        },
+        _ => {},
+    }
+}
+
+/// `Wed, 06 Jun 1994 07:29:35 GMT` and its relatives.
+fn parse_ietf(s: str) -> Option<Item> {
+    let c = Scan { b: s }
+    let months: [str; 12] = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]
+    let days: [str; 14] = [
+        "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday", "mon", "tue", "wed", "thu", "fri", "sat", "sun",
+    ]
+    c.spaces()
+    let v = Civil {}
+    let ns: u32 = 0
+    let tz: i16 = 0
+    let first = c.letters()
+    if first != "" {
+        let day = false
+        for d in days { if d == first { day = true } }
+        if day {
+            let _ = c.eat(',')
+            if !c.spaces() { return .None }
+            first = c.letters()
+        }
+    }
+    let month = 0i64
+    if first != "" {
+        // asctime: Jun 6 07:29:35 1994
+        for i in 0..months.len() { if months[i] == first { month = i.to_i64() + 1 } }
+        if month == 0 { return .None }
+        c.dash()?
+        let n = c.digits()
+        if n < 1 || n > 2 { return .None }
+        v.d = c.num(n)
+        if !c.spaces() { return .None }
+        c.clock(mut v, mut ns)?
+        let zoned = false
+        let sp = c.spaces()
+        let zone = c.ietf_zone()?
+        if zone != NO_TZ {
+            tz = zone
+            zoned = true
+        }
+        let _ = zoned
+        if !c.spaces() && !sp { return .None }
+        v.y = c.year()?
+    } else {
+        let n = c.digits()
+        if n < 1 || n > 2 { return .None }
+        v.d = c.num(n)
+        c.dash()?
+        let m = c.letters()
+        for i in 0..months.len() { if months[i] == m { month = i.to_i64() + 1 } }
+        if month == 0 { return .None }
+        c.dash()?
+        v.y = c.year()?
+        if !c.spaces() { return .None }
+        c.clock(mut v, mut ns)?
+        let _ = c.spaces()
+        let zone = c.ietf_zone()?
+        if zone != NO_TZ { tz = zone }
+    }
+    c.spaces()
+    if !c.done() { return .None }
+    v.m = month
+    if v.d < 1 || v.d > days_in_month(v.y, v.m) { return .None }
+    let secs = v.seconds()
+    if v.h == 24 {
+        if v.mi != 0 || v.s != 0 || ns != 0 { return .None }
+    }
+    .Some(.Dt { t: .DateTime, tz, ns, s: secs })
+}
+
+fn Scan.spaces(mut c: Scan) -> bool {
+    let from = c.i
+    while !c.done() && is_ws(c.peek()) { c.i += 1 }
+    c.i > from
+}
+
+/// Letters from here, in lower case.
+fn Scan.letters(mut c: Scan) -> str {
+    let out: str = ""
+    while std.text.is_ascii_alpha(c.peek()) {
+        out.push_byte(std.text.ascii_lower(c.peek()))
+        c.i += 1
+    }
+    out
+}
+
+/// Spaces, or a hyphen with or without spaces.
+fn Scan.dash(mut c: Scan) -> Option<bool> {
+    let a = c.spaces()
+    let b = c.eat('-')
+    let _ = c.spaces()
+    if a || b { .Some(true) } else { .None }
+}
+
+fn Scan.year(mut c: Scan) -> Option<i64> {
+    let n = c.digits()
+    if n == 2 { return .Some(1900 + c.num(2)) }
+    if n == 4 { .Some(c.num(4)) } else { .None }
+}
+
+fn Scan.clock(mut c: Scan, mut v: Civil, mut ns: u32) -> Option<bool> {
+    let n = c.digits()
+    if n < 1 || n > 2 { return .None }
+    v.h = c.num(n)
+    if !c.eat(':') { return .None }
+    if c.digits() != 2 { return .None }
+    v.mi = c.num(2)
+    if c.eat(':') {
+        if c.digits() != 2 { return .None }
+        v.s = c.num(2)
+        ns = c.fraction()?
+    }
+    if v.h > 24 || v.mi > 59 || v.s > 59 { return .None }
+    .Some(true)
+}
+
+/// A named zone or an offset; [[NO_TZ]] when there is none.
+fn Scan.ietf_zone(mut c: Scan) -> Option<i16> {
+    if std.text.is_ascii_alpha(c.peek()) {
+        let name = c.letters()
+        return match name {
+            "ut" | "utc" | "gmt" => .Some(0),
+            "est" => .Some(-300),
+            "edt" => .Some(-240),
+            "cst" => .Some(-360),
+            "cdt" => .Some(-300),
+            "mst" => .Some(-420),
+            "mdt" => .Some(-360),
+            "pst" => .Some(-480),
+            "pdt" => .Some(-420),
+            _ => .None,
+        }
+    }
+    if c.peek() != '+' && c.peek() != '-' { return .Some(NO_TZ) }
+    let neg = c.peek() == '-'
+    c.i += 1
+    let n = c.digits()
+    let h: i64 = 0
+    let m: i64 = 0
+    if n == 1 || n == 2 {
+        h = c.num(n)
+        if c.eat(':') && c.digits() == 2 { m = c.num(2) }
+    } else if n == 3 {
+        h = c.num(1)
+        m = c.num(2)
+    } else if n == 4 {
+        h = c.num(2)
+        m = c.num(2)
+    } else {
+        return .None
+    }
+    if h > 14 || m > 59 || h == 14 && m > 0 { return .None }
+    let _ = c.spaces()
+    if c.eat('(') {
+        let _ = c.spaces()
+        if c.letters() == "" { return .None }
+        let _ = c.spaces()
+        if !c.eat(')') { return .None }
+    }
+    let z = h * 60 + m
+    .Some(if neg { (-z).to_i16() } else { z.to_i16() })
+}

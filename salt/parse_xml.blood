@@ -1,0 +1,553 @@
+namespace salt
+
+// An XML 1.0 parser that writes straight into the node arena: namespaces, entities, and enough of the DTD for
+// entities, default attributes, ID types and element-only content. It does not validate.
+
+pub struct XmlOpts {
+    pub base: str = ""
+    /// `fn:document-uri` of the result; empty for none.
+    pub doc_uri: str = ""
+    /// Accept several roots and text between them: `fn:parse-xml-fragment`.
+    pub fragment: bool = false
+    /// Drop whitespace that the DTD says is not content.
+    pub drop_ignorable: bool = true
+    /// Read external entities and DTDs, through [[Outside]]. Turn it off for documents that are not trusted.
+    pub external: bool = true
+    /// A stylesheet: comments and processing instructions go, and the text around them becomes one node.
+    pub sheet: bool = false
+}
+
+priv struct Entity {
+    text: str = ""
+    /// Where to read an external one.
+    uri: str = ""
+    external: bool = false
+    unparsed: bool = false
+    busy: bool = false
+}
+
+@derive(Copy, Eq)
+priv enum AttType { Cdata, Id, Idref, Token }
+
+priv struct AttDef { elem: str, name: str, ty: AttType, value: Option<str> = .None }
+
+priv struct Xml {
+    opts: XmlOpts
+    ents: Map<str, Entity> = Map.new()
+    params: Map<str, Entity> = Map.new()
+    atts: Vec<AttDef> = []
+    has_atts: Set<str> = Set.new()
+    elem_only: Set<str> = Set.new()
+    unparsed: Vec<Unparsed> = []
+    /// Tags that are open, as written.
+    tags: Vec<str> = []
+    spaces: Vec<u32> = []
+    roots: u64 = 0
+    depth: u64 = 0
+    v11: bool = false
+    /// How much entities have grown to: stops the "billion laughs".
+    grown: u64 = 0
+    line: u32 = 1
+    counted: u64 = 0
+    /// The base URI of the entity being read, when it is not the document's.
+    ent_base: u32 = 0
+    /// Symbols this parser uses all the time.
+    xmlns: u32 = 0
+}
+
+priv struct RawAtt { name: str, at: u64, n: u32, line: u32 }
+
+priv fn bad(x: Xml, s: str, at: u64, msg: str) -> Err {
+    let line = x.line
+    let b: [u8] = s
+    let stop = std.num.min(at, b.len())
+    for i in std.num.min(x.counted, stop)..stop {
+        if b[i] == '\n' { line += 1 }
+    }
+    Err { code: "FODC0002", msg: "$msg at line $line of ${x.opts.base}", line, module: x.opts.base.clone() }
+}
+
+/// Parses a document. The answer is its document node.
+pub fn World.parse_xml(mut w: World, src: str, move opts: XmlOpts) -> u32 needs { Outside } fails { Err } {
+    let height = w.bs.len()
+    errdefer w.abandon(height)
+    let base = w.sym(opts.base)
+    let info = w.docs.len().to_u32()
+    w.docs.push(DocInfo { root: NONE, uri: opts.doc_uri.clone() })
+    let x = Xml { opts }
+    x.xmlns = w.sym("xmlns")
+    w.begin(base)
+    w.start_doc(info)
+    let at = prolog(mut w, mut x, src)?
+    content(mut w, mut x, src, at)?
+    if x.roots == 0 && !x.opts.fragment { fail bad(x, src, src.len(), "there is no root element") }
+    w.end_node()
+    let root = w.finish()
+    w.docs[info].root = root
+    w.docs[info].unparsed = std.mem.take(mut x.unparsed)
+    root
+}
+
+priv fn starts(b: [u8], at: u64, what: str) -> bool {
+    let p: [u8] = what
+    if at + p.len() > b.len() { return false }
+    for i in 0..p.len() {
+        if b[at + i] != p[i] { return false }
+    }
+    true
+}
+
+priv fn skip_ws(b: [u8], at: u64) -> u64 {
+    let i = at
+    while i < b.len() && is_ws(b[i]) { i += 1 }
+    i
+}
+
+/// The XML declaration, and nothing else: comments and the DTD are found by [[content]].
+priv fn prolog(mut w: World, mut x: Xml, s: str) -> u64 fails { Err } {
+    let b: [u8] = s
+    if !(starts(b, 0, "<?xml") && b.len() > 5 && is_ws(b[5])) { return 0 }
+    let end = (try s.find("?>")).ok() ?? { fail bad(x, s, 0, "the XML declaration has no end") }
+    let decl: str = s[5..end].clone()
+    let at: u64 = 0
+    let d: [u8] = decl
+    let stage: u64 = 0
+    while true {
+        let i = skip_ws(d, at)
+        if i >= d.len() { break }
+        if i == at { fail bad(x, s, 0, "the XML declaration is malformed") }
+        let e = name_end(decl, i)
+        let name: str = decl[i..e].clone()
+        let j = skip_ws(d, e)
+        if j >= d.len() || d[j] != '=' { fail bad(x, s, 0, "the XML declaration is malformed") }
+        j = skip_ws(d, j + 1)
+        if j >= d.len() || d[j] != '"' && d[j] != '\'' { fail bad(x, s, 0, "the XML declaration is malformed") }
+        let q = d[j]
+        let k = j + 1
+        while k < d.len() && d[k] != q { k += 1 }
+        if k >= d.len() { fail bad(x, s, 0, "the XML declaration is malformed") }
+        let v: str = decl[j + 1..k].clone()
+        let rank: u64 = match name { "version" => 1, "encoding" => 2, "standalone" => 3, _ => 0 }
+        if rank <= stage { fail bad(x, s, 0, "the XML declaration is malformed") }
+        if rank == 1 {
+            if v == "1.1" { x.v11 = true } else if !v.starts_with("1.") { fail bad(x, s, 0, "unknown XML version $v") }
+        }
+        if rank == 3 && v != "yes" && v != "no" { fail bad(x, s, 0, "standalone must be yes or no") }
+        stage = rank
+        at = k + 1
+    }
+    if stage == 0 { fail bad(x, s, 0, "the XML declaration is malformed") }
+    let _ = w
+    end + 2
+}
+
+/// Counts lines up to `at` and answers the line there.
+priv fn line_at(mut x: Xml, b: [u8], at: u64) -> u32 {
+    if x.depth > 0 { return x.line }
+    let i = x.counted
+    while i < at {
+        if b[i] == '\n' { x.line += 1 }
+        i += 1
+    }
+    x.counted = std.num.max(at, x.counted)
+    x.line
+}
+
+priv fn check_chars(x: Xml, s: str, from: u64, to: u64) fails { Err } {
+    let b: [u8] = s
+    for i in from..to {
+        let c = b[i]
+        if c < 32 && c != '\n' && c != '\t' && c != '\r' { fail bad(x, s, i, "a control character") }
+        if c == 0xEF && i + 2 < b.len() && b[i + 1] == 0xBF && b[i + 2] >= 0xBE { fail bad(x, s, i, "a character that is not allowed") }
+    }
+}
+
+/// Text and markup until the end of `s`: the document after its declaration, or the text of an entity.
+priv fn content(mut w: World, mut x: Xml, s: str, from: u64) needs { Outside } fails { Err } {
+    let b: [u8] = s
+    let i = from
+    let tags0 = x.tags.len()
+    while i < b.len() {
+        let c = b[i]
+        if c == '<' {
+            if i + 1 >= b.len() { fail bad(x, s, i, "a lone <") }
+            let d = b[i + 1]
+            if d == '/' {
+                i = end_tag(mut w, mut x, s, i, tags0)?
+            } else if d == '!' {
+                if starts(b, i, "<!--") {
+                    let e = (try s.find_from("-->", i + 4)).ok() ?? { fail bad(x, s, i, "a comment has no end") }
+                    let t: view str = s[i + 4..e]
+                    if t.contains("--") || t.ends_with("-") { fail bad(x, s, i, "-- inside a comment") }
+                    check_chars(x, s, i + 4, e)?
+                    let at = w.text.len()
+                    w.text.push(t)
+                    if !x.opts.sheet { w.add_leaf(.Comment, NONE, at, t.len().to_u32()) }
+                    i = e + 3
+                } else if starts(b, i, "<![CDATA[") {
+                    let e = (try s.find_from("]]>", i + 9)).ok() ?? { fail bad(x, s, i, "a CDATA section has no end") }
+                    if x.tags.len() == 0 && !x.opts.fragment { fail bad(x, s, i, "text outside the root element") }
+                    check_chars(x, s, i + 9, e)?
+                    let at = w.text.len()
+                    w.text.push(s[i + 9..e])
+                    w.add_text(at, (e - i - 9).to_u32(), 0)
+                    i = e + 3
+                } else if starts(b, i, "<!DOCTYPE") && x.roots == 0 && x.depth == 0 && !x.opts.fragment {
+                    i = doctype(mut w, mut x, s, i + 9)?
+                } else {
+                    fail bad(x, s, i, "unexpected markup")
+                }
+            } else if d == '?' {
+                i = pi(mut w, mut x, s, i)?
+            } else {
+                i = start_tag(mut w, mut x, s, i)?
+            }
+        } else if c == '&' {
+            i = reference(mut w, mut x, s, i)?
+        } else {
+            let j = i
+            let blank = true
+            while j < b.len() && b[j] != '<' && b[j] != '&' {
+                let ch = b[j]
+                if !is_ws(ch) {
+                    blank = false
+                    if ch < 32 { fail bad(x, s, j, "a control character") }
+                    if ch == ']' && starts(b, j, "]]>") { fail bad(x, s, j, "]]> in text") }
+                    if ch == 0xEF && j + 2 < b.len() && b[j + 1] == 0xBF && b[j + 2] >= 0xBE {
+                        fail bad(x, s, j, "a character that is not allowed")
+                    }
+                }
+                j += 1
+            }
+            if x.tags.len() == 0 && !x.opts.fragment {
+                if !blank { fail bad(x, s, i, "text outside the root element") }
+            } else if !(blank && x.opts.drop_ignorable && x.elem_only.len() > 0 && x.elem_only.contains(x.tags[x.tags.len() - 1])) {
+                let at = w.text.len()
+                w.text.push(s[i..j])
+                w.add_text(at, (j - i).to_u32(), 0)
+            }
+            i = j
+        }
+    }
+    if x.tags.len() != tags0 { fail bad(x, s, i, "<${x.tags[x.tags.len() - 1]}> is not closed") }
+}
+
+priv fn pi(mut w: World, mut x: Xml, s: str, i: u64) -> u64 fails { Err } {
+    let b: [u8] = s
+    let e = name_end(s, i + 2)
+    let target: str = s[i + 2..e].clone()
+    if target == "" || target.contains(":") { fail bad(x, s, i, "a processing instruction needs a name") }
+    if std.text.ascii_lower_str(target) == "xml" { fail bad(x, s, i, "an XML declaration in the wrong place") }
+    let stop = (try s.find_from("?>", e)).ok() ?? { fail bad(x, s, i, "a processing instruction has no end") }
+    let from = skip_ws(b, e)
+    if from == e && stop != e { fail bad(x, s, i, "a processing instruction needs a space after its name") }
+    check_chars(x, s, e, stop)?
+    if x.opts.sheet { return stop + 2 }
+    let name = w.name_of("", target)
+    let at = w.text.len()
+    if from < stop {
+        w.text.push(s[from..stop])
+        w.add_leaf(.Pi, name, at, (stop - from).to_u32())
+    } else {
+        w.add_leaf(.Pi, name, at, 0)
+    }
+    let k = w.bs.len() - 1
+    if x.ent_base != 0 { w.bs[k].bases.push(Open { node: (w.bs[k].nodes.len() - 1).to_u32(), last: x.ent_base }) }
+    stop + 2
+}
+
+priv fn end_tag(mut w: World, mut x: Xml, s: str, i: u64, tags0: u64) -> u64 fails { Err } {
+    let b: [u8] = s
+    if x.tags.len() <= tags0 { fail bad(x, s, i, "an end tag without a start") }
+    let e = name_end(s, i + 2)
+    let open: view str = x.tags[x.tags.len() - 1]
+    if s[i + 2..e] != open { fail bad(x, s, i, "</${s[i + 2..e]}> does not close <$open>") }
+    let j = skip_ws(b, e)
+    if j >= b.len() || b[j] != '>' { fail bad(x, s, i, "an end tag has no >") }
+    close(mut w, mut x)
+    j + 1
+}
+
+priv fn close(mut w: World, mut x: Xml) {
+    w.end_node()
+    x.tags.truncate(x.tags.len() - 1)
+    x.spaces.truncate(x.spaces.len() - 1)
+}
+
+priv fn start_tag(mut w: World, mut x: Xml, s: str, i: u64) -> u64 needs { Outside } fails { Err } {
+    let b: [u8] = s
+    let e = name_end(s, i + 1)
+    if e == i + 1 { fail bad(x, s, i, "a < that starts nothing") }
+    let tag: str = s[i + 1..e].clone()
+    if x.tags.len() == 0 {
+        if x.roots > 0 && !x.opts.fragment { fail bad(x, s, i, "a second root element") }
+        x.roots += 1
+    }
+    let line = line_at(mut x, b, i)
+    let up: u32 = if x.spaces.len() > 0 { x.spaces[x.spaces.len() - 1] } else { 0 }
+    let nsm = up
+    let atts: Vec<RawAtt> = []
+    let j = e
+    let empty = false
+    while true {
+        let k = skip_ws(b, j)
+        if k >= b.len() { fail bad(x, s, i, "<$tag> has no >") }
+        if b[k] == '>' {
+            j = k + 1
+            break
+        }
+        if b[k] == '/' {
+            if k + 1 >= b.len() || b[k + 1] != '>' { fail bad(x, s, k, "a / in a tag") }
+            empty = true
+            j = k + 2
+            break
+        }
+        if k == j { fail bad(x, s, k, "attributes need a space between them") }
+        let ne = name_end(s, k)
+        if ne == k { fail bad(x, s, k, "an attribute needs a name") }
+        let name: str = s[k..ne].clone()
+        let q = skip_ws(b, ne)
+        if q >= b.len() || b[q] != '=' { fail bad(x, s, k, "attribute $name has no value") }
+        q = skip_ws(b, q + 1)
+        if q >= b.len() || b[q] != '"' && b[q] != '\'' { fail bad(x, s, k, "the value of $name needs quotes") }
+        let quote = b[q]
+        let z = q + 1
+        let plain = true
+        while z < b.len() && b[z] != quote {
+            let c = b[z]
+            if c == '<' { fail bad(x, s, z, "a < in the value of $name") }
+            if c == '&' || c < 32 { plain = false }
+            z += 1
+        }
+        if z >= b.len() { fail bad(x, s, k, "the value of $name has no end") }
+        for a in atts {
+            if a.name == name { fail bad(x, s, k, "attribute $name twice") }
+        }
+        let at = w.text.len()
+        if plain {
+            w.text.push(s[q + 1..z])
+        } else {
+            let v = std.bytes.Bytes.new()
+            att_value(mut x, s[q + 1..z], mut v, 0)?
+            w.text.push(v.to_str() ?? "")
+        }
+        atts.push(RawAtt { name, at, n: (w.text.len() - at).to_u32(), line })
+        j = z + 1
+    }
+    // What the DTD adds.
+    if x.has_atts.len() > 0 && x.has_atts.contains(tag) {
+        for d in x.atts {
+            if d.elem != tag { continue }
+            let found = false
+            for a in mut atts {
+                if a.name == d.name {
+                    found = true
+                    if !(d.ty is .Cdata) {
+                        let v: str = collapse_ws(w.view(a.at, a.n))
+                        a.at = w.text.len()
+                        a.n = v.len().to_u32()
+                        w.text.push(v)
+                    }
+                }
+            }
+            if !found && d.value is .Some(v) {
+                let at = w.text.len()
+                w.text.push(v)
+                atts.push(RawAtt { name: d.name.clone(), at, n: v.len().to_u32(), line })
+            }
+        }
+    }
+    // Namespaces first: they hold for the tag's own name and all its attributes.
+    for a in atts {
+        if a.name == "xmlns" {
+            let uri: str = w.view(a.at, a.n).to_owned()
+            if uri == NS_XML || uri == "http://www.w3.org/2000/xmlns/" { fail bad(x, s, i, "$uri cannot be the default namespace") }
+            let u = w.sym(uri)
+            nsm = w.ns_with(nsm, 0, u)
+        } else if a.name.starts_with("xmlns:") {
+            let p: str = a.name[6..].clone()
+            let uri: str = w.view(a.at, a.n).to_owned()
+            if p == "" || p.contains(":") { fail bad(x, s, i, "a malformed namespace declaration") }
+            if p == "xmlns" || (p == "xml") != (uri == NS_XML) { fail bad(x, s, i, "the prefix $p cannot be bound to $uri") }
+            if uri == "" && !x.v11 { fail bad(x, s, i, "the prefix $p has an empty namespace") }
+            let u = w.sym(uri)
+            let ps = w.sym(p)
+            nsm = w.ns_with(nsm, ps, u)
+        }
+    }
+    let (name, pfx) = resolve(mut w, x, s, i, nsm, tag, true)?
+    w.start_elem(name, pfx, nsm, true)
+    let k = w.bs.len() - 1
+    let me = w.bs[k].nodes.len() - 1
+    // The map is complete already.
+    w.bs[k].starting = false
+    w.bs[k].nodes[me].n = line
+    if x.ent_base != 0 { w.bs[k].bases.push(Open { node: me.to_u32(), last: x.ent_base }) }
+    for a in atts {
+        if a.name == "xmlns" || a.name.starts_with("xmlns:") { continue }
+        let (an, ap) = resolve(mut w, x, s, i, nsm, a.name, false)?
+        let flags: u8 = 0
+        let at = a.at
+        let n = a.n
+        if a.name == "xml:id" {
+            flags = IS_ID
+            let v: str = collapse_ws(w.view(at, n))
+            at = w.text.len()
+            n = v.len().to_u32()
+            w.text.push(v)
+        } else if x.has_atts.len() > 0 {
+            for d in x.atts {
+                if d.name == a.name && d.elem == tag {
+                    if d.ty is .Id { flags = IS_ID } else if d.ty is .Idref { flags = IS_IDREF }
+                }
+            }
+        }
+        let before = w.bs[k].nodes.len()
+        w.add_attr(an, ap, at, n, flags)
+        if w.bs[k].nodes.len() == before { fail bad(x, s, i, "attribute ${a.name} twice, through two prefixes") }
+    }
+    x.tags.push(tag)
+    x.spaces.push(nsm)
+    if empty { close(mut w, mut x) }
+    j
+}
+
+priv fn resolve(mut w: World, x: Xml, s: str, i: u64, nsm: u32, q: str, elem: bool) -> (u32, u32) fails { Err } {
+    match (try q.find(":")).ok() {
+        .None => {
+            let ns: u32 = if elem { w.ns_get(nsm, 0) ?? 0 } else { 0 }
+            let l = w.sym(q)
+            (w.name(ns, l), 0)
+        },
+        .Some(c) => {
+            let l: str = q[c + 1..].clone()
+            if c == 0 || l == "" || l.contains(":") || name_end(l, 0) == 0 { fail bad(x, s, i, "$q is not a name with a prefix") }
+            let p = w.sym(q[..c].clone())
+            let ns: u32 = w.ns_get(nsm, p) ?? 0
+            if ns == 0 { fail bad(x, s, i, "the prefix ${q[..c]} is not declared") }
+            let ls = w.sym(l)
+            (w.name(ns, ls), p)
+        },
+    }
+}
+
+/// `&#65;` or `&#x41;`: the character, and where the reference ends.
+priv fn char_ref(x: Xml, s: str, i: u64) -> (u32, u64) fails { Err } {
+    let b: [u8] = s
+    let hex = i + 2 < b.len() && b[i + 2] == 'x'
+    let j = if hex { i + 3 } else { i + 2 }
+    let from = j
+    let v: u32 = 0
+    while j < b.len() && b[j] != ';' {
+        let c = b[j]
+        let d: u32 = if std.text.is_ascii_digit(c) {
+            (c - '0').to_u32()
+        } else if hex && std.text.is_ascii_hexdigit(c) {
+            (std.text.ascii_lower(c) - 'a').to_u32() + 10
+        } else {
+            fail bad(x, s, i, "a malformed character reference")
+        }
+        v = v * (if hex { 16 } else { 10 }) + d
+        if v > 0x10FFFF { fail bad(x, s, i, "a reference to no character") }
+        j += 1
+    }
+    if j >= b.len() || j == from { fail bad(x, s, i, "a malformed character reference") }
+    if !is_xml_char(v) && !(x.v11 && v > 0 && v < 32) { fail bad(x, s, i, "a reference to a character that XML does not allow") }
+    (v, j + 1)
+}
+
+priv fn predefined(name: str) -> u8 {
+    match name { "lt" => '<', "gt" => '>', "amp" => '&', "quot" => '"', "apos" => '\'', _ => 0 }
+}
+
+/// A reference in text.
+priv fn reference(mut w: World, mut x: Xml, s: str, i: u64) -> u64 needs { Outside } fails { Err } {
+    let b: [u8] = s
+    if x.tags.len() == 0 && !x.opts.fragment { fail bad(x, s, i, "text outside the root element") }
+    let at = w.text.len()
+    if i + 1 < b.len() && b[i + 1] == '#' {
+        let (c, e) = char_ref(x, s, i)?
+        w.text.push_scalar(c)
+        w.add_text(at, (w.text.len() - at).to_u32(), 0)
+        return e
+    }
+    let e = name_end(s, i + 1)
+    if e == i + 1 || e >= b.len() || b[e] != ';' { fail bad(x, s, i, "a & that starts nothing") }
+    let name: str = s[i + 1..e].clone()
+    let p = predefined(name)
+    if p != 0 {
+        w.text.push_byte(p)
+        w.add_text(at, 1, 0)
+        return e + 1
+    }
+    let (text, uri) = entity(mut x, s, i, name)?
+    let old = x.ent_base
+    if uri != "" { x.ent_base = w.sym(uri) }
+    x.depth += 1
+    if x.depth > 200 { fail bad(x, s, i, "entities are nested too deeply") }
+    let start: u64 = if uri != "" && starts(text, 0, "<?xml") { ((try text.find("?>")).ok() ?? 0) + 2 } else { 0 }
+    content(mut w, mut x, text, start)?
+    x.depth -= 1
+    x.ent_base = old
+    if x.ents.get_cloned(name) is .Some(en) {
+        en.busy = false
+        x.ents.insert(name, en)
+    }
+    e + 1
+}
+
+/// The replacement text of an entity, and its URI when it is external. Marks it as in use.
+priv fn entity(mut x: Xml, s: str, i: u64, name: str) -> (str, str) needs { Outside } fails { Err } {
+    let en: Entity = x.ents.get_cloned(name) ?? { fail bad(x, s, i, "the entity $name is not declared") }
+    if en.unparsed { fail bad(x, s, i, "the entity $name is not text") }
+    if en.busy { fail bad(x, s, i, "the entity $name contains itself") }
+    if en.external && !x.opts.external { fail bad(x, s, i, "the external entity $name is not read") }
+    if en.external && en.text == "" {
+        en.text = decode_xml(Outside.fetch(en.uri)?)?
+    }
+    x.grown += en.text.len()
+    if x.grown > 100_000_000 { fail bad(x, s, i, "entities grow too big") }
+    en.busy = true
+    let r = (en.text.clone(), en.uri.clone())
+    x.ents.insert(name.clone(), en)
+    r
+}
+
+/// Normalizes an attribute value: references are replaced, and whitespace becomes spaces.
+priv fn att_value(mut x: Xml, s: str, mut out: std.bytes.Bytes, depth: u64) fails { Err } {
+    let b: [u8] = s
+    let i: u64 = 0
+    while i < b.len() {
+        let c = b[i]
+        if c == '&' {
+            if i + 1 < b.len() && b[i + 1] == '#' {
+                let (v, e) = char_ref(x, s, i)?
+                let t: str = ""
+                t.push_scalar(v)
+                out.push_str(t)
+                i = e
+                continue
+            }
+            let e = name_end(s, i + 1)
+            if e == i + 1 || e >= b.len() || b[e] != ';' { fail bad(x, s, i, "a & that starts nothing") }
+            let name: str = s[i + 1..e].clone()
+            let p = predefined(name)
+            if p != 0 {
+                out.push_byte(p)
+            } else {
+                let en: Entity = x.ents.get_cloned(name) ?? { fail bad(x, s, i, "the entity $name is not declared") }
+                if en.external || en.unparsed { fail bad(x, s, i, "an attribute cannot use the entity $name") }
+                if depth > 50 { fail bad(x, s, i, "the entity $name contains itself") }
+                x.grown += en.text.len()
+                if x.grown > 100_000_000 { fail bad(x, s, i, "entities grow too big") }
+                if en.text.contains("<") { fail bad(x, s, i, "an attribute cannot use the entity $name: it has a <") }
+                att_value(mut x, en.text, mut out, depth + 1)?
+            }
+            i = e + 1
+        } else {
+            if c < 32 && !is_ws(c) { fail bad(x, s, i, "a control character") }
+            out.push_byte(if is_ws(c) { ' ' } else { c })
+            i += 1
+        }
+    }
+}

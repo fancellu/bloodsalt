@@ -1,0 +1,1613 @@
+namespace salt
+
+// The XPath 3.1 parser. It works on characters, not tokens, because what a name means depends on where it is, and it
+// writes instructions straight into the arena.
+
+@derive(Copy)
+pub struct LVar { pub name: u32, pub slot: u32, pub used: bool = false }
+
+/// The local variables of one function or template.
+pub struct Frame {
+    pub vars: Vec<LVar> = []
+    pub next: u32 = 0
+    pub slots: u32 = 0
+    /// Pairs of an outer and an inner slot, and the names of the variables they are for.
+    pub caps: Vec<u32> = []
+    captured: Vec<LVar> = []
+    /// Variables of outer frames can be seen from here.
+    pub open: bool = false
+}
+
+/// What the compiler knows while it reads an expression.
+pub struct Comp {
+    pub s: str = ""
+    pub i: u64 = 0
+    pub sc: StaticCx = StaticCx {}
+    pub frames: Vec<Frame> = [Frame {}]
+    /// The functions and variables of XSLT may be used.
+    pub xslt: bool = false
+    /// This is a static expression: `use-when` and the like.
+    pub is_static: bool = false
+    /// Compiled for xsl:evaluate, which has less to offer.
+    pub eval_only: bool = false
+    /// `position()` or `last()` was seen.
+    saw_pos: bool = false
+    /// The expression is in a pattern.
+    pattern: bool = false
+    /// The slot for `current()`, once it was asked for.
+    cur_slot: u32 = NONE
+    /// What `xsl:original` calls or refers to in an overriding component.
+    pub orig_fn: u32 = NONE
+    pub orig_var: u32 = NONE
+    /// Global variables by name.
+    pub globals: Map<u32, u32> = Map.new()
+    pub depth: u32 = 0
+}
+
+fn Comp.bad(c: Comp, msg: str) -> Err {
+    let s = show_short(c.s)
+    err("XPST0003", "$msg in $s")
+}
+
+pub fn Comp.push_frame(mut c: Comp, open: bool) { c.frames.push(Frame { open }) }
+
+pub fn Comp.pop_frame(mut c: Comp) -> Frame { c.frames.pop() ?? Frame {} }
+
+/// Declares a local variable and answers its slot.
+pub fn Comp.declare(mut c: Comp, name: u32) -> u32 {
+    let k = c.frames.len() - 1
+    let slot = c.frames[k].next
+    c.frames[k].next += 1
+    if c.frames[k].next > c.frames[k].slots { c.frames[k].slots = c.frames[k].next }
+    c.frames[k].vars.push(LVar { name, slot })
+    slot
+}
+
+/// The end of a scope: forgets the variables declared since `mark`.
+/// The slots of variables declared since `mark` that nothing refers to.
+pub fn Comp.unused(c: Comp, mark: u64) -> Vec<u32> {
+    let f = c.frames[c.frames.len() - 1].vars.len()
+    [c.frames[c.frames.len() - 1].vars[i].slot for i in mark..f if !c.frames[c.frames.len() - 1].vars[i].used]
+}
+
+pub fn Comp.mark(c: Comp) -> u64 { c.frames[c.frames.len() - 1].vars.len() }
+
+pub fn Comp.release(mut c: Comp, mark: u64) { c.frames[c.frames.len() - 1].vars.truncate(mark) }
+
+/// The slot of a local variable, capturing it from outer frames where needed.
+fn Comp.find_local(mut c: Comp, k: u64, name: u32) -> Option<u32> {
+    let n = c.frames[k].vars.len()
+    for i in 0..n {
+        let v = c.frames[k].vars[n - 1 - i]
+        if v.name == name {
+            c.frames[k].vars[n - 1 - i].used = true
+            return .Some(v.slot)
+        }
+    }
+    for v in c.frames[k].captured {
+        if v.name == name { return .Some(v.slot) }
+    }
+    if k == 0 || !c.frames[k].open { return .None }
+    let outer = c.find_local(k - 1, name)?
+    let slot = c.frames[k].next
+    c.frames[k].next += 1
+    if c.frames[k].next > c.frames[k].slots { c.frames[k].slots = c.frames[k].next }
+    c.frames[k].caps.push(outer)
+    c.frames[k].caps.push(slot)
+    c.frames[k].captured.push(LVar { name, slot })
+    .Some(slot)
+}
+
+/// Compiles an expression.
+pub fn World.compile(mut w: World, mut c: Comp, text: str) -> u32 fails { Err } {
+    let old_s = std.mem.replace(mut c.s, text.clone())
+    let old_i = c.i
+    let old_cur = c.cur_slot
+    c.i = 0
+    c.cur_slot = NONE
+    let mark = c.mark()
+    let e = w.whole(mut c)?
+    c.release(mark)
+    let r = if c.cur_slot == NONE { e } else { w.op(.WithCurrent { slot: c.cur_slot, body: e }) }
+    c.s = old_s
+    c.i = old_i
+    c.cur_slot = old_cur
+    r
+}
+
+fn World.whole(mut w: World, mut c: Comp) -> u32 fails { Err } {
+    c.ws()?
+    if c.i >= c.s.len() { fail c.bad("an empty expression") }
+    let e = w.expr(mut c)?
+    c.ws()?
+    if c.i < c.s.len() { fail c.bad("unexpected ${show_short(c.s[c.i..])}") }
+    e
+}
+
+// ---- Characters -----------------------------------------------------------------------------------------------------
+
+/// Skips whitespace and comments.
+fn Comp.ws(mut c: Comp) fails { Err } {
+    let b: [u8] = c.s
+    let i = c.i
+    let depth: u64 = 0
+    while i < b.len() {
+        if i + 1 < b.len() && b[i] == '(' && b[i + 1] == ':' {
+            depth += 1
+            i += 2
+        } else if depth > 0 {
+            if i + 1 < b.len() && b[i] == ':' && b[i + 1] == ')' {
+                depth -= 1
+                i += 2
+            } else {
+                i += 1
+            }
+        } else if is_ws(b[i]) {
+            i += 1
+        } else {
+            break
+        }
+    }
+    if depth > 0 { fail c.bad("a comment has no end") }
+    c.i = i
+}
+
+fn Comp.at(c: Comp, k: u64) -> u8 { if c.i + k < c.s.len() { c.s.byte(c.i + k) } else { 0 } }
+
+/// Is this text next?
+fn Comp.sees(c: Comp, what: str) -> bool {
+    let b: [u8] = c.s
+    starts(b, c.i, what)
+}
+
+/// Takes this text if it is next, after whitespace.
+fn Comp.eat(mut c: Comp, what: str) -> bool fails { Err } {
+    c.ws()?
+    if c.sees(what) {
+        c.i += what.len()
+        true
+    } else {
+        false
+    }
+}
+
+fn Comp.need(mut c: Comp, what: str) fails { Err } {
+    if !c.eat(what)? { fail c.bad("$what is missing") }
+}
+
+/// Is this word next, as a whole word?
+fn Comp.sees_word(mut c: Comp, what: str) -> bool fails { Err } {
+    c.ws()?
+    if !c.sees(what) { return false }
+    let e = ncname_end(c.s, c.i)
+    e == c.i + what.len()
+}
+
+fn Comp.word(mut c: Comp, what: str) -> bool fails { Err } {
+    if c.sees_word(what)? {
+        c.i += what.len()
+        true
+    } else {
+        false
+    }
+}
+
+/// Two words, such as `instance of`.
+fn Comp.words2(mut c: Comp, a: str, b: str) -> bool fails { Err } {
+    let old = c.i
+    if c.word(a)? && c.word(b)? { return true }
+    c.i = old
+    false
+}
+
+pub fn ncname_end(s: str, at: u64) -> u64 {
+    let b: [u8] = s
+    let i = at
+    while i < b.len() {
+        let c = b[i]
+        if c == ':' { break }
+        if c < 128 {
+            let ok = if i == at { is_name_start(c.to_u32()) } else { is_name_char(c.to_u32()) }
+            if !ok { break }
+            i += 1
+        } else {
+            let d = std.text.decode_char(s, i)
+            let ok = if i == at { is_name_start(d.c) } else { is_name_char(d.c) }
+            if !ok { break }
+            i += d.len
+        }
+    }
+    i
+}
+
+/// A name as written: `Q{uri}l`, `p:l` or `l`. `uri` is set only for the first form.
+struct RawName { uri: Option<str> = .None, pfx: str = "", loc: str }
+
+/// Reads a name if one is next.
+fn Comp.raw_name(mut c: Comp) -> Option<RawName> fails { Err } {
+    c.ws()?
+    if c.at(0) == 'Q' && c.at(1) == '{' {
+        let b: [u8] = c.s
+        let j = c.i + 2
+        while j < b.len() && b[j] != '}' {
+            if b[j] == '{' { fail c.bad("a { in a namespace") }
+            j += 1
+        }
+        if j >= b.len() { fail c.bad("Q{ has no }") }
+        let uri = collapse_ws(c.s[c.i + 2..j])
+        if uri == "http://www.w3.org/2000/xmlns/" { fail err("XQST0070", "the namespace $uri cannot be used in a name") }
+        let e = ncname_end(c.s, j + 1)
+        if e == j + 1 { return .None }
+        let loc: str = c.s[j + 1..e].clone()
+        c.i = e
+        return .Some(RawName { uri: .Some(uri), loc })
+    }
+    let e = ncname_end(c.s, c.i)
+    if e == c.i { return .None }
+    let first: str = c.s[c.i..e].clone()
+    if e < c.s.len() && c.s.byte(e) == ':' {
+        let f = ncname_end(c.s, e + 1)
+        if f > e + 1 {
+            let loc: str = c.s[e + 1..f].clone()
+            c.i = f
+            return .Some(RawName { pfx: first, loc })
+        }
+    }
+    c.i = e
+    .Some(RawName { loc: first })
+}
+
+fn Comp.need_name(mut c: Comp) -> RawName fails { Err } {
+    c.raw_name()? ?? { fail c.bad("a name is missing") }
+}
+
+/// Resolves a name. `default` is the namespace for one without a prefix.
+fn World.resolve_raw(mut w: World, c: Comp, n: RawName, default: u32) -> u32 fails { Err } {
+    let uri: u32 = match n.uri {
+        .Some(u) => w.sym(u),
+        .None => if n.pfx == "" { default } else {
+            let p = w.sym(n.pfx)
+            match w.ns_get(c.sc.nsm, p) {
+                .Some(u) => u,
+                .None => match n.pfx {
+                    // Known without a declaration, as in Saxon and in the examples of the specification.
+                    _ => { fail err("XPST0081", "the prefix ${n.pfx} is not declared") },
+                },
+            }
+        },
+    }
+    let l = w.sym(n.loc)
+    w.name(uri, l)
+}
+
+// ---- Operators ------------------------------------------------------------------------------------------------------
+
+pub fn World.expr(mut w: World, mut c: Comp) -> u32 fails { Err } {
+    let first = w.single(mut c)?
+    c.ws()?
+    if c.at(0) != ',' { return first }
+    let list: Vec<u32> = [first]
+    while c.eat(",")? {
+        let e = w.single(mut c)?
+        list.push(e)
+    }
+    let (at, n) = w.list(list)
+    w.op(.Seq { at, n })
+}
+
+fn World.single(mut w: World, mut c: Comp) -> u32 fails { Err } {
+    c.depth += 1
+    if c.depth > 400 { fail err("XPST0003", "the expression is nested too deeply") }
+    let r = w.single_inner(mut c)?
+    c.depth -= 1
+    r
+}
+
+fn World.single_inner(mut w: World, mut c: Comp) -> u32 fails { Err } {
+    c.ws()?
+    let old = c.i
+    let ch = c.at(0)
+    if ch == 'f' && c.word("for")? {
+        c.ws()?
+        if c.at(0) == '$' { return w.binding(mut c, 0)? }
+        c.i = old
+    } else if ch == 'l' && c.word("let")? {
+        c.ws()?
+        if c.at(0) == '$' { return w.binding(mut c, 1)? }
+        c.i = old
+    } else if ch == 's' && c.word("some")? {
+        c.ws()?
+        if c.at(0) == '$' { return w.binding(mut c, 2)? }
+        c.i = old
+    } else if ch == 'e' && c.word("every")? {
+        c.ws()?
+        if c.at(0) == '$' { return w.binding(mut c, 3)? }
+        c.i = old
+    } else if ch == 'i' && c.word("if")? {
+        c.ws()?
+        if c.at(0) == '(' {
+            c.i += 1
+            let q = w.expr(mut c)?
+            c.need(")")?
+            if !c.word("then")? { fail c.bad("then is missing") }
+            let t = w.single(mut c)?
+            if !c.word("else")? { fail c.bad("else is missing") }
+            let e = w.single(mut c)?
+            return w.op(.If { c: q, t, e })
+        }
+        c.i = old
+    }
+    w.or_expr(mut c)?
+}
+
+/// `for`, `let`, `some` and `every`, from the first `$` on.
+fn World.binding(mut w: World, mut c: Comp, what: u32) -> u32 fails { Err } {
+    c.depth += 1
+    if c.depth > 1000 { fail err("XPST0003", "too many variables in one expression") }
+    c.need("$")?
+    let raw = c.need_name()?
+    let name = w.resolve_raw(c, raw, 0)?
+    if what == 1 {
+        if !c.eat(":=")? { fail c.bad(":= is missing") }
+    } else if !c.word("in")? {
+        fail c.bad("in is missing")
+    }
+    let e = w.single(mut c)?
+    let mark = c.mark()
+    let slot = c.declare(name)
+    let body: u32 = if c.eat(",")? {
+        w.binding(mut c, what)?
+    } else {
+        let joint = if what < 2 { "return" } else { "satisfies" }
+        if !c.word(joint)? { fail c.bad("$joint is missing") }
+        w.single(mut c)?
+    }
+    c.release(mark)
+    c.depth -= 1
+    w.op(match what {
+        0 => .For { slot, e, body },
+        1 => .Let { slot, e, body },
+        2 => .Some { slot, e, body },
+        _ => .Every { slot, e, body },
+    })
+}
+
+fn World.or_expr(mut w: World, mut c: Comp) -> u32 fails { Err } {
+    let a = w.and_expr(mut c)?
+    while c.word("or")? {
+        let b = w.and_expr(mut c)?
+        a = w.op(.Or { a, b })
+    }
+    a
+}
+
+fn World.and_expr(mut w: World, mut c: Comp) -> u32 fails { Err } {
+    let a = w.comparison(mut c)?
+    while c.word("and")? {
+        let b = w.comparison(mut c)?
+        a = w.op(.And { a, b })
+    }
+    a
+}
+
+fn World.comparison(mut w: World, mut c: Comp) -> u32 fails { Err } {
+    let a = w.concat(mut c)?
+    c.ws()?
+    let ch = c.at(0)
+    let sc = w.sc_of(c.sc)
+    let gen: Option<Cmp> = match ch {
+        '=' => if c.at(1) == '>' { .None } else { c.i += 1; .Some(.Eq) },
+        '!' => if c.at(1) == '=' { c.i += 2; .Some(.Ne) } else { .None },
+        '<' => {
+            if c.at(1) == '<' {
+                c.i += 2
+                let b = w.concat(mut c)?
+                return w.op(.Before { a, b })
+            }
+            if c.at(1) == '=' { c.i += 2; .Some(.Le) } else { c.i += 1; .Some(.Lt) }
+        },
+        '>' => {
+            if c.at(1) == '>' {
+                c.i += 2
+                let b = w.concat(mut c)?
+                return w.op(.Before { a: b, b: a })
+            }
+            if c.at(1) == '=' { c.i += 2; .Some(.Ge) } else { c.i += 1; .Some(.Gt) }
+        },
+        _ => .None,
+    }
+    if gen is .Some(op) {
+        let b = w.concat(mut c)?
+        let v1 = c.sc.v1
+        return w.op(.General { op, a, b, sc, v1 })
+    }
+    if ch < 'e' || ch > 'n' { return a }
+    if c.word("is")? {
+        let b = w.concat(mut c)?
+        return w.op(.Is { a, b })
+    }
+    let names: [str; 6] = ["eq", "ne", "lt", "le", "gt", "ge"]
+    let codes: [Cmp; 6] = [.Eq, .Ne, .Lt, .Le, .Gt, .Ge]
+    for i in 0..names.len() {
+        if c.word(names[i])? {
+            let b = w.concat(mut c)?
+            return w.op(.Value { op: codes[i], a, b, sc })
+        }
+    }
+    a
+}
+
+fn World.concat(mut w: World, mut c: Comp) -> u32 fails { Err } {
+    let a = w.range(mut c)?
+    c.ws()?
+    if !c.sees("||") { return a }
+    let list: Vec<u32> = [w.concat_arg(a)]
+    while c.eat("||")? {
+        let b = w.range(mut c)?
+        let x = w.concat_arg(b)
+        list.push(x)
+    }
+    let (at, n) = w.list(list)
+    w.op(.Concat { at, n })
+}
+
+fn World.concat_arg(mut w: World, e: u32) -> u32 {
+    let ty = w.sty(.Atom(.Any), .Opt)
+    let role = w.sym("an operand of ||")
+    w.op(.Convert { e, ty, role })
+}
+
+fn World.range(mut w: World, mut c: Comp) -> u32 fails { Err } {
+    let a = w.additive(mut c)?
+    if c.word("to")? {
+        let b = w.additive(mut c)?
+        if c.sc.v1 {
+            a = w.op(.V1Arg { e: a, how: 0 })
+            b = w.op(.V1Arg { e: b, how: 0 })
+        }
+        return w.op(.To { a, b })
+    }
+    a
+}
+
+fn World.additive(mut w: World, mut c: Comp) -> u32 fails { Err } {
+    let a = w.multiplicative(mut c)?
+    while true {
+        c.ws()?
+        let op: Arith = match c.at(0) { '+' => .Add, '-' => .Sub, _ => break }
+        c.i += 1
+        let b = w.multiplicative(mut c)?
+        let v1 = c.sc.v1
+        a = w.op(.Arith { op, a, b, v1 })
+    }
+    a
+}
+
+fn World.multiplicative(mut w: World, mut c: Comp) -> u32 fails { Err } {
+    let a = w.union_expr(mut c)?
+    while true {
+        c.ws()?
+        let op: Arith = if c.at(0) == '*' {
+            c.i += 1
+            .Mul
+        } else if c.word("div")? {
+            .Div
+        } else if c.word("idiv")? {
+            .Idiv
+        } else if c.word("mod")? {
+            .Mod
+        } else {
+            break
+        }
+        let b = w.union_expr(mut c)?
+        let v1 = c.sc.v1
+        a = w.op(.Arith { op, a, b, v1 })
+    }
+    a
+}
+
+fn World.union_expr(mut w: World, mut c: Comp) -> u32 fails { Err } {
+    let a = w.intersect(mut c)?
+    while true {
+        c.ws()?
+        if c.at(0) == '|' && c.at(1) != '|' {
+            c.i += 1
+        } else if !c.word("union")? {
+            break
+        }
+        let b = w.intersect(mut c)?
+        a = w.op(.Union { a, b })
+    }
+    a
+}
+
+fn World.intersect(mut w: World, mut c: Comp) -> u32 fails { Err } {
+    let a = w.instance(mut c)?
+    while true {
+        if c.word("intersect")? {
+            let b = w.instance(mut c)?
+            a = w.op(.Inter { a, b })
+        } else if c.word("except")? {
+            let b = w.instance(mut c)?
+            a = w.op(.Except { a, b })
+        } else {
+            break
+        }
+    }
+    a
+}
+
+fn World.instance(mut w: World, mut c: Comp) -> u32 fails { Err } {
+    let e = w.treat(mut c)?
+    if c.words2("instance", "of")? {
+        let ty = w.seq_type(mut c)?
+        return w.op(.InstOf { e, ty })
+    }
+    e
+}
+
+fn World.treat(mut w: World, mut c: Comp) -> u32 fails { Err } {
+    let e = w.castable(mut c)?
+    if c.words2("treat", "as")? {
+        let ty = w.seq_type(mut c)?
+        return w.op(.Treat { e, ty })
+    }
+    e
+}
+
+fn World.castable(mut w: World, mut c: Comp) -> u32 fails { Err } {
+    let e = w.cast_expr(mut c)?
+    if c.words2("castable", "as")? {
+        let ty = w.single_type(mut c)?
+        let sc = w.sc_of(c.sc)
+        return w.op(.Castable { e, ty, sc })
+    }
+    e
+}
+
+fn World.cast_expr(mut w: World, mut c: Comp) -> u32 fails { Err } {
+    let e = w.arrow(mut c)?
+    if c.words2("cast", "as")? {
+        let ty = w.single_type(mut c)?
+        let sc = w.sc_of(c.sc)
+        return w.op(.Cast { e, ty, sc })
+    }
+    e
+}
+
+fn World.arrow(mut w: World, mut c: Comp) -> u32 fails { Err } {
+    let a = w.unary(mut c)?
+    while c.eat("=>")? {
+        c.ws()?
+        if c.at(0) == '$' || c.at(0) == '(' {
+            let f = if c.at(0) == '$' { w.var_ref(mut c)? } else { w.paren(mut c)? }
+            let args: Vec<u32> = [a]
+            args.append_move(w.arguments(mut c)?)
+            a = w.dyn_call(f, args)
+        } else {
+            let raw = c.need_name()?
+            let fun = w.sym(NS_FN)
+            let name = w.resolve_raw(c, raw, fun)?
+            let args: Vec<u32> = [a]
+            args.append_move(w.arguments(mut c)?)
+            a = w.static_call(mut c, name, args)?
+        }
+    }
+    a
+}
+
+fn World.unary(mut w: World, mut c: Comp) -> u32 fails { Err } {
+    let signs: u32 = 0
+    let minus = false
+    while true {
+        c.ws()?
+        if c.at(0) == '-' { minus = !minus } else if c.at(0) != '+' { break }
+        signs += 1
+        c.i += 1
+    }
+    let e = w.simple_map(mut c)?
+    if signs == 0 { return e }
+    let v1 = c.sc.v1
+    w.op(.Neg { a: e, minus, v1 })
+}
+
+fn World.simple_map(mut w: World, mut c: Comp) -> u32 fails { Err } {
+    let a = w.path(mut c)?
+    while true {
+        c.ws()?
+        if c.at(0) != '!' || c.at(1) == '=' { break }
+        c.i += 1
+        let b = w.path(mut c)?
+        a = w.op(.Bang { a, b })
+    }
+    a
+}
+
+// ---- Paths ----------------------------------------------------------------------------------------------------------
+
+fn World.node_test_op(mut w: World, ax: Axis, kinds: u8, name: NameTest) -> u32 {
+    let nt = w.ntest(NodeTest { kinds, name })
+    w.op(.Step { ax, nt })
+}
+
+/// Could a step start here?
+fn Comp.step_next(mut c: Comp) -> bool fails { Err } {
+    c.ws()?
+    let ch = c.at(0)
+    if ch == 0 { return false }
+    if ch == '*' || ch == '@' || ch == '.' || ch == '$' || ch == '(' || ch == '"' || ch == '\'' || ch == '?' || ch == '[' { return true }
+    if std.text.is_ascii_digit(ch) || ch == '%' { return true }
+    ncname_end(c.s, c.i) > c.i
+}
+
+fn World.path(mut w: World, mut c: Comp) -> u32 fails { Err } {
+    c.ws()?
+    if c.at(0) == '/' {
+        c.i += 1
+        let root = w.op(.Root)
+        if c.at(0) == '/' {
+            c.i += 1
+            if !c.step_next()? { fail c.bad("// needs a step after it") }
+            return w.relative(mut c, root, true)?
+        }
+        if !c.step_next()? { return root }
+        return w.relative(mut c, root, false)?
+    }
+    let (e, rev) = w.step(mut c)?
+    c.ws()?
+    if rev { e = w.op(.Sorted(e)) }
+    if c.at(0) != '/' { return e }
+    w.steps(mut c, e)?
+}
+
+fn World.steps(mut w: World, mut c: Comp, from: u32) -> u32 fails { Err } {
+    let a = from
+    while true {
+        c.ws()?
+        if c.at(0) != '/' { break }
+        c.i += 1
+        let deep = c.at(0) == '/'
+        if deep { c.i += 1 }
+        a = w.relative_one(mut c, a, deep)?
+    }
+    a
+}
+
+fn World.relative(mut w: World, mut c: Comp, from: u32, deep: bool) -> u32 fails { Err } {
+    let a = w.relative_one(mut c, from, deep)?
+    w.steps(mut c, a)?
+}
+
+/// `a/step` or `a//step`.
+fn World.relative_one(mut w: World, mut c: Comp, a: u32, deep: bool) -> u32 fails { Err } {
+    let old = c.saw_pos
+    c.saw_pos = false
+    let (b, _) = w.step(mut c)?
+    let positional = c.saw_pos
+    c.saw_pos = old || positional
+    if !deep { return w.op(.Path { a, b }) }
+    // `//x` looks at descendants directly, unless a predicate counts among siblings.
+    if !positional && w.child_to_desc(b) { return w.op(.Path { a, b }) }
+    let all = w.node_test_op(.DescSelf, K_ANY, .Any)
+    let mid = w.op(.Path { a, b: all })
+    w.op(.Path { a: mid, b })
+}
+
+/// Turns `child::x[p]` into `descendant::x[p]` if that means the same after `//`.
+fn World.child_to_desc(mut w: World, e: u32) -> bool {
+    match w.ops[e] {
+        .Step { ax, nt } => {
+            if ax != .Child { return false }
+            w.ops[e] = .Step { ax: .Desc, nt }
+            true
+        },
+        .Filter { e: inner, p } => {
+            if w.maybe_number(p) { return false }
+            w.child_to_desc(inner)
+        },
+        _ => false,
+    }
+}
+
+/// Could this predicate be a number, and so a position?
+fn World.maybe_number(w: World, p: u32) -> bool {
+    match w.ops[p] {
+        .General { .. } | .Value { .. } | .And { .. } | .Or { .. } | .Is { .. } | .Before { .. } | .Some { .. } | .Every { .. } => false,
+        .InstOf { .. } | .Castable { .. } | .Step { .. } | .Union { .. } | .Inter { .. } | .Except { .. } | .Root | .Concat { .. } => false,
+        .Path { b, .. } => w.maybe_number(b),
+        .Filter { e, .. } => w.maybe_number(e),
+        .Sorted(_) => false,
+        .Fn { f, .. } => {
+            let s = w.stys[w.builtins[f].ret]
+            match w.itys[s.it] {
+                .Atom(t) => t is .Any | .Numeric || t.is_a(.Dec) || t is .Dbl | .Flt,
+                .Any => true,
+                _ => false,
+            }
+        },
+        .Lit(x) => num_kind(x) != .Not,
+        _ => true,
+    }
+}
+
+fn axis_named(s: str) -> Option<Axis> {
+    match s {
+        "child" => .Some(.Child),
+        "descendant" => .Some(.Desc),
+        "descendant-or-self" => .Some(.DescSelf),
+        "attribute" => .Some(.Attribute),
+        "self" => .Some(.SelfAx),
+        "following" => .Some(.Following),
+        "following-sibling" => .Some(.FollowSib),
+        "namespace" => .Some(.NsAxis),
+        "parent" => .Some(.Parent),
+        "ancestor" => .Some(.Ancestor),
+        "ancestor-or-self" => .Some(.AncSelf),
+        "preceding" => .Some(.Preceding),
+        "preceding-sibling" => .Some(.PrecSib),
+        _ => .None,
+    }
+}
+
+fn is_kind_test(s: str) -> bool {
+    s == "node" || s == "text" || s == "comment" || s == "processing-instruction" || s == "element" || s == "attribute"
+        || s == "document-node" || s == "schema-element" || s == "schema-attribute" || s == "namespace-node"
+}
+
+/// One step, and whether its nodes come in reverse document order.
+fn World.step(mut w: World, mut c: Comp) -> (u32, bool) fails { Err } {
+    c.ws()?
+    let ch = c.at(0)
+    if ch == '.' && c.at(1) == '.' {
+        c.i += 2
+        let e = w.node_test_op(.Parent, K_ANY, .Any)
+        return (w.predicates(mut c, e)?, false)
+    }
+    if ch == '@' {
+        c.i += 1
+        let e = w.axis_step(mut c, .Attribute)?
+        return (w.predicates(mut c, e)?, false)
+    }
+    if ch == '*' {
+        let e = w.axis_step(mut c, .Child)?
+        return (w.predicates(mut c, e)?, false)
+    }
+    let e0 = ncname_end(c.s, c.i)
+    if e0 > c.i && !(ch == 'Q' && c.at(1) == '{') {
+        // A name: is it an axis, a test, a call or a keyword?
+        let word: str = c.s[c.i..e0].clone()
+        let old = c.i
+        c.i = e0
+        c.ws()?
+        if c.at(0) == ':' && c.at(1) == ':' {
+            let ax = axis_named(word) ?? { fail c.bad("unknown axis $word") }
+            c.i += 2
+            let e = w.axis_step(mut c, ax)?
+            return (w.predicates(mut c, e)?, ax.reverse())
+        }
+        let next = c.at(0)
+        c.i = old
+        if next == '(' && is_kind_test(word) {
+            let e = w.axis_step(mut c, if word == "attribute" || word == "schema-attribute" { .Attribute } else if word == "namespace-node" { .NsAxis } else { .Child })?
+            return (w.predicates(mut c, e)?, false)
+        }
+        if next != '(' && next != '#' && !((word == "map" || word == "array") && next == '{') {
+            // A plain name, or one with a prefix: `p:l`, `p:l(`, `p:l#2` or `p:*`.
+            let _ = c.raw_name()?
+            c.ws()?
+            let after = c.at(0)
+            c.i = old
+            if after != '(' && after != '#' {
+                let e = w.axis_step(mut c, .Child)?
+                return (w.predicates(mut c, e)?, false)
+            }
+        }
+    } else if ch == 'Q' && c.at(1) == '{' {
+        let old = c.i
+        let n = c.raw_name()?
+        c.ws()?
+        let after = c.at(0)
+        c.i = old
+        if n is .None || after != '(' && after != '#' {
+            let e = w.axis_step(mut c, .Child)?
+            return (w.predicates(mut c, e)?, false)
+        }
+    }
+    let p = w.primary(mut c)?
+    (w.postfix(mut c, p)?, false)
+}
+
+/// A node test after an axis.
+fn World.axis_step(mut w: World, mut c: Comp, ax: Axis) -> u32 fails { Err } {
+    let kinds: u8 = match ax { .Attribute => K_ATTR, .NsAxis => K_NS, _ => K_ELEM }
+    let nt = w.node_test(mut c, kinds)?
+    w.op(.Step { ax, nt })
+}
+
+/// A name test (for nodes of the given kinds) or a kind test.
+pub fn World.node_test(mut w: World, mut c: Comp, kinds: u8) -> u32 fails { Err } {
+    c.ws()?
+    if c.at(0) == '*' {
+        c.i += 1
+        if c.at(0) == ':' {
+            let e = ncname_end(c.s, c.i + 1)
+            if e == c.i + 1 { fail c.bad("a name is missing after *:") }
+            let l = w.sym(c.s[c.i + 1..e].clone())
+            c.i = e
+            return w.ntest(NodeTest { kinds, name: .Local(l) })
+        }
+        return w.ntest(NodeTest { kinds })
+    }
+    let e = ncname_end(c.s, c.i)
+    if e > c.i {
+        let word: str = c.s[c.i..e].clone()
+        let old = c.i
+        if is_kind_test(word) {
+            c.i = e
+            c.ws()?
+            if c.at(0) == '(' {
+                c.i = old
+                let it = w.kind_test(mut c)?
+                return it
+            }
+            c.i = old
+        }
+        if e + 1 < c.s.len() && c.s.byte(e) == ':' && c.s.byte(e + 1) == '*' {
+            let p = w.sym(word)
+            let u = w.ns_get(c.sc.nsm, p) ?? { fail err("XPST0081", "the prefix $word is not declared") }
+            c.i = e + 2
+            return w.ntest(NodeTest { kinds, name: .InNs(u) })
+        }
+    }
+    if c.at(0) == 'Q' && c.at(1) == '{' {
+        let b: [u8] = c.s
+        let j = c.i + 2
+        while j < b.len() && b[j] != '}' { j += 1 }
+        if j + 1 < b.len() && b[j + 1] == '*' {
+            let u = w.sym(collapse_ws(c.s[c.i + 2..j]))
+            c.i = j + 2
+            return w.ntest(NodeTest { kinds, name: .InNs(u) })
+        }
+    }
+    let raw = c.need_name()?
+    let default: u32 = if kinds == K_ELEM { c.sc.elem_ns } else { 0 }
+    let n = w.resolve_raw(c, raw, default)?
+    w.ntest(NodeTest { kinds, name: .Is(n) })
+}
+
+fn World.kind_test(mut w: World, mut c: Comp) -> u32 fails { Err } {
+    c.ws()?
+    let e = ncname_end(c.s, c.i)
+    let word: str = c.s[c.i..e].clone()
+    c.i = e
+    c.need("(")?
+    c.ws()?
+    let t = NodeTest { kinds: K_ANY }
+    match word {
+        "node" => {},
+        "text" => { t.kinds = K_TEXT },
+        "comment" => { t.kinds = K_COMMENT },
+        "namespace-node" => { t.kinds = K_NS },
+        "processing-instruction" => {
+            t.kinds = K_PI
+            if c.at(0) != ')' {
+                let name: str = if c.at(0) == '"' || c.at(0) == '\'' { collapse_ws(c.string_lit()?) } else {
+                    let raw = c.need_name()?
+                    if raw.pfx != "" { fail c.bad("a processing instruction has no prefix") }
+                    raw.loc.clone()
+                }
+                if !is_ncname(name) { fail err("XPTY0004", "${show_short(name)} cannot be the name of a processing instruction") }
+                t.name = .Is(w.name_of("", name))
+            }
+        },
+        "document-node" => {
+            t.kinds = K_DOC
+            if c.at(0) != ')' {
+                if !c.sees("element") && !c.sees("schema-element") { fail c.bad("document-node() takes only element()") }
+                t.inner = w.kind_test(mut c)?
+            }
+        },
+        "element" | "attribute" => {
+            let elem = word == "element"
+            t.kinds = if elem { K_ELEM } else { K_ATTR }
+            if c.at(0) == '*' {
+                c.i += 1
+            } else if c.at(0) != ')' {
+                let raw = c.need_name()?
+                t.name = .Is(w.resolve_raw(c, raw, if elem { c.sc.elem_ns } else { 0 })?)
+            }
+            if c.eat(",")? {
+                let raw = c.need_name()?
+                let n = w.resolve_raw(c, raw, c.sc.elem_ns)?
+                if w.uri(n) != NS_XS { fail err("XPST0008", "unknown type ${w.eqname(n)}") }
+                t.ty = type_named(w.local(n)) ?? { fail err("XPST0008", "unknown type ${w.eqname(n)}") }
+                if elem { let _ = c.eat("?")? }
+            }
+        },
+        _ => {
+            let raw = c.need_name()?
+            let n = w.resolve_raw(c, raw, c.sc.elem_ns)?
+            fail err("XPST0008", "there is no schema that declares ${w.eqname(n)}")
+        },
+    }
+    c.need(")")?
+    w.ntest(t)
+}
+
+fn World.predicates(mut w: World, mut c: Comp, e: u32) -> u32 fails { Err } {
+    let e = e
+    while true {
+        c.ws()?
+        if c.at(0) != '[' { break }
+        e = w.predicate(mut c, e)?
+    }
+    e
+}
+
+fn World.predicate(mut w: World, mut c: Comp, e: u32) -> u32 fails { Err } {
+    c.need("[")?
+    let p = w.expr(mut c)?
+    c.need("]")?
+    if w.ops[p] is .Lit(x) && x is .Int { v, .. } {
+        c.saw_pos = true
+        if v >= 1 && v < 4_000_000_000 { return w.op(.Nth { e, i: v.to_u32() }) }
+        if v < 1 { return w.op(.Nil) }
+    }
+    w.op(.Filter { e, p })
+}
+
+// ---- Primary expressions --------------------------------------------------------------------------------------------
+
+fn World.postfix(mut w: World, mut c: Comp, e: u32) -> u32 fails { Err } {
+    let e = e
+    while true {
+        c.ws()?
+        match c.at(0) {
+            '[' => { e = w.predicate(mut c, e)? },
+            '(' => {
+                let args = w.arguments(mut c)?
+                e = w.dyn_call(e, args)
+            },
+            '?' => {
+                c.i += 1
+                let key = w.key_specifier(mut c)?
+                e = w.op(.Lookup { e, key })
+            },
+            _ => break,
+        }
+    }
+    e
+}
+
+/// What comes after the `?` of a lookup; [[NONE]] for `*`.
+fn World.key_specifier(mut w: World, mut c: Comp) -> u32 fails { Err } {
+    c.ws()?
+    let ch = c.at(0)
+    if ch == '*' {
+        c.i += 1
+        return NONE
+    }
+    if ch == '(' { return w.paren(mut c)? }
+    if std.text.is_ascii_digit(ch) {
+        let from = c.i
+        while std.text.is_ascii_digit(c.at(0)) { c.i += 1 }
+        let v = std.bigint.BigInt.parse(c.s[from..c.i]) ?? { fail c.bad("a malformed number") }
+        let x = w.mk_int(v)
+        return w.op(.Lit(x))
+    }
+    let e = ncname_end(c.s, c.i)
+    if e == c.i { fail c.bad("a key is missing after ?") }
+    let s: str = c.s[c.i..e].clone()
+    c.i = e
+    w.lit_str(s)
+}
+
+/// `(...)` as an expression.
+fn World.paren(mut w: World, mut c: Comp) -> u32 fails { Err } {
+    c.need("(")?
+    if c.eat(")")? { return w.op(.Nil) }
+    let e = w.expr(mut c)?
+    c.need(")")?
+    e
+}
+
+fn World.var_ref(mut w: World, mut c: Comp) -> u32 fails { Err } {
+    c.need("$")?
+    let raw = c.need_name()?
+    let name = w.resolve_raw(c, raw, 0)?
+    if c.find_local(c.frames.len() - 1, name) is .Some(slot) { return w.op(.Local(slot)) }
+    if c.orig_var != NONE && w.is_name(name, NS_XSL, "original") { return w.op(.Global(c.orig_var)) }
+    if c.globals.get_cloned(name) is .Some(g) { return w.op(.Global(g)) }
+    fail err("XPST0008", "the variable $$${w.eqname(name)} is not declared")
+}
+
+fn Comp.string_lit(mut c: Comp) -> str fails { Err } {
+    let b: [u8] = c.s
+    let q = b[c.i]
+    let out: str = ""
+    let i = c.i + 1
+    let from = i
+    while true {
+        if i >= b.len() { fail c.bad("a string has no end") }
+        if b[i] == q {
+            out.push(c.s[from..i])
+            if i + 1 < b.len() && b[i + 1] == q {
+                from = i + 1
+                i += 2
+                continue
+            }
+            break
+        }
+        i += 1
+    }
+    c.i = i + 1
+    out
+}
+
+fn World.number_lit(mut w: World, mut c: Comp) -> u32 fails { Err } {
+    let b: [u8] = c.s
+    let from = c.i
+    let i = from
+    let dot = false
+    let exp = false
+    while i < b.len() && std.text.is_ascii_digit(b[i]) { i += 1 }
+    if i < b.len() && b[i] == '.' {
+        dot = true
+        i += 1
+        while i < b.len() && std.text.is_ascii_digit(b[i]) { i += 1 }
+    }
+    if i < b.len() && (b[i] == 'e' || b[i] == 'E') {
+        exp = true
+        i += 1
+        if i < b.len() && (b[i] == '+' || b[i] == '-') { i += 1 }
+        let k = i
+        while i < b.len() && std.text.is_ascii_digit(b[i]) { i += 1 }
+        if i == k { fail c.bad("a malformed number") }
+    }
+    let t: str = c.s[from..i].clone()
+    c.i = i
+    if i < b.len() && ncname_end(c.s, i) > i { fail c.bad("a number runs into a name") }
+    let x: Item = if exp {
+        .Dbl(parse_dbl(t) ?? 0.0)
+    } else if dot {
+        w.mk_dec(BigDec.parse(t) ?? BigDec.of(0, 0))
+    } else {
+        w.mk_int(std.bigint.BigInt.parse(t) ?? std.bigint.BigInt.zero())
+    }
+    w.op(.Lit(x))
+}
+
+fn World.primary(mut w: World, mut c: Comp) -> u32 fails { Err } {
+    c.ws()?
+    let ch = c.at(0)
+    if ch == '$' { return w.var_ref(mut c)? }
+    if ch == '(' { return w.paren(mut c)? }
+    if ch == '"' || ch == '\'' {
+        let s = c.string_lit()?
+        return w.lit_str(s)
+    }
+    if std.text.is_ascii_digit(ch) || ch == '.' && std.text.is_ascii_digit(c.at(1)) { return w.number_lit(mut c)? }
+    if ch == '.' {
+        c.i += 1
+        return w.op(.Ctx)
+    }
+    if ch == '?' {
+        c.i += 1
+        let key = w.key_specifier(mut c)?
+        let e = w.op(.Ctx)
+        return w.op(.Lookup { e, key })
+    }
+    if ch == '[' {
+        c.i += 1
+        let list: Vec<u32> = []
+        if !c.eat("]")? {
+            while true {
+                let e = w.single(mut c)?
+                list.push(e)
+                if !c.eat(",")? { break }
+            }
+            c.need("]")?
+        }
+        let (at, n) = w.list(list)
+        return w.op(.Square { at, n })
+    }
+    let raw = c.raw_name()? ?? { fail c.bad(if ch == 0 { "something is missing at the end" } else { "unexpected ${show_short(c.s[c.i..])}" }) }
+    c.ws()?
+    let next = c.at(0)
+    let plain = raw.uri is .None && raw.pfx == ""
+    if plain && next == '{' {
+        if raw.loc == "map" { return w.map_ctor(mut c)? }
+        if raw.loc == "array" {
+            c.i += 1
+            if c.eat("}")? {
+                let e = w.op(.Nil)
+                return w.op(.Curly(e))
+            }
+            let e = w.expr(mut c)?
+            c.need("}")?
+            return w.op(.Curly(e))
+        }
+    }
+    if plain && next == '(' && raw.loc == "function" { return w.inline_fn(mut c)? }
+    let fun = w.sym(NS_FN)
+    if next == '#' {
+        c.i += 1
+        c.ws()?
+        let from = c.i
+        while std.text.is_ascii_digit(c.at(0)) { c.i += 1 }
+        if c.i == from { fail c.bad("a number is missing after #") }
+        let n = std.num.parse_u64(c.s[from..c.i]) ?? 100_000
+        if plain && is_reserved_fn(raw.loc) { fail c.bad("${raw.loc} is not a function") }
+        let name = w.resolve_raw(c, raw, fun)?
+        let f = w.fn_item(mut c, name, std.num.min(n, 1_000_000).to_u32())? ?? {
+            fail err("XPST0017", "there is no function ${w.eqname(name)}#$n")
+        }
+        let sc = w.sc_of(c.sc)
+        return w.op(.FnRef { f, sc })
+    }
+    if next == '(' {
+        if plain && is_reserved_fn(raw.loc) { fail c.bad("${raw.loc} is not a function") }
+        let name = w.resolve_raw(c, raw, fun)?
+        let args = w.arguments(mut c)?
+        return w.static_call(mut c, name, args)?
+    }
+    fail c.bad("unexpected ${show_short(c.s[c.i..])}")
+}
+
+/// Names that cannot be functions without a prefix.
+fn is_reserved_fn(s: str) -> bool {
+    is_kind_test(s) || s == "if" || s == "switch" || s == "typeswitch" || s == "item" || s == "empty-sequence" || s == "function"
+        || s == "map" || s == "array"
+}
+
+fn World.map_ctor(mut w: World, mut c: Comp) -> u32 fails { Err } {
+    c.need("{")?
+    let list: Vec<u32> = []
+    if !c.eat("}")? {
+        while true {
+            let k = w.single(mut c)?
+            c.need(":")?
+            let v = w.single(mut c)?
+            list.push(k)
+            list.push(v)
+            if !c.eat(",")? { break }
+        }
+        c.need("}")?
+    }
+    let (at, n) = w.list(list)
+    w.op(.MapOf { at, n })
+}
+
+/// Arguments in parentheses; `?` becomes [[NONE]].
+fn World.arguments(mut w: World, mut c: Comp) -> Vec<u32> fails { Err } {
+    let out: Vec<u32> = []
+    c.need("(")?
+    if c.eat(")")? { return out }
+    while true {
+        c.ws()?
+        if c.at(0) == '?' {
+            let old = c.i
+            c.i += 1
+            c.ws()?
+            if c.at(0) == ',' || c.at(0) == ')' {
+                out.push(NONE)
+            } else {
+                c.i = old
+                let e = w.single(mut c)?
+                out.push(e)
+            }
+        } else {
+            let e = w.single(mut c)?
+            out.push(e)
+        }
+        if !c.eat(",")? { break }
+    }
+    c.need(")")?
+    out
+}
+
+fn World.inline_fn(mut w: World, mut c: Comp) -> u32 fails { Err } {
+    c.need("(")?
+    let names: Vec<u32> = []
+    let types: Vec<u32> = []
+    if !c.eat(")")? {
+        while true {
+            c.need("$")?
+            let raw = c.need_name()?
+            let n = w.resolve_raw(c, raw, 0)?
+            if names.contains(n) { fail err("XQST0039", "the parameter $$${w.eqname(n)} twice") }
+            let t = if c.word("as")? { w.seq_type(mut c)? } else { w.std_items }
+            names.push(n)
+            types.push(t)
+            if !c.eat(",")? { break }
+        }
+        c.need(")")?
+    }
+    let ret = if c.word("as")? { w.seq_type(mut c)? } else { w.std_items }
+    c.push_frame(true)
+    let cur = c.cur_slot
+    c.cur_slot = NONE
+    for n in names { let _ = c.declare(n) }
+    c.need("{")?
+    let body: u32 = if c.eat("}")? { w.op(.Nil) } else {
+        let e = w.expr(mut c)?
+        c.need("}")?
+        e
+    }
+    if ret != w.std_items {
+        let role = w.sym("the result of an inline function")
+        body = w.result_as(body, ret, role)
+    }
+    if c.cur_slot != NONE { body = w.op(.WithCurrent { slot: c.cur_slot, body }) }
+    c.cur_slot = cur
+    let f = c.pop_frame()
+    let (at, n) = w.list(types)
+    w.mark_tail(body)
+    w.fns.push(Func { body, arity: n, slots: f.slots, params: at, ret, caps: f.caps.clone() })
+    let idx = (w.fns.len() - 1).to_u32()
+    w.op(.Inline(idx))
+}
+
+/// Converts what `e` gives to `ty`. The conversion goes into branches, so that a call that already gives a `ty` stays in
+/// tail position.
+pub fn World.result_as(mut w: World, e: u32, ty: u32, role: u32) -> u32 {
+    if ty == w.std_items { return e }
+    match w.ops[e] {
+        .If { c, t, e: other } => {
+            let x = w.result_as(t, ty, role)
+            let y = w.result_as(other, ty, role)
+            w.op(.If { c, t: x, e: y })
+        },
+        .Let { slot, e: v, body } => {
+            let x = w.result_as(body, ty, role)
+            w.op(.Let { slot, e: v, body: x })
+        },
+        .Call { f, .. } => if w.fns[f].ret == ty { e } else { w.op(.Convert { e, ty, role }) },
+        _ => w.op(.Convert { e, ty, role }),
+    }
+}
+
+/// Lets the calls in tail position reuse the frame.
+pub fn World.mark_tail(mut w: World, e: u32) {
+    match w.ops[e] {
+        .Call { f, at, n, .. } => { w.ops[e] = .Call { f, at, n, tail: true } },
+        .Dyn { f, at, n, .. } => { w.ops[e] = .Dyn { f, at, n, tail: true } },
+        .If { t, e: other, .. } => {
+            w.mark_tail(t)
+            w.mark_tail(other)
+        },
+        .Let { body, .. } => w.mark_tail(body),
+        _ => {},
+    }
+}
+
+// ---- Calls ----------------------------------------------------------------------------------------------------------
+
+fn World.dyn_call(mut w: World, f: u32, args: Vec<u32>) -> u32 {
+    let (at, n) = w.list(args)
+    w.op(.Dyn { f, at, n, tail: false })
+}
+
+/// The function item for a name and arity, or `.None`.
+pub fn World.fn_item(mut w: World, mut c: Comp, name: u32, n: u32) -> Option<u32> fails { Err } {
+    if c.orig_fn != NONE && w.is_name(name, NS_XSL, "original") && w.fns[c.orig_fn].arity == n {
+        let g = w.fns[c.orig_fn]
+        let v = FunVal { kind: .User { f: c.orig_fn, at: 0 }, arity: n, name, params: g.params, ret: g.ret }
+        w.funs.push(v)
+        return .Some((w.funs.len() - 1).to_u32())
+    }
+    if w.pr.pkgs[c.sc.pkg].fn_ix.get_cloned(FnKey { name, n }) is .Some(f) && w.fn_seen(c, name, n) {
+        let g = w.fns[f]
+        let v = FunVal { kind: .User { f, at: 0 }, arity: n, name, params: g.params, ret: g.ret }
+        w.funs.push(v)
+        return .Some((w.funs.len() - 1).to_u32())
+    }
+    if w.builtin_ix.get_cloned(FnKey { name, n }) is .Some(b) {
+        let x = w.builtins[b]
+        if is_xslt_fn(x.f) && !w.may_use(c, x.f) { return .None }
+        let sc = w.sc_of(c.sc)
+        if x.focus { c.saw_pos = true }
+        w.funs.push(FunVal { kind: .Builtin { f: b, sc }, arity: n, name, params: x.params, ret: x.ret })
+        return .Some((w.funs.len() - 1).to_u32())
+    }
+    if w.uri(name) == NS_FN && w.local(name) == "concat" && n >= 2 {
+        let sc = w.sc_of(c.sc)
+        let any = w.sty(.Atom(.Any), .Opt)
+        let ps: Vec<u32> = [any for _ in 0..n]
+        let (at, _) = w.list(ps)
+        let ret = w.sty(.Atom(.Str), .One)
+        w.funs.push(FunVal { kind: .Builtin { f: NONE, sc }, arity: n, name, params: at, ret })
+        return .Some((w.funs.len() - 1).to_u32())
+    }
+    if w.uri(name) == NS_XS && n == 1 {
+        let t = type_named(w.local(name)) ?? { return .None }
+        if t is .Any | .Notation | .AnySimple | .AnyType | .UntypedNode { return .None }
+        let sc = w.sc_of(c.sc)
+        let arg = w.sty(.Atom(.Any), .Opt)
+        let (at, _) = w.list([arg])
+        let ret = match t {
+            .Nmtokens => w.sty(.Atom(.Nmtoken), .Star),
+            .Idrefs => w.sty(.Atom(.Idref), .Star),
+            .Entities => w.sty(.Atom(.Entity), .Star),
+            _ => w.sty(.Atom(t), .Opt),
+        }
+        w.funs.push(FunVal { kind: .Cons { t, sc }, arity: 1, name, params: at, ret })
+        return .Some((w.funs.len() - 1).to_u32())
+    }
+    .None
+}
+
+pub fn is_xslt_fn(f: F) -> bool {
+    f is .Accumulator | .AccumulatorAfter | .SystemProperties | .CopyOf | .Current | .CurrentGroup | .CurrentGroupingKey
+        | .CurrentMergeGroup | .CurrentMergeKey | .CurrentOutputUri | .Document | .ElementAvailable | .FunctionAvailable | .KeyFn
+        | .RegexGroup | .Snapshot | .StreamAvailable | .SystemProperty | .TypeAvailable | .UnparsedEntityPublic | .UnparsedEntityUri
+}
+
+/// Static expressions can use only a few of the functions of XSLT.
+fn World.may_use(w: World, c: Comp, f: F) -> bool {
+    let _ = w
+    if !c.xslt { return false }
+    if c.eval_only {
+        return f is .CopyOf | .ElementAvailable | .FunctionAvailable | .Snapshot | .StreamAvailable | .SystemProperties | .SystemProperty | .TypeAvailable | .UnparsedEntityPublic
+            | .UnparsedEntityUri | .Accumulator | .AccumulatorAfter | .KeyFn | .Document
+    }
+    if !c.is_static { return true }
+    f is .SystemProperties | .ElementAvailable | .FunctionAvailable | .SystemProperty | .TypeAvailable
+}
+
+/// `name(args)`.
+pub fn World.static_call(mut w: World, mut c: Comp, name: u32, args: Vec<u32>) -> u32 fails { Err } {
+    let n = args.len().to_u32()
+    if args.contains(NONE) {
+        let f = w.fn_item(mut c, name, n)? ?? { fail w.no_function(name, n) }
+        let (at, _) = w.list(args)
+        let sc = w.sc_of(c.sc)
+        let g = w.op(.FnRef { f, sc })
+        return w.op(.Partial { f: g, at, n })
+    }
+    // The one extension that many stylesheets for XSLT 1.0 need: there, a tree in a variable was not a node.
+    if c.xslt && n == 1 && w.is_name(name, NS_EXSLT, "node-set") { return args[0] }
+    let user: Option<u32> = if c.orig_fn != NONE && w.is_name(name, NS_XSL, "original") && w.fns[c.orig_fn].arity == n { .Some(c.orig_fn) } else { w.pr.pkgs[c.sc.pkg].fn_ix.get_cloned(FnKey { name, n }) }
+    if user is .Some(f) && w.fn_seen(c, name, n) {
+        let list: Vec<u32> = []
+        for i in 0..args.len() {
+            let ty = w.kids[w.fns[f].params + i.to_u32()]
+            let role = w.sym("argument ${i + 1} of ${w.eqname(name)}()")
+            let e = w.convert_op(args[i], ty, role, false)
+            list.push(e)
+        }
+        let (at, _) = w.list(list)
+        return w.op(.Call { f, at, n, tail: false })
+    }
+    if w.builtin_ix.get_cloned(FnKey { name, n }) is .Some(b) {
+        let x = w.builtins[b]
+        if is_xslt_fn(x.f) && !w.may_use(c, x.f) { fail w.no_function(name, n) }
+        if c.pattern {
+            // A pattern has no group around it.
+            let code: str = match x.f { .CurrentGroup => "XTSE1060", .CurrentGroupingKey => "XTSE1070", .CurrentMergeGroup => "XTSE3470", .CurrentMergeKey => "XTSE3500", _ => "" }
+            if code != "" { fail err(code, "a pattern cannot use ${w.local(name)}()") }
+        }
+        match x.f {
+            .TrueFn => { return w.op(.Lit(.Bool(true))) },
+            .FalseFn => { return w.op(.Lit(.Bool(false))) },
+            .Position | .Last => { c.saw_pos = true },
+            .Current => {
+                if c.cur_slot == NONE {
+                    let hidden = w.name_of("", " current")
+                    c.cur_slot = c.declare(hidden)
+                    // Not a variable that anything could find.
+                    let k = c.frames.len() - 1
+                    c.frames[k].vars.truncate(c.frames[k].vars.len() - 1)
+                }
+                return w.op(.Current(c.cur_slot))
+            },
+            .FunctionLookup => { c.saw_pos = true },
+            _ => {},
+        }
+        let list: Vec<u32> = []
+        for i in 0..args.len() {
+            let ty = w.kids[x.params + i.to_u32()]
+            let role = w.sym("argument ${i + 1} of ${w.local(name)}()")
+            let e = w.convert_op(args[i], ty, role, c.sc.v1)
+            list.push(e)
+        }
+        let (at, _) = w.list(list)
+        let sc = w.sc_of(c.sc)
+        return w.op(.Fn { f: b, at, n, sc })
+    }
+    if w.uri(name) == NS_FN && w.local(name) == "concat" && n >= 2 {
+        let list: Vec<u32> = []
+        let ty = w.sty(.Atom(.Any), .Opt)
+        for i in 0..args.len() {
+            let role = w.sym("argument ${i + 1} of concat()")
+            let e = w.convert_op(args[i], ty, role, c.sc.v1)
+            list.push(e)
+        }
+        let (at, _) = w.list(list)
+        return w.op(.Concat { at, n })
+    }
+    if w.uri(name) == NS_XS && n == 1 {
+        let l: str = w.local(name).to_owned()
+        let t = type_named(l) ?? { fail w.no_function(name, n) }
+        if t is .Any | .Notation | .AnySimple | .AnyType | .UntypedNode { fail w.no_function(name, n) }
+        let ty = w.sty(.Atom(t), .Opt)
+        let sc = w.sc_of(c.sc)
+        return w.op(.Cast { e: args[0], ty, sc })
+    }
+    if c.xslt && c.sc.v1 && !c.is_static {
+        w.errors.push(err("XTDE1425", "there is no function ${w.eqname(name)}"))
+        return w.op(.Raise((w.errors.len() - 1).to_u32()))
+    }
+    fail w.no_function(name, n)
+}
+
+/// xsl:evaluate can call only functions that are public.
+fn World.fn_seen(w: World, c: Comp, name: u32, n: u32) -> bool {
+    if !c.eval_only { return true }
+    match w.pr.pkgs[c.sc.pkg].comps.get_cloned(CKey { kind: .Function, name, n }) { .Some(k) => k.vis is .Public | .Final, .None => false }
+}
+
+fn World.no_function(w: World, name: u32, n: u32) -> Err {
+    err("XPST0017", "there is no function ${w.eqname(name)} with $n argument${if n == 1 { "" } else { "s" }}")
+}
+
+/// Wraps an argument in the function conversion rules, unless anything goes.
+pub fn World.convert_op(mut w: World, e: u32, ty: u32, role: u32, v1: bool) -> u32 {
+    if ty == w.std_items { return e }
+    let e = e
+    if v1 {
+        let s = w.stys[ty]
+        if s.occ is .One | .Opt {
+            let how: u8 = match w.itys[s.it] {
+                .Atom(t) => if t is .Str { 1 } else if t is .Dbl | .Numeric { 2 } else { 0 },
+                _ => 0,
+            }
+            e = w.op(.V1Arg { e, how })
+        }
+    }
+    w.op(.Convert { e, ty, role })
+}
+
+// ---- Types ----------------------------------------------------------------------------------------------------------
+
+/// A whole sequence type in an `as` attribute.
+pub fn World.compile_type(mut w: World, mut c: Comp, text: str) -> u32 fails { Err } {
+    let old_s = std.mem.replace(mut c.s, text.clone())
+    let old_i = c.i
+    c.i = 0
+    let t = w.seq_type(mut c)?
+    c.ws()?
+    if c.i < c.s.len() { fail c.bad("unexpected ${show_short(c.s[c.i..])}") }
+    c.s = old_s
+    c.i = old_i
+    t
+}
+
+fn World.seq_type(mut w: World, mut c: Comp) -> u32 fails { Err } {
+    let old = c.i
+    if c.word("empty-sequence")? {
+        c.need("(")?
+        c.need(")")?
+        return w.sty(.Any, .Zero)
+    }
+    c.i = old
+    let it = w.item_type(mut c)?
+    c.ws()?
+    let occ: Occ = match c.at(0) { '?' => .Opt, '*' => .Star, '+' => .Plus, _ => .One }
+    if occ != .One { c.i += 1 }
+    w.sty_of(SeqType { it, occ })
+}
+
+fn World.item_type(mut w: World, mut c: Comp) -> u32 fails { Err } {
+    c.depth += 1
+    if c.depth > 400 { fail err("XPST0003", "the type is nested too deeply") }
+    let r = w.item_type_inner(mut c)?
+    c.depth -= 1
+    r
+}
+
+fn World.item_type_inner(mut w: World, mut c: Comp) -> u32 fails { Err } {
+    c.ws()?
+    if c.at(0) == '(' {
+        c.i += 1
+        let t = w.item_type(mut c)?
+        c.need(")")?
+        return t
+    }
+    while c.at(0) == '%' {
+        c.i += 1
+        let _ = c.need_name()?
+        if c.eat("(")? {
+            while c.at(0) != ')' && c.at(0) != 0 { c.i += 1 }
+            c.need(")")?
+        }
+        c.ws()?
+    }
+    let old = c.i
+    let raw = c.need_name()?
+    c.ws()?
+    if raw.uri is .None && raw.pfx == "" && c.at(0) == '(' {
+        if is_kind_test(raw.loc) {
+            c.i = old
+            let k = w.kind_test(mut c)?
+            return w.ity(.Node(k))
+        }
+        c.i += 1
+        match raw.loc {
+            "item" => {
+                c.need(")")?
+                return w.ity(.Any)
+            },
+            "map" => {
+                if c.eat("*")? {
+                    c.need(")")?
+                    return w.ity(.AnyMap)
+                }
+                let k = w.item_type(mut c)?
+                if !(w.itys[k] is .Atom(_)) { fail c.bad("the keys of a map are atomic") }
+                c.need(",")?
+                let v = w.seq_type(mut c)?
+                c.need(")")?
+                return w.ity(.Map { k, v })
+            },
+            "array" => {
+                if c.eat("*")? {
+                    c.need(")")?
+                    return w.ity(.AnyArr)
+                }
+                let m = w.seq_type(mut c)?
+                c.need(")")?
+                return w.ity(.Arr(m))
+            },
+            "function" => {
+                if c.eat("*")? {
+                    c.need(")")?
+                    return w.ity(.AnyFun)
+                }
+                let ps: Vec<u32> = []
+                if !c.eat(")")? {
+                    while true {
+                        let t = w.seq_type(mut c)?
+                        ps.push(t)
+                        if !c.eat(",")? { break }
+                    }
+                    c.need(")")?
+                }
+                if !c.word("as")? { fail c.bad("a function type needs a result type") }
+                let ret = w.seq_type(mut c)?
+                let (at, n) = w.list(ps)
+                // The same signature should be the same type.
+                for i in 0..w.itys.len() {
+                    if w.itys[i] is .Fun { at: a2, n: n2, ret: r2 } && n2 == n && r2 == ret {
+                        let same = true
+                        for j in 0..n {
+                            if w.kids[at + j] != w.kids[a2 + j] { same = false }
+                        }
+                        if same { return i.to_u32() }
+                    }
+                }
+                return w.ity(.Fun { at, n, ret })
+            },
+            _ => { fail c.bad("${raw.loc}() is not a type") },
+        }
+    }
+    let t = w.atomic_name(c, raw)?
+    if t is .AnySimple | .AnyType | .UntypedNode | .Nmtokens | .Idrefs | .Entities { fail err("XPST0051", "xs:${t.name()} is not an atomic type") }
+    w.ity(.Atom(t))
+}
+
+fn World.atomic_name(mut w: World, c: Comp, raw: RawName) -> T fails { Err } {
+    let n = w.resolve_raw(c, raw, c.sc.elem_ns)?
+    if w.uri(n) != NS_XS { fail err("XPST0051", "unknown type ${w.eqname(n)}") }
+    type_named(w.local(n)) ?? { fail err("XPST0051", "unknown type ${w.eqname(n)}") }
+}
+
+/// The target of a cast: an atomic type and an optional `?`.
+fn World.single_type(mut w: World, mut c: Comp) -> u32 fails { Err } {
+    let raw = c.need_name()?
+    let t = w.atomic_name(c, raw)?
+    if t is .Any | .Notation | .AnySimple { fail err("XPST0080", "cannot cast to xs:${t.name()}") }
+    if t is .AnyType | .UntypedNode | .Numeric && !(t is .Numeric) { fail err("XPST0051", "xs:${t.name()} is not an atomic type") }
+    let opt = c.eat("?")?
+    w.sty(.Atom(t), if opt { .Opt } else { .One })
+}

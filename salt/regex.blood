@@ -1,0 +1,819 @@
+namespace salt
+
+// Regular expressions as XPath defines them: XML Schema's syntax plus anchors, reluctant quantifiers, back-references
+// and non-capturing groups. The rules for character classes follow Saxon's RECompiler. Matching is by backtracking;
+// after many steps it starts to remember where it has been, so that no pattern takes forever.
+
+/// Half-open ranges of characters, sorted and apart.
+struct CharSet { r: Vec<(u32, u32)> = [] }
+
+const TOP: u32 = 0x11_0000
+
+fn CharSet.one(c: u32) -> CharSet { CharSet { r: [(c, c + 1)] } }
+
+fn CharSet.tidy(move s: CharSet) -> CharSet {
+    let s = s
+    s.r.sort_by { a, b => a.0.cmp(b.0) }
+    let out: Vec<(u32, u32)> = []
+    for x in s.r {
+        let k = out.len()
+        if k > 0 && x.0 <= out[k - 1].1 {
+            if x.1 > out[k - 1].1 { out[k - 1] = (out[k - 1].0, x.1) }
+        } else if x.0 < x.1 {
+            out.push(x)
+        }
+    }
+    CharSet { r: out }
+}
+
+fn CharSet.with(a: CharSet, b: CharSet) -> CharSet {
+    let r = a.r.clone()
+    for x in b.r { r.push(x) }
+    CharSet.tidy(CharSet { r })
+}
+
+fn CharSet.not(s: CharSet) -> CharSet {
+    let out: Vec<(u32, u32)> = []
+    let at: u32 = 0
+    for x in s.r {
+        if x.0 > at { out.push((at, x.0)) }
+        at = x.1
+    }
+    if at < TOP { out.push((at, TOP)) }
+    CharSet { r: out }
+}
+
+fn CharSet.minus(a: CharSet, b: CharSet) -> CharSet { a.not().with(b).not() }
+
+fn CharSet.has(s: CharSet, c: u32) -> bool {
+    let lo: u64 = 0
+    let hi = s.r.len()
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        if c < s.r[mid].0 { hi = mid } else if c >= s.r[mid].1 { lo = mid + 1 } else { return true }
+    }
+    false
+}
+
+/// Adds the other case of everything in the set.
+fn CharSet.folded(s: CharSet) -> CharSet {
+    let r = s.r.clone()
+    for i in 0..FOLD_A.len() {
+        if s.has(FOLD_A[i]) { r.push((FOLD_B[i], FOLD_B[i] + 1)) }
+    }
+    CharSet.tidy(CharSet { r })
+}
+
+/// The characters of a category such as `L` or `Lu`.
+fn category_set(name: str) -> Option<CharSet> {
+    let out: Vec<(u32, u32)> = []
+    let known = false
+    for i in 0..CATEGORIES.len() {
+        if CATEGORIES[i] == name || name.len() == 1 && CATEGORIES[i].starts_with(name) { known = true }
+    }
+    if !known { return .None }
+    for i in 0..GC_RUNS.len() {
+        let cat = CATEGORIES[GC_RUNS[i] >> 21]
+        if cat == name || name.len() == 1 && cat.starts_with(name) {
+            let end = if i + 1 < GC_RUNS.len() { GC_RUNS[i + 1] & 0x1F_FFFF } else { TOP }
+            out.push((GC_RUNS[i] & 0x1F_FFFF, end))
+        }
+    }
+    .Some(CharSet.tidy(CharSet { r: out }))
+}
+
+fn name_set(start: bool) -> CharSet {
+    let out: Vec<(u32, u32)> = []
+    let from: u32 = 0
+    let on = false
+    for c in 0u32..0x1_0001 {
+        let is = if start { is_name_start(c) } else { is_name_char(c) }
+        if is && !on { from = c }
+        if !is && on { out.push((from, c)) }
+        on = is
+    }
+    if on { out.push((from, 0xF_0000)) }
+    CharSet.tidy(CharSet { r: out })
+}
+
+/// The syntax tree. `a` and `b` are indices into `nodes`.
+@derive(Copy)
+enum Rx {
+    Empty
+    Char(u32)
+    Set(u32)
+    Start
+    End
+    Cat { a: u32, b: u32 }
+    Alt { a: u32, b: u32 }
+    Group { a: u32, k: u32 }
+    Rep { a: u32, min: u32, max: u32, greedy: bool }
+    Back(u32)
+}
+
+@derive(Copy)
+enum In {
+    Char(u32)
+    Set(u32)
+    Start
+    End
+    Split { first: u32, second: u32 }
+    Jump(u32)
+    Save(u32)
+    Back(u32)
+    /// Remembers the position in a register, and fails if a loop has not moved since.
+    Note(u32)
+    Moved(u32)
+    /// A counted loop: `Zero` starts it, `Count` goes round between `min` and `max` times, `More` counts.
+    Zero(u32)
+    Count { r: u32, min: u32, max: u32, exit: u32, greedy: bool }
+    More(u32)
+    Done
+}
+
+pub struct Regex {
+    prog: Vec<In> = []
+    sets: Vec<CharSet> = []
+    /// The number of capturing groups.
+    pub groups: u32 = 0
+    /// The group that holds each group; 0 is the whole match.
+    pub inside: Vec<u32> = [0]
+    fold: bool = false
+    multi: bool = false
+    regs: u32 = 0
+    backs: bool = false
+}
+
+struct RxParser {
+    cs: Vec<u32>
+    i: u64 = 0
+    nodes: Vec<Rx> = []
+    sets: Vec<CharSet> = []
+    groups: u32 = 0
+    /// Groups that are closed, and can be referred to.
+    closed: Vec<bool> = [true]
+    inside: Vec<u32> = [0]
+    current: u32 = 0
+    fold: bool = false
+    dot_all: bool = false
+    spaced: bool = false
+    xsd10: bool = false
+    backs: bool = false
+    depth: u32 = 0
+}
+
+fn rx_err(msg: str) -> Err { err("FORX0002", "invalid regular expression: $msg") }
+
+fn RxParser.peek(p: RxParser) -> u32 { if p.i < p.cs.len() { p.cs[p.i] } else { NONE } }
+fn RxParser.at(p: RxParser, k: u64) -> u32 { if p.i + k < p.cs.len() { p.cs[p.i + k] } else { NONE } }
+
+fn RxParser.add(mut p: RxParser, n: Rx) -> u32 {
+    p.nodes.push(n)
+    (p.nodes.len() - 1).to_u32()
+}
+
+fn RxParser.set(mut p: RxParser, move s: CharSet) -> u32 {
+    p.sets.push(s)
+    let i = (p.sets.len() - 1).to_u32()
+    p.add(.Set(i))
+}
+
+fn RxParser.alternatives(mut p: RxParser) -> u32 fails { Err } {
+    p.depth += 1
+    if p.depth > 200 { fail rx_err("nested too deeply") }
+    let a = p.branch()?
+    while p.peek() == '|' {
+        p.i += 1
+        let b = p.branch()?
+        a = p.add(.Alt { a, b })
+    }
+    p.depth -= 1
+    a
+}
+
+fn RxParser.branch(mut p: RxParser) -> u32 fails { Err } {
+    let a = NONE
+    while p.i < p.cs.len() && p.peek() != '|' && p.peek() != ')' {
+        let b = p.piece()?
+        a = if a == NONE { b } else { p.add(.Cat { a, b }) }
+    }
+    if a == NONE { p.add(.Empty) } else { a }
+}
+
+fn RxParser.piece(mut p: RxParser) -> u32 fails { Err } {
+    let a = p.atom()?
+    let c = p.peek()
+    let min: u32 = 0
+    let max = NONE
+    match c {
+        '?' => { max = 1 },
+        '*' => {},
+        '+' => { min = 1 },
+        '{' => {
+            p.i += 1
+            min = p.count()?
+            max = min
+            if p.peek() == ',' {
+                p.i += 1
+                max = if p.peek() == '}' { NONE } else { p.count()? }
+            }
+            if p.peek() != '}' { fail rx_err("a } is missing") }
+            if max < min { fail rx_err("a quantifier with a bad range") }
+        },
+        _ => { return a },
+    }
+    p.i += 1
+    let greedy = true
+    if p.peek() == '?' {
+        p.i += 1
+        greedy = false
+    }
+    let next = p.peek()
+    if next == '?' || next == '*' || next == '+' || next == '{' { fail rx_err("a quantifier after a quantifier") }
+    p.add(.Rep { a, min, max, greedy })
+}
+
+fn RxParser.count(mut p: RxParser) -> u32 fails { Err } {
+    let v: u64 = 0
+    let from = p.i
+    while p.peek() >= '0' && p.peek() <= '9' {
+        v = v * 10 + (p.peek() - '0').to_u64()
+        if v > 4_000_000_000 { fail rx_err("a quantifier is too big") }
+        p.i += 1
+    }
+    if p.i == from { fail rx_err("a number is missing in a quantifier") }
+    v.to_u32()
+}
+
+fn RxParser.literal(mut p: RxParser, c: u32) -> u32 {
+    if p.fold && case_variants(c).len() > 0 { return p.set(CharSet.one(c).folded()) }
+    p.add(.Char(c))
+}
+
+fn RxParser.atom(mut p: RxParser) -> u32 fails { Err } {
+    let c = p.peek()
+    match c {
+        '(' => {
+            p.i += 1
+            if p.peek() == '?' {
+                if p.at(1) != ':' { fail rx_err("(? must be followed by :") }
+                p.i += 2
+                let a = p.alternatives()?
+                if p.peek() != ')' { fail rx_err("a ) is missing") }
+                p.i += 1
+                return a
+            }
+            p.groups += 1
+            let k = p.groups
+            p.closed.push(false)
+            p.inside.push(p.current)
+            let old = p.current
+            p.current = k
+            let a = p.alternatives()?
+            p.current = old
+            if p.peek() != ')' { fail rx_err("a ) is missing") }
+            p.i += 1
+            p.closed[k] = true
+            p.add(.Group { a, k })
+        },
+        ')' => { fail rx_err("a ) without a (") },
+        ']' => { fail rx_err("a ] without a [") },
+        '}' => { fail rx_err("a } without a {") },
+        '?' | '*' | '+' | '{' => { fail rx_err("nothing before a quantifier") },
+        '^' => {
+            p.i += 1
+            p.add(.Start)
+        },
+        '$' => {
+            p.i += 1
+            p.add(.End)
+        },
+        '.' => {
+            p.i += 1
+            if p.dot_all { p.set(CharSet { r: [(0, TOP)] }) } else { p.set(CharSet { r: [(0, 10), (11, 13), (14, TOP)] }) }
+        },
+        '[' => {
+            let s = p.class()?
+            p.set(s)
+        },
+        '\\' => {
+            let d = p.at(1)
+            if d >= '0' && d <= '9' {
+                if d == '0' { fail rx_err("\\0 is not a back-reference") }
+                p.i += 2
+                let k = d - '0'
+                // Take more digits while there are that many groups.
+                while p.peek() >= '0' && p.peek() <= '9' && k * 10 + (p.peek() - '0') <= p.groups {
+                    k = k * 10 + (p.peek() - '0')
+                    p.i += 1
+                }
+                if k > p.groups { fail rx_err("\\$k refers to a group that does not exist") }
+                if !p.closed[k] { fail rx_err("\\$k refers to a group that is not complete") }
+                p.backs = true
+                return p.add(.Back(k))
+            }
+            let s = p.escape(false)?
+            if s.r.len() == 1 && s.r[0].1 == s.r[0].0 + 1 { return p.literal(s.r[0].0) }
+            p.set(s)
+        },
+        _ => {
+            p.i += 1
+            p.literal(c)
+        },
+    }
+}
+
+/// After a backslash: one character, or a set of them.
+fn RxParser.escape(mut p: RxParser, in_class: bool) -> CharSet fails { Err } {
+    let _ = in_class
+    p.i += 1
+    let c = p.peek()
+    if c == NONE { fail rx_err("a backslash at the end") }
+    p.i += 1
+    match c {
+        'n' => CharSet.one(10),
+        'r' => CharSet.one(13),
+        't' => CharSet.one(9),
+        '\\' | '|' | '.' | '-' | '^' | '?' | '*' | '+' | '{' | '}' | '(' | ')' | '[' | ']' | '$' => CharSet.one(c),
+        's' => CharSet { r: [(9, 11), (13, 14), (32, 33)] },
+        'S' => CharSet { r: [(9, 11), (13, 14), (32, 33)] }.not(),
+        'd' => category_set("Nd") ?? CharSet {},
+        'D' => (category_set("Nd") ?? CharSet {}).not(),
+        'w' | 'W' => {
+            let no = (category_set("P") ?? CharSet {}).with(category_set("Z") ?? CharSet {}).with(category_set("C") ?? CharSet {})
+            if c == 'w' { no.not() } else { no }
+        },
+        'i' => name_set(true),
+        'I' => name_set(true).not(),
+        'c' => name_set(false),
+        'C' => name_set(false).not(),
+        'p' | 'P' => {
+            if p.peek() != '{' { fail rx_err("a { is missing after \\p") }
+            p.i += 1
+            let name: str = ""
+            while p.peek() != '}' {
+                if p.peek() == NONE { fail rx_err("a } is missing after \\p") }
+                name.push_scalar(p.peek())
+                p.i += 1
+            }
+            p.i += 1
+            let s: CharSet = if name.starts_with("Is") {
+                let short: str = name[2..].clone()
+                let r = block(short.replace("_", ""))
+                if r.len() == 0 { fail rx_err("unknown Unicode block $name") }
+                CharSet.tidy(CharSet { r })
+            } else {
+                category_set(name) ?? { fail rx_err("unknown character category $name") }
+            }
+            if c == 'p' { s } else { s.not() }
+        },
+        _ => { fail rx_err("a backslash before a character that needs none") },
+    }
+}
+
+fn RxParser.class(mut p: RxParser) -> CharSet fails { Err } {
+    p.i += 1
+    let begin = p.i
+    if p.peek() == ']' || p.i + 1 >= p.cs.len() { fail rx_err("an empty or unfinished character class") }
+    let positive = true
+    if p.peek() == '^' {
+        if p.at(1) == '-' && p.at(2) == '[' { fail rx_err("nothing before a subtraction") }
+        if p.at(1) == ']' { fail rx_err("an empty negative character class") }
+        positive = false
+        p.i += 1
+    } else if p.peek() == '-' && p.at(1) == '[' {
+        fail rx_err("nothing before a subtraction")
+    }
+    let set = CharSet {}
+    let minus: Option<CharSet> = .None
+    let start = NONE
+    let ranging = false
+    while p.peek() != ']' {
+        let c = p.peek()
+        if c == NONE { fail rx_err("a character class has no end") }
+        let one = NONE
+        if c == '[' {
+            fail rx_err("a [ in a character class")
+        } else if c == '\\' {
+            let s = p.escape(true)?
+            if s.r.len() == 1 && s.r[0].1 == s.r[0].0 + 1 { one = s.r[0].0 } else {
+                if ranging { fail rx_err("a range ends in a set of characters") }
+                set = set.with(s)
+                continue
+            }
+        } else if c == '-' {
+            if p.at(1) == '[' {
+                p.i += 1
+                minus = .Some(p.class()?)
+                if p.peek() != ']' { fail rx_err("something after a subtraction") }
+                continue
+            } else if p.at(1) == ']' {
+                one = '-'
+                p.i += 1
+            } else if start != NONE {
+                ranging = true
+                p.i += 1
+                continue
+            } else if ranging {
+                fail rx_err("a bad range")
+            } else if p.at(1) == '-' && p.at(2) != '[' {
+                fail rx_err("a range that starts with a hyphen")
+            } else if p.xsd10 && p.i != begin && !(p.i == begin + 1 && !positive) {
+                fail rx_err("a hyphen in the middle of a character class")
+            } else {
+                one = '-'
+                p.i += 1
+            }
+        } else {
+            one = c
+            p.i += 1
+        }
+        if ranging {
+            if start > one { fail rx_err("a range that runs backwards") }
+            let r = CharSet { r: [(start, one + 1)] }
+            set = set.with(if p.fold { r.folded() } else { r })
+            ranging = false
+            start = NONE
+        } else if p.peek() == '-' && p.at(1) != '[' && p.at(1) != ']' {
+            if p.at(1) == '-' && p.at(2) != '[' { fail rx_err("a range that ends with a hyphen") }
+            if p.at(1) == '-' { set = set.with(CharSet.one(one)) } else { start = one }
+        } else {
+            let r = CharSet.one(one)
+            set = set.with(if p.fold { r.folded() } else { r })
+        }
+    }
+    p.i += 1
+    let s = if positive { set } else { set.not() }
+    match minus { .Some(m) => s.minus(m), .None => s }
+}
+
+struct RxGen { prog: Vec<In> = [], regs: u32 = 0, counted: bool = false }
+
+fn RxGen.put(mut g: RxGen, i: In) -> u64 {
+    g.prog.push(i)
+    g.prog.len() - 1
+}
+
+fn RxGen.emit(mut g: RxGen, nodes: Vec<Rx>, n: u32) fails { Err } {
+    if g.prog.len() > 500_000 { fail rx_err("the expression is too big") }
+    match nodes[n] {
+        .Empty => {},
+        .Char(c) => { let _ = g.put(.Char(c)) },
+        .Set(s) => { let _ = g.put(.Set(s)) },
+        .Start => { let _ = g.put(.Start) },
+        .End => { let _ = g.put(.End) },
+        .Back(k) => { let _ = g.put(.Back(k)) },
+        .Cat { a, b } => {
+            g.emit(nodes, a)?
+            g.emit(nodes, b)?
+        },
+        .Alt { a, b } => {
+            let s = g.put(.Jump(0))
+            g.emit(nodes, a)?
+            let j = g.put(.Jump(0))
+            let second = g.prog.len().to_u32()
+            g.prog[s] = .Split { first: s.to_u32() + 1, second }
+            g.emit(nodes, b)?
+            g.prog[j] = .Jump(g.prog.len().to_u32())
+        },
+        .Group { a, k } => {
+            let _ = g.put(.Save(k * 2))
+            g.emit(nodes, a)?
+            let _ = g.put(.Save(k * 2 + 1))
+        },
+        .Rep { a, min, max, greedy } => {
+            if min > 1000 || max != NONE && max - min > 1000 {
+                // Too many copies: count instead.
+                let r = g.regs
+                g.regs += 1
+                g.counted = true
+                let _ = g.put(.Zero(r))
+                let s = g.put(.Jump(0))
+                g.emit(nodes, a)?
+                let _ = g.put(.More(r))
+                let _ = g.put(.Jump(s.to_u32()))
+                g.prog[s] = .Count { r, min, max, exit: g.prog.len().to_u32(), greedy }
+                return
+            }
+            for _ in 0..min { g.emit(nodes, a)? }
+            if max == NONE {
+                let r = g.regs
+                g.regs += 1
+                let s = g.put(.Jump(0))
+                let _ = g.put(.Note(r))
+                g.emit(nodes, a)?
+                let _ = g.put(.Moved(r))
+                let _ = g.put(.Jump(s.to_u32()))
+                let body = s.to_u32() + 1
+                let after = g.prog.len().to_u32()
+                g.prog[s] = if greedy { .Split { first: body, second: after } } else { .Split { first: after, second: body } }
+            } else {
+                let splits: Vec<u64> = []
+                for _ in min..max {
+                    splits.push(g.put(.Jump(0)))
+                    g.emit(nodes, a)?
+                }
+                let after = g.prog.len().to_u32()
+                for s in splits {
+                    let body = s.to_u32() + 1
+                    g.prog[s] = if greedy { .Split { first: body, second: after } } else { .Split { first: after, second: body } }
+                }
+            }
+        },
+    }
+}
+
+/// Compiles a pattern. Unknown flags are `FORX0001`, a bad pattern `FORX0002`.
+pub fn compile_regex(pattern: str, flags: str, xsd10: bool) -> Regex fails { Err } {
+    let p = RxParser { cs: [], xsd10 }
+    let literal = false
+    let multi = false
+    for c in flags.chars() {
+        match c {
+            's' => { p.dot_all = true },
+            'm' => { multi = true },
+            'i' => { p.fold = true },
+            'x' => { p.spaced = true },
+            'q' => { literal = true },
+            _ => { fail err("FORX0001", "unknown flags ${show_short(flags)}") },
+        }
+    }
+    let depth: u64 = 0
+    let escaped = false
+    for c in pattern.chars() {
+        // With `x`, whitespace outside character classes is dropped before anything is read.
+        if p.spaced && !literal {
+            if (c == 9 || c == 10 || c == 13 || c == 32) && depth == 0 { continue }
+            if !escaped && c == '[' { depth += 1 }
+            if !escaped && c == ']' && depth > 0 { depth -= 1 }
+            escaped = c == '\\' && !escaped
+        }
+        let u: u32 = c
+        p.cs.push(u)
+    }
+    let root: u32 = 0
+    if literal {
+        let a = NONE
+        let list = p.cs.clone()
+        for c in list {
+            let b = p.literal(c)
+            a = if a == NONE { b } else { p.add(.Cat { a, b }) }
+        }
+        root = if a == NONE { p.add(.Empty) } else { a }
+    } else {
+        root = p.alternatives()?
+        if p.i < p.cs.len() { fail rx_err("a ) without a (") }
+    }
+    let g = RxGen {}
+    let _ = g.put(.Save(0))
+    g.emit(p.nodes, root)?
+    let _ = g.put(.Save(1))
+    let _ = g.put(.Done)
+    Regex {
+        prog: g.prog.clone()
+        sets: p.sets.clone()
+        groups: p.groups
+        inside: p.inside.clone()
+        fold: p.fold
+        multi
+        regs: g.regs
+        // A counted loop, like a back-reference, makes a place depend on how it was reached.
+        backs: p.backs || g.counted
+    }
+}
+
+const NOWHERE: u64 = 18_446_744_073_709_551_615
+
+@derive(Copy)
+enum Undo {
+    /// Try this instruction at this position.
+    Go { pc: u32, at: u64 }
+    /// Put back a capture or register.
+    Cap { i: u32, old: u64 }
+    Reg { i: u32, old: u64 }
+}
+
+/// Working storage that one search leaves for the next.
+pub struct Matcher {
+    todo: Vec<Undo> = []
+    /// Where each group starts and ends, in bytes; `NOWHERE` when it took no part.
+    pub caps: Vec<u64> = []
+    regs: Vec<u64> = []
+    seen: Vec<u64> = []
+}
+
+fn step_char(b: [u8], i: u64) -> (u32, u64) {
+    let c = b[i].to_u32()
+    if c < 0x80 { return (c, i + 1) }
+    if c < 0xE0 { return ((c & 31) << 6 | b[i + 1].to_u32() & 63, i + 2) }
+    if c < 0xF0 { return ((c & 15) << 12 | (b[i + 1].to_u32() & 63) << 6 | b[i + 2].to_u32() & 63, i + 3) }
+    ((c & 7) << 18 | (b[i + 1].to_u32() & 63) << 12 | (b[i + 2].to_u32() & 63) << 6 | b[i + 3].to_u32() & 63, i + 4)
+}
+
+/// Tries to match from exactly `at`. With `whole`, the match must reach the end.
+fn Regex.run(r: Regex, mut m: Matcher, s: str, at: u64, whole: bool) -> bool {
+    let b: [u8] = s
+    m.todo.clear()
+    m.caps.clear()
+    for _ in 0..(r.groups.to_u64() + 1) * 2 { m.caps.push(NOWHERE) }
+    m.regs.clear()
+    for _ in 0..r.regs { m.regs.push(NOWHERE) }
+    m.todo.push(.Go { pc: 0, at })
+    let steps: u64 = 0
+    let size = r.prog.len()
+    let memo = false
+    while (try m.todo.pop()).ok() is .Some(u) {
+        let pc: u32 = 0
+        let i: u64 = 0
+        match u {
+            .Cap { i: k, old } => {
+                m.caps[k] = old
+                continue
+            },
+            .Reg { i: k, old } => {
+                m.regs[k] = old
+                continue
+            },
+            .Go { pc: p, at: j } => {
+                pc = p
+                i = j
+            },
+        }
+        while true {
+            steps += 1
+            if steps == 20_000 && !r.backs {
+                // Too many steps: from now on remember every place that failed.
+                let bits = size * (b.len() - at + 1)
+                if bits < 1_000_000_000 {
+                    memo = true
+                    m.seen.clear()
+                    for _ in 0..bits / 64 + 1 { m.seen.push(0) }
+                }
+            }
+            if memo {
+                let k = pc.to_u64() + size * (i - at)
+                let bit: u64 = 1 << (k % 64)
+                if m.seen[k / 64] & bit != 0 { break }
+                m.seen[k / 64] |= bit
+            }
+            match r.prog[pc] {
+                .Char(c) => {
+                    if i >= b.len() { break }
+                    let (d, j) = step_char(b, i)
+                    if d != c { break }
+                    i = j
+                    pc += 1
+                },
+                .Set(k) => {
+                    if i >= b.len() { break }
+                    let (d, j) = step_char(b, i)
+                    if !r.sets[k].has(d) { break }
+                    i = j
+                    pc += 1
+                },
+                .Start => {
+                    if !(i == 0 || r.multi && b[i - 1] == '\n' && i < b.len()) { break }
+                    pc += 1
+                },
+                .End => {
+                    if !(i == b.len() || r.multi && b[i] == '\n') { break }
+                    pc += 1
+                },
+                .Split { first, second } => {
+                    m.todo.push(.Go { pc: second, at: i })
+                    pc = first
+                },
+                .Jump(k) => { pc = k },
+                .Save(k) => {
+                    m.todo.push(.Cap { i: k, old: m.caps[k] })
+                    m.caps[k] = i
+                    pc += 1
+                },
+                .Note(k) => {
+                    m.todo.push(.Reg { i: k, old: m.regs[k] })
+                    m.regs[k] = i
+                    pc += 1
+                },
+                .Moved(k) => {
+                    if m.regs[k] == i { break }
+                    pc += 1
+                },
+                .Zero(k) => {
+                    m.todo.push(.Reg { i: k, old: m.regs[k] })
+                    m.regs[k] = 0
+                    pc += 1
+                },
+                .More(k) => {
+                    m.todo.push(.Reg { i: k, old: m.regs[k] })
+                    m.regs[k] += 1
+                    pc += 1
+                },
+                .Count { r: k, min, max, exit, greedy } => {
+                    let c = m.regs[k]
+                    if c < min { pc += 1 } else if max != NONE && c >= max { pc = exit } else if greedy {
+                        m.todo.push(.Go { pc: exit, at: i })
+                        pc += 1
+                    } else {
+                        m.todo.push(.Go { pc: pc + 1, at: i })
+                        pc = exit
+                    }
+                },
+                .Back(k) => {
+                    let x = m.caps[k * 2]
+                    let y = m.caps[k * 2 + 1]
+                    if x != NOWHERE && y != NOWHERE {
+                        let n = y - x
+                        if r.fold {
+                            let p = x
+                            let ok = true
+                            while p < y {
+                                if i >= b.len() {
+                                    ok = false
+                                    break
+                                }
+                                let (c, p2) = step_char(b, p)
+                                let (d, i2) = step_char(b, i)
+                                if c != d && !case_variants(c).contains(d) {
+                                    ok = false
+                                    break
+                                }
+                                p = p2
+                                i = i2
+                            }
+                            if !ok { break }
+                        } else {
+                            if i + n > b.len() { break }
+                            let same = true
+                            for k in 0..n { if b[x + k] != b[i + k] { same = false } }
+                            if !same { break }
+                            i += n
+                        }
+                    }
+                    pc += 1
+                },
+                .Done => {
+                    if whole && i != b.len() { break }
+                    return true
+                },
+            }
+        }
+    }
+    false
+}
+
+/// The first match at or after `from`.
+pub fn Regex.find(r: Regex, mut m: Matcher, s: str, from: u64) -> bool {
+    let b: [u8] = s
+    let i = from
+    // Most patterns start with a plain character or set: skip what cannot start a match.
+    let first: In = if r.prog.len() > 1 { r.prog[1] } else { .Done }
+    while i <= b.len() {
+        let go = match first {
+            .Char(c) => i < b.len() && step_char(b, i).0 == c,
+            .Set(k) => i < b.len() && r.sets[k].has(step_char(b, i).0),
+            .Start => i == 0 || r.multi,
+            _ => true,
+        }
+        if go && r.run(mut m, s, i, false) { return true }
+        if first is .Start && !r.multi { return false }
+        i += 1
+        while i < b.len() && b[i] & 0xC0 == 0x80 { i += 1 }
+    }
+    false
+}
+
+pub fn Regex.matches_empty(r: Regex) -> bool {
+    let m = Matcher {}
+    r.run(mut m, "", 0, true)
+}
+
+/// Every match from left to right, as the captures of each one after another. After an empty match the search moves on
+/// by one character.
+pub fn Regex.find_all(r: Regex, s: str) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let m = Matcher {}
+    let at: u64 = 0
+    let b: [u8] = s
+    while at <= b.len() && r.find(mut m, s, at) {
+        for c in m.caps { out.push(c) }
+        let e = m.caps[1]
+        if e == m.caps[0] {
+            at = e + 1
+            while at < b.len() && b[at] & 0xC0 == 0x80 { at += 1 }
+        } else {
+            at = e
+        }
+    }
+    out
+}
+
+/// A compiled pattern, kept for the next time. Answers its number.
+pub fn World.regex(mut w: World, pattern: str, flags: str) -> u32 fails { Err } {
+    let key = "$flags/$pattern"
+    if w.regex_ix.get_view_str(key) is .Some(i) { return i }
+    let r = compile_regex(pattern, flags, w.xsd10)?
+    w.regexes.push(r)
+    let i = (w.regexes.len() - 1).to_u32()
+    w.regex_ix.insert(key, i)
+    i
+}

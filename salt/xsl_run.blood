@@ -1,0 +1,1253 @@
+namespace salt
+
+// Running instructions. When `tree` is on they write to the builder on top; otherwise they push items.
+
+// ---- Output ---------------------------------------------------------------------------------------------------------
+
+/// Pushes a new node without a parent.
+fn World.lone(mut w: World, kind: Kind, name: u32, pfx: u32, at: u64, n: u32, flags: u8) {
+    let id = w.nodes.len().to_u32()
+    w.nodes.push(Node { kind, name, pfx, at, n, flags, end: id + 1 })
+    w.st.push(.Node(id))
+}
+
+/// The element that is open, if attributes can still be added to it. `what` is for the message.
+fn World.can_add(w: World, what: str) fails { Err } {
+    let k = w.bs.len() - 1
+    if w.bs[k].doc { fail err("XTDE0420", "$what cannot be added to a document node") }
+    let depth = w.bs[k].open.len()
+    if depth == 0 { return }
+    let top = w.bs[k].nodes[w.bs[k].open[depth - 1].node]
+    if top.kind is .Doc { fail err("XTDE0420", "$what cannot be added to a document node") }
+    if !w.bs[k].starting { fail err("XTDE0410", "$what cannot be added to <${w.local(top.name)}> after its content") }
+}
+
+/// Adds an attribute with a prefix that works.
+fn World.put_attr(mut w: World, name: u32, pfx: u32, at: u64, n: u32, flags: u8) fails { Err } {
+    w.can_add("the attribute ${w.local(name)}")?
+    let pfx = pfx
+    let u = w.names[name].ns
+    if u == 2 { pfx = 1 } else if u != 0 {
+        let k = w.bs.len() - 1
+        let el = w.bs[k].open[w.bs[k].open.len() - 1].node
+        let m = w.bs[k].nodes[el].nsm
+        let bound: Option<u32> = if pfx == 0 { .None } else { w.ns_get(m, pfx) }
+        if !(bound is .Some(b) && b == u) {
+            if pfx == 0 || bound is .Some(_) {
+                pfx = match w.ns_prefix(m, u) {
+                    .Some(p) => p,
+                    .None => {
+                        let i: u64 = 0
+                        let p: u32 = 0
+                        while true {
+                            p = w.sym(if pfx == 0 { "ns$i" } else { "${w.symv(pfx)}_${i + 1}" })
+                            if w.ns_get(m, p) is .None { break }
+                            i += 1
+                        }
+                        p
+                    },
+                }
+            }
+            let next = w.ns_with(m, pfx, u)
+            w.bs[k].nodes[el].nsm = next
+        }
+    } else {
+        pfx = 0
+    }
+    let k = w.bs.len() - 1
+    w.bs[k].atom = false
+    w.add_attr(name, pfx, at, n, flags)
+}
+
+fn World.put_ns(mut w: World, pfx: u32, uri: u32) fails { Err } {
+    w.can_add("a namespace node")?
+    if pfx == 1 { return }
+    let k = w.bs.len() - 1
+    let el = w.bs[k].open[w.bs[k].open.len() - 1].node
+    let x = w.bs[k].nodes[el]
+    if pfx == 0 && w.names[x.name].ns == 0 { fail err("XTDE0440", "a default namespace for <${w.local(x.name)}>, which is in no namespace") }
+    let m = x.nsm
+    if w.ns_get(m, pfx) is .Some(old) && old != uri {
+        let said = false
+        for d in w.bs[k].decls { if d.pfx == pfx { said = true } }
+        if said || pfx != x.pfx || w.names[x.name].ns != old { fail err("XTDE0430", "the prefix ${show_short(w.symv(pfx))} stands for two namespaces") }
+        // The element's own name can have another prefix.
+        let i: u64 = 0
+        let p: u32 = 0
+        while true {
+            p = w.sym("${if pfx == 0 { "ns" } else { own(w.symv(pfx)) }}_$i")
+            if w.ns_get(m, p) is .None { break }
+            i += 1
+        }
+        m = w.ns_with(m, p, old)
+        for j in el.to_u64()..w.bs[k].nodes.len() { if w.bs[k].nodes[j].pfx == pfx && w.names[w.bs[k].nodes[j].name].ns == old { w.bs[k].nodes[j].pfx = p } }
+    }
+    w.bs[k].decls.push(Ns { pfx, uri })
+    let m = w.ns_with(m, pfx, uri)
+    w.bs[k].nodes[el].nsm = m
+}
+
+/// Writes one item into the tree.
+fn World.put_item(mut w: World, x: Item, ns: bool) fails { Err } {
+    let k = w.bs.len() - 1
+    match x {
+        .Node(n) => {
+            let y = w.nodes[n]
+            match y.kind {
+                .Attr => w.put_attr(y.name, y.pfx, y.at, y.n, y.flags & ~RAW)?,
+                .Ns => { let u: str = w.view(y.at, y.n).to_owned(); let us = w.sym(u); let p = w.names[y.name].loc; w.put_ns(p, us)? },
+                .Text => {
+                    w.bs[k].atom = false
+                    w.add_text(y.at, y.n, y.flags)
+                },
+                _ => {
+                    w.bs[k].atom = false
+                    if ns { w.copy_node(n, true) } else { w.copy_bare(n) }
+                },
+            }
+        },
+        .Ns { pfx, uri, .. } => w.put_ns(pfx, uri)?,
+        .Arr(a) => {
+            for m in w.arr_members(a) {
+                for i in 0..m.n {
+                    let y = w.val_at(m, i)
+                    w.put_item(y, ns)?
+                }
+            }
+        },
+        .Map(_) | .Fun(_) => { fail err(if w.bs[k].open.len() == 1 && w.bs[k].nodes[0].kind is .Doc && !w.xc.temp { "SENR0001" } else { "XTDE0450" }, "${w.show_kind(x)} cannot be put into a tree") },
+        .Range { a, b } => {
+            let v = a
+            while true {
+                w.put_item(int(v), ns)?
+                if v >= b { break }
+                v += 1
+            }
+        },
+        _ => {
+            if w.bs[k].atom {
+                w.write_text(" ")
+            }
+            if x is .Str { at, n, .. } { w.add_text(at, n, 0) } else {
+                let s = w.atom_str(x)
+                w.write_text(s)
+            }
+            w.bs[k].atom = true
+        },
+    }
+}
+
+/// Copies a tree with only the namespaces that names need.
+fn World.copy_bare(mut w: World, n: u32) {
+    let x = w.nodes[n]
+    if x.kind is .Doc {
+        let i = n + 1
+        while i < x.end {
+            w.copy_bare(i)
+            i = w.nodes[i].end
+        }
+        return
+    }
+    if !(x.kind is .Elem) { return w.copy_node(n, true) }
+    // Everything takes over namespaces from where the copy goes, but nothing from the elements it was in.
+    let extra: u32 = 0
+    let k = w.bs.len() - 1
+    let depth = w.bs[k].open.len()
+    if depth > 0 && w.bs[k].inherit[depth - 1] {
+        w.settle()
+        let up = w.bs[k].nodes[w.bs[k].open[depth - 1].node]
+        if up.kind is .Elem { extra = up.nsm }
+    }
+    w.bare_elem(n, extra)
+}
+
+fn World.bare_elem(mut w: World, n: u32, extra: u32) {
+    let x = w.nodes[n]
+    let own = w.bare_ns(n)
+    let m = w.ns_merge(extra, own)
+    if extra != 0 && w.names[x.name].ns == 0 && x.pfx == 0 && w.ns_get(m, 0) is .Some(_) { m = w.ns_with(m, 0, 0) }
+    w.start_elem(x.name, x.pfx, m, false)
+    let k = w.bs.len() - 1
+    w.bs[k].starting = false
+    let i = n + 1
+    while i < x.end {
+        if w.nodes[i].kind is .Elem { w.bare_elem(i, extra) } else { w.copy_node(i, false) }
+        i = w.nodes[i].end
+    }
+    w.end_node()
+}
+
+fn World.bare_ns(mut w: World, n: u32) -> u32 {
+    let x = w.nodes[n]
+    let m = if w.names[x.name].ns == 0 { 0 } else { w.ns_with(0, x.pfx, w.names[x.name].ns) }
+    let i = n + 1
+    while i < x.end && w.nodes[i].kind is .Attr {
+        let a = w.nodes[i]
+        if w.names[a.name].ns > 2 { m = w.ns_with(m, a.pfx, w.names[a.name].ns) }
+        i += 1
+    }
+    m
+}
+
+/// Sends what is above `base` to the output: into the tree, or nowhere, as it is on the stack already.
+fn World.emit(mut w: World, base: u64) fails { Err } {
+    if !w.tree { return }
+    for i in base..w.st.len() {
+        let x = w.st[i]
+        w.put_item(x, true)?
+    }
+    w.st.truncate(base)
+}
+
+/// Starts a tree when the output is a sequence. The answer says whether [[World.close_own]] must end it.
+fn World.open_own(mut w: World, base: u32) -> bool {
+    if w.tree { return false }
+    w.begin(base)
+    w.tree = true
+    true
+}
+
+fn World.close_own(mut w: World, mine: bool) {
+    if mine {
+        let n = w.finish()
+        w.tree = false
+        if n != NONE { w.st.push(.Node(n)) }
+    }
+}
+
+/// Evaluates to a string item.
+fn World.str_op(mut w: World, e: u32) -> (u64, u32) needs { Outside } fails { Err } {
+    let b = w.st.len()
+    w.eval(e)?
+    let x = w.st[b]
+    w.st.truncate(b)
+    match x { .Str { at, n, .. } => (at, n), _ => (0, 0) }
+}
+
+/// The text of an attribute value template, or a default.
+pub fn World.avt_str(mut w: World, e: u32, default: str) -> str needs { Outside } fails { Err } {
+    if e == NONE { return own(default) }
+    let (at, n) = w.str_op(e)?
+    own(w.view(at, n))
+}
+
+/// Joins what is above `base` as the content of a text node or attribute.
+fn World.join(mut w: World, base: u64, sep: str) fails { Err } {
+    w.expand(base)?
+    let n = w.st.len() - base
+    if n == 1 {
+        // The common case shares the characters.
+        let x = w.st[base]
+        if x is .Str { at, n: m, .. } {
+            w.st[base] = .Str { t: .Str, n: m, at }
+            return
+        }
+        if x is .Node(k) {
+            let (at, m) = w.node_text(k)
+            w.st[base] = .Str { t: .Str, n: m, at }
+            return
+        }
+    }
+    let out = std.bytes.Bytes.new()
+    let first = true
+    let text = false
+    let end = w.st.len()
+    for i in base..end {
+        let x = w.st[i]
+        let is_text = x is .Node(k) && w.nodes[k].kind is .Text
+        if is_text {
+            if x is .Node(k) && w.nodes[k].n == 0 { continue }
+        }
+        if is_text && text {
+            if x is .Node(k) { out.push_str(w.view(w.nodes[k].at, w.nodes[k].n)) }
+            continue
+        }
+        let from = w.st.len()
+        w.push_atoms(x)?
+        for j in from..w.st.len() {
+            if !first { out.push_str(sep) }
+            first = false
+            let y = w.st[j]
+            if y is .Str { at, n: m, .. } { out.push_str(w.view(at, m)) } else { out.push_str(w.atom_str(y)) }
+        }
+        w.st.truncate(from)
+        text = is_text
+    }
+    w.st.truncate(base)
+    w.push_str(out.to_str() ?? "")
+}
+
+/// Creates an element around content. Its attributes come from `use-attribute-sets` first.
+fn World.make_elem(mut w: World, name: u32, pfx: u32, nsm: u32, s: ElemSpec, body: u32) needs { Outside } fails { Err } {
+    let mine = w.open_own(s.base)
+    w.start_elem(name, pfx, nsm, s.inherit)
+    if s.said { let k = w.bs.len() - 1; w.bs[k].decls.push(Ns { pfx, uri: w.names[name].ns }) }
+    w.use_sets(s)?
+    w.eval(body)?
+    w.end_node()
+    w.close_own(mine)
+}
+
+fn World.use_sets(mut w: World, s: ElemSpec) needs { Outside } fails { Err } {
+    for i in s.sets..s.sets + s.nsets {
+        let k = w.kids[i]
+        w.run_set(k)?
+    }
+}
+
+fn World.run_set(mut w: World, k: u32) needs { Outside } fails { Err } {
+    if w.pr.attsets[k].abst { fail err("XTDE3052", "the attribute set ${w.eqname(w.pr.attsets[k].name)} is abstract") }
+    w.depth += 1
+    if w.depth > MAX_DEPTH { fail err("XTDE0640", "the attribute set ${w.eqname(w.pr.attsets[k].name)} uses itself") }
+    let fp = w.fp
+    let lb = w.loc.len()
+    for _ in 0..w.pr.attsets[k].slots { w.loc.push(Val {}) }
+    w.fp = lb
+    for i in 0..w.pr.attsets[k].parts.len() {
+        let e = w.pr.attsets[k].parts[i]
+        w.eval(e)?
+    }
+    w.loc.truncate(lb)
+    w.fp = fp
+    w.depth -= 1
+}
+
+// ---- Instructions ---------------------------------------------------------------------------------------------------
+
+pub fn World.eval_do(mut w: World, k: I, at: u32, n: u32, x: u32) needs { Outside } fails { Err } {
+    match k {
+        .Body => {
+            let mark = w.vs.len()
+            for i in 0..n {
+                let e = w.kids[at + i]
+                let from = w.st.len()
+                w.eval(e)?
+                if n > 1 && !w.tree { w.expand(from)? }
+                if w.jump != 0 { break }
+            }
+            w.vs.truncate(mark)
+        },
+        .Emit => {
+            let b = w.st.len()
+            let e = w.kids[at]
+            w.eval(e)?
+            w.emit(b)?
+        },
+        .Text => {
+            let e = w.kids[at]
+            let (p, m) = w.str_op(e)?
+            // In a temporary tree nothing is written, so nothing can be written without escapes.
+            let flags: u8 = if x == 1 && !w.xc.temp { RAW } else { 0 }
+            if w.tree {
+                let b = w.bs.len() - 1
+                w.bs[b].atom = false
+                w.add_text(p, m, flags)
+            } else {
+                w.lone(.Text, NONE, 0, p, m, flags)
+            }
+        },
+        .Join => {
+            let tree = w.tree
+            w.tree = false
+            let b = w.st.len()
+            let e = w.kids[at]
+            w.eval(e)?
+            let s = w.kids[at + 1]
+            let sep: str = if w.ops[s] is .Lit(y) { w.atom_str(y) } else { w.avt_str(s, "")? }
+            w.join(b, sep)?
+            w.tree = tree
+        },
+        .Set => {
+            let b = w.st.len()
+            let e = w.kids[at]
+            w.eval(e)?
+            let v = w.to_vars(b)
+            let k = w.fp + x.to_u64()
+            w.loc[k] = v
+        },
+        .Seq => {
+            let tree = w.tree
+            let temp = w.xc.temp
+            w.tree = false
+            if x == 0 { w.xc.temp = true }
+            let e = w.kids[at]
+            w.eval(e)?
+            w.xc.temp = temp
+            w.tree = tree
+        },
+        .Doc => {
+            let tree = w.tree
+            w.begin(x)
+            w.start_doc(NONE)
+            w.tree = true
+            let e = w.kids[at]
+            w.eval(e)?
+            w.end_node()
+            let d = w.finish()
+            w.tree = tree
+            if tree { w.put_item(.Node(d), true)? } else { w.st.push(.Node(d)) }
+        },
+        .Elem => {
+            let s = w.specs[x]
+            let e = w.kids[at]
+            w.make_elem(s.name, s.pfx, s.nsm, s, e)?
+        },
+        .Attr => {
+            if x == NONE { return w.run_set(at)? }
+            let s = w.specs[x]
+            let e = w.kids[at]
+            let (p, m) = w.str_op(e)?
+            // Keep what the DTD said about it.
+            let flags = if w.names[s.name].ns == 2 && w.local(s.name) == "id" { IS_ID } else { 0 }
+            if w.tree { w.put_attr(s.name, s.pfx, p, m, flags)? } else { w.lone(.Attr, s.name, s.pfx, p, m, flags) }
+        },
+        .ForEach => w.for_each(at)?,
+        .Apply => w.apply_op(at, x)?,
+        .Call | .CallTail => w.call_op(k, at, x)?,
+        _ => w.eval_do_more(k, at, n, x)?,
+    }
+}
+
+@inline(never)
+fn World.eval_do_more(mut w: World, k: I, at: u32, n: u32, x: u32) needs { Outside } fails { Err } {
+    match k {
+        .DynElem => {
+            let s = w.specs[x]
+            let raw = own(trim_ws(w.avt_str(w.kids[at], "")?))
+            let (name, pfx) = w.dyn_name(raw, w.kids[at + 1], s, true)?
+            let nsm = if w.names[name].ns == 0 { 0 } else { w.ns_with(0, pfx, w.names[name].ns) }
+            let e = w.kids[at + 2]
+            w.make_elem(name, pfx, nsm, s, e)?
+        },
+        .DynAttr => {
+            let s = w.specs[x]
+            let raw = own(trim_ws(w.avt_str(w.kids[at], "")?))
+            let (name, pfx) = w.dyn_name(raw, w.kids[at + 1], s, false)?
+            let e = w.kids[at + 2]
+            let (p, m) = w.str_op(e)?
+            let flags: u8 = 0
+            if w.names[name].ns == 2 && w.local(name) == "id" {
+                flags = IS_ID
+                let v = collapse_ws(w.view(p, m))
+                p = w.text.len()
+                m = v.len().to_u32()
+                w.text.push(v)
+            }
+            if w.tree { w.put_attr(name, pfx, p, m, flags)? } else { w.lone(.Attr, name, pfx, p, m, flags) }
+        },
+        .Ns => {
+            let p = own(trim_ws(w.avt_str(w.kids[at], "")?))
+            let u = w.avt_str(w.kids[at + 1], "")?
+            if p != "" && !is_ncname(p) { fail err("XTDE0920", "${show_short(p)} is not a prefix") }
+            if p == "xmlns" { fail err("XTDE0920", "xmlns is not a prefix") }
+            if (p == "xml") != (u == NS_XML) { fail err("XTDE0925", "the prefix ${show_short(p)} cannot stand for ${show_short(u)}") }
+            if u == "" { fail err("XTDE0930", "a namespace node with an empty URI") }
+            if u == "http://www.w3.org/2000/xmlns/" { fail err("XTDE0905", "${show_short(u)} is not a namespace") }
+            let ps = w.sym(p)
+            let us = w.sym(u)
+            if w.tree { w.put_ns(ps, us)? } else {
+                let nm = w.name(0, ps)
+                let q = w.text.len()
+                w.text.push(u)
+                w.lone(.Ns, nm, 0, q, u.len().to_u32(), 0)
+            }
+        },
+        .Comment => {
+            let s = w.avt_str(w.kids[at], "")?
+            // Hyphens that would end the comment get a space.
+            if s.contains("--") || s.ends_with("-") {
+                let t: str = ""
+                let b: [u8] = s
+                let from: u64 = 0
+                for i in 0..b.len() {
+                    if b[i] == '-' && (i + 1 == b.len() || b[i + 1] == '-') {
+                        t.push(s[from..i + 1])
+                        t.push(" ")
+                        from = i + 1
+                    }
+                }
+                t.push(s[from..])
+                s = t
+            }
+            let p = w.text.len()
+            w.text.push(s)
+            if w.tree { w.add_leaf(.Comment, NONE, p, s.len().to_u32()) } else { w.lone(.Comment, NONE, 0, p, s.len().to_u32(), 0) }
+        },
+        .Pi => {
+            let t = own(trim_ws(w.avt_str(w.kids[at], "")?))
+            let s = w.avt_str(w.kids[at + 1], "")?
+            if !is_ncname(t) || std.text.ascii_lower_str(t) == "xml" { fail err("XTDE0890", "${show_short(t)} cannot be the name of a processing instruction") }
+            let v: str = s.replace("?>", "? >")
+            let b: [u8] = v
+            let i: u64 = 0
+            while i < b.len() && is_ws(b[i]) { i += 1 }
+            v = own(v[i..])
+            let name = w.name_of("", t)
+            let p = w.text.len()
+            w.text.push(v)
+            if w.tree { w.add_leaf(.Pi, name, p, v.len().to_u32()) } else { w.lone(.Pi, name, 0, p, v.len().to_u32(), 0) }
+        },
+        .Copy => w.copy_op(at, x)?,
+        .CopyOf => {
+            let b = w.st.len()
+            let e = w.kids[at]
+            w.eval(e)?
+            let old = w.copy_base
+            w.copy_base = w.kids[at + 1]
+            if x & 2 != 0 && !w.tree { w.copy_kept(b, x & 1 == 1)? } else { w.copy_items(b, x & 1 == 1)? }
+            w.copy_base = old
+        },
+        .NextMatch | .ApplyImports => w.next_op(k, at)?,
+        .Group => w.group_op(at, x)?,
+        .Iterate => w.iterate_op(at)?,
+        .Break => {
+            let e = w.kids[at]
+            if e != NONE { w.eval(e)? }
+            w.jump = 1
+        },
+        .Next => {
+            let list = w.eval_params(w.kids[at], w.kids[at + 1], true)?
+            w.nexts = list
+            w.jump = 2
+        },
+        .Merge => w.merge_op(x, w.kids[at])?,
+        .Analyze => w.analyze_op(at)?,
+        .Try => w.try_run(at, x)?,
+        .Message => {
+            let b = w.st.len()
+            let e = w.kids[at]
+            let m = w.save()
+            let tree = w.tree
+            // A mistake in what a message says does not stop the transformation.
+            let r: Result<(), Err> = try { w.eval(e)? }
+            if r is .Err(bad) {
+                w.restore(m)
+                w.tree = tree
+                w.begin(0)
+                w.start_doc(NONE)
+                w.write_text("the message could not be worked out: ${bad.code} ${bad.msg}")
+                w.end_node()
+                let d = w.finish()
+                w.st.push(.Node(d))
+            }
+            let d = w.st[b]
+            let v = w.keep(b)
+            w.pr.messages.push(v)
+            let s = w.show_node(d)
+            Outside.message(s)
+            let t = own(trim_ws(w.avt_str(w.kids[at + 1], "no")?))
+            if !in_list(t, ["yes", "no", "true", "false", "1", "0"]) { fail err("XTDE0030", "terminate must be yes or no, not ${show_short(t)}") }
+            let c = w.avt_str(w.kids[at + 2], "")?
+            if t == "yes" || t == "true" || t == "1" { fail w.user_error(c, "XTMM9000", s, v, x) }
+        },
+        .Assert => {
+            let q = w.kids[at]
+            if !w.holds(q)? {
+                let b = w.st.len()
+                let e = w.kids[at + 1]
+                w.eval(e)?
+                let parts: Vec<str> = []
+                for i in b..w.st.len() {
+                    let y = w.st[i]
+                    parts.push(if is_atomic(y) || is_node(y) { w.text_of(y) } else { w.show_kind(y) })
+                }
+                let v = w.keep(b)
+                let c = w.avt_str(w.kids[at + 2], "")?
+                let s = std.text.join(parts, " ")
+                fail w.user_error(c, "XTMM9001", if s == "" { "an assertion does not hold" } else { s }, v, x)
+            }
+        },
+        .Result => w.result_op(at, n, x)?,
+        .Source => {
+            let href = w.avt_str(w.kids[at], "")?
+            let base = w.symv(w.scs[x].base)
+            let uri = resolve_uri(base, trim_ws(href))
+            let part = w.doc_part(uri, w.scs[x].pkg)?
+            let d = w.root_of(part)
+            let accs = w.kids[at + 2]
+            w.limit_accs(d, accs)
+            let old = w.cx
+            let xc = w.xc
+            w.cx = Focus { it: .Node(part), has: true }
+            w.xc.rule = NONE
+            let e = w.kids[at + 1]
+            w.eval(e)?
+            w.cx = old
+            w.xc = xc
+        },
+        .Number => w.number_op(x)?,
+        .Sort => {
+            let b = w.st.len()
+            let e = w.kids[at]
+            w.eval(e)?
+            w.expand(b)?
+            w.sort_items(b, w.kids[at + 1], w.kids[at + 2])?
+            w.emit(b)?
+        },
+        .MapI => {
+            let b = w.st.len()
+            let e = w.kids[at]
+            w.eval(e)?
+            let r = w.new_map()
+            let list: Vec<Item> = [w.st[i] for i in b..w.st.len()]
+            w.st.truncate(b)
+            let fresh = w.fresh()
+            for y in list {
+                let .Map(m) = y else { fail err("XTTE3375", "xsl:map holds ${w.show_kind(y)}, not a map") }
+                for q in w.map_entries(m) {
+                    let z = w.entries[q]
+                    if w.map_find(r, z.key) != NONE { fail err("XTDE3365", "the key ${show_short(w.atom_str(z.key))} is in the map twice") }
+                    let _ = w.map_set(r, z.key, z.val, fresh)
+                }
+            }
+            w.st.push(.Map(r))
+            w.emit(b)?
+        },
+        .EntryI => {
+            let b = w.st.len()
+            let key = w.operand(w.kids[at])? ?? { fail err("XPTY0004", "the key of a map entry is empty") }
+            w.st.truncate(b)
+            let e = w.kids[at + 1]
+            w.eval(e)?
+            w.expand(b)?
+            let v = w.keep(b)
+            let r = w.new_map()
+            let fresh = w.fresh()
+            let _ = w.map_set(r, key, v, fresh)
+            w.st.push(.Map(r))
+            w.emit(b)?
+        },
+        .Evaluate => w.evaluate_op(at, x)?,
+        .WherePopulated => {
+            let b = w.st.len()
+            let e = w.kids[at]
+            w.eval(e)?
+            let list: Vec<Item> = [w.st[i] for i in b..w.st.len()]
+            w.st.truncate(b)
+            for y in list { if w.populated(y, true) { w.st.push(y) } }
+            w.emit(b)?
+        },
+        .BodyIf => {
+            // Evaluate everything but the conditions first, and keep the pieces apart.
+            let mark = w.vs.len()
+            let tree = w.tree
+            w.tree = false
+            let b = w.st.len()
+            let ends: Vec<u64> = []
+            for i in 0..n {
+                let e = w.kids[at + i]
+                if !(w.ops[e] is .Do { k: .OnEmpty, .. } | .Do { k: .OnNonEmpty, .. }) { w.eval(e)? }
+                ends.push(w.st.len())
+            }
+            let full = false
+            // An empty string adds nothing to a tree, but it is an item of a sequence.
+            for i in b..w.st.len() { if w.populated(w.st[i], false) || !tree && !is_node(w.st[i]) { full = true } }
+            let from = b
+            let items: Vec<Item> = [w.st[i] for i in b..w.st.len()]
+            w.st.truncate(b)
+            let done: Vec<Item> = []
+            for i in 0..n {
+                let e = w.kids[at + i]
+                if w.ops[e] is .Do { k: q, at: p, .. } && q is .OnEmpty | .OnNonEmpty {
+                    if (q == .OnNonEmpty) == full {
+                        let v = w.kids[p]
+                        w.eval(v)?
+                        for j in b..w.st.len() { done.push(w.st[j]) }
+                        w.st.truncate(b)
+                    }
+                } else {
+                    for j in from..ends[i] { done.push(items[j - b]) }
+                }
+                from = ends[i]
+            }
+            for y in done { w.st.push(y) }
+            w.vs.truncate(mark)
+            w.tree = tree
+            w.emit(b)?
+        },
+        _ => {},
+    }
+}
+
+/// Is there anything in this item? For `xsl:where-populated` an element without children is empty too.
+fn World.populated(w: World, x: Item, strict: bool) -> bool {
+    match x {
+        .Node(n) => {
+            let y = w.nodes[n]
+            match y.kind {
+                .Doc => w.first_child(n) != NONE,
+                .Elem => !strict || w.first_child(n) != NONE,
+                .Attr | .Text | .Comment | .Pi | .Ns => y.n > 0 || !strict && !(y.kind is .Text),
+            }
+        },
+        .Str { n, .. } => n > 0,
+        .Bin { n, .. } => n > 0,
+        .Map(m) => !strict || w.maps[m].n > 0,
+        .Arr(a) => {
+            for m in w.arr_members(a) { for i in 0..m.n { if w.populated(w.val_at(m, i), strict) { return true } } }
+            false
+        },
+        _ => true,
+    }
+}
+
+/// The error that xsl:message, xsl:assert and the like raise.
+fn World.user_error(mut w: World, code: str, default: str, msg: str, v: Val, nsm: u32) -> Err {
+    let e = Err { code: own(default), msg: own(msg), at: v.at, n: v.n, has_val: true }
+    let c = own(trim_ws(code))
+    if c != "" {
+        if (try w.eq_or_qname(c, nsm, false)).ok() is .Some(name) {
+            e.code = own(w.local(name))
+            let u = own(w.uri(name))
+            if u != NS_ERR { e.ns = if u == "" { "-" } else { u } }
+            let (p, _) = split_qname(c)
+            if !c.starts_with("Q{") { e.pfx = p }
+        }
+    }
+    e
+}
+
+/// A node as a line of text for the user.
+fn World.show_node(mut w: World, x: Item) -> str {
+    let b = w.st.len()
+    w.st.push(x)
+    let s = w.serialize(b, OutProps { method: "xml", omit: "yes", indent: "no" }) ?? ""
+    w.st.truncate(b)
+    s
+}
+
+/// The name for xsl:element and xsl:attribute.
+fn World.dyn_name(mut w: World, raw: str, ns: u32, s: ElemSpec, elem: bool) -> (u32, u32) needs { Outside } fails { Err } {
+    let what = if elem { "XTDE0820" } else { "XTDE0850" }
+    let kind = if elem { "an element" } else { "an attribute" }
+    if raw.starts_with("Q{") {
+        let e = (try raw.find("}")).ok() ?? { fail err(what, "${show_short(raw)} is not the name of $kind") }
+        let u = collapse_ws(raw[2..e])
+        let l = own(raw[e + 1..])
+        if !is_ncname(l) { fail err(what, "${show_short(raw)} is not the name of $kind") }
+        return (w.name_of(u, l), 0)
+    }
+    if !is_qname(raw) { fail err(what, "${show_short(raw)} is not the name of $kind") }
+    let (p, l) = split_qname(raw)
+    let ps = w.sym(p)
+    if ns != NONE {
+        let u = w.avt_str(ns, "")?
+        let bad = if elem { "XTDE0835" } else { "XTDE0865" }
+        if u != "" && !good_uri(u) || u == "http://www.w3.org/2000/xmlns/" { fail err(bad, "${show_short(u)} is not a namespace") }
+        if (u == NS_XML) != (p == "xml") && p == "xml" { fail err(bad, "the prefix xml has a namespace of its own") }
+        if u == NS_XML { ps = 1 }
+        if p == "xmlns" { ps = 0 }
+        if u == "" { ps = 0 }
+        return (w.name_of(u, l), ps)
+    }
+    if !elem && raw == "xmlns" { fail err("XTDE0855", "an attribute cannot be called xmlns") }
+    let u: u32 = if p == "" { if elem { s.elem_ns } else { 0 } } else {
+        w.ns_get(s.nsm, ps) ?? { fail err(if elem { "XTDE0830" } else { "XTDE0860" }, "the prefix $p is not declared") }
+    }
+    let ls = w.sym(l)
+    (w.name(u, ls), ps)
+}
+
+fn World.copy_op(mut w: World, at: u32, x: u32) needs { Outside } fails { Err } {
+    let s = w.specs[x]
+    let sel = w.kids[at]
+    let body = w.kids[at + 1]
+    let old = w.cx
+    let xc = w.xc
+    if sel != NONE {
+        let b = w.st.len()
+        w.eval(sel)?
+        let n = w.st.len() - b
+        if n == 0 { return }
+        if n > 1 { fail err("XTTE3180", "xsl:copy takes one item, not $n") }
+        w.cx = Focus { it: w.st[b], has: true }
+        w.xc.rule = NONE
+        w.st.truncate(b)
+    }
+    if !w.cx.has { fail err("XTTE0945", "xsl:copy needs a context item") }
+    let it = w.cx.it
+    let done = false
+    if it is .Node(n) {
+        let y = w.nodes[n]
+        if y.kind is .Elem {
+            let m = if s.copy_ns { y.nsm } else { w.bare_ns_own(n) }
+            if !w.tree {
+                // On its own, it is still where the original was.
+                let u = w.base_uri(n)
+                s.base = w.sym(u)
+            }
+            w.make_elem(y.name, y.pfx, m, s, body)?
+            done = true
+        } else if y.kind is .Doc {
+            if w.tree {
+                // Its content goes straight into the tree that is open, but attributes are still wrong.
+                let k = w.bs.len() - 1
+                let was = w.bs[k].doc
+                w.bs[k].doc = true
+                w.eval(body)?
+                if w.bs[k].doc { w.bs[k].doc = was }
+            } else {
+                let u = w.base_uri(n)
+                w.begin(w.sym(u))
+                w.start_doc(NONE)
+                w.tree = true
+                w.eval(body)?
+                w.end_node()
+                let d = w.finish()
+                w.keep_entities(n, d)
+                w.tree = false
+                w.st.push(.Node(d))
+            }
+            done = true
+        }
+    }
+    if !done {
+        let b = w.st.len()
+        w.st.push(it)
+        w.copy_items(b, true)?
+    }
+    w.cx = old
+    w.xc = xc
+}
+
+/// The namespace of an element's own name, and nothing else.
+fn World.bare_ns_own(mut w: World, n: u32) -> u32 {
+    let x = w.nodes[n]
+    if w.names[x.name].ns == 0 { 0 } else { w.ns_with(0, x.pfx, w.names[x.name].ns) }
+}
+
+/// Copies nodes above `base`, and remembers where they came from for their accumulators.
+fn World.copy_kept(mut w: World, base: u64, ns: bool) fails { Err } {
+    w.expand(base)?
+    let old: Vec<Item> = [w.st[i] for i in base..w.st.len()]
+    w.copy_items(base, ns)?
+    for i in 0..old.len() {
+        if old[i] is .Node(a) && w.st[base + i] is .Node(b) { w.pr.acc_from.insert(b, [(b, a, w.nodes[a].end - a)]) }
+    }
+}
+
+/// Unparsed entities go with the copy `d` of a document `n`.
+fn World.keep_entities(mut w: World, n: u32, d: u32) {
+    let y = w.nodes[n]
+    if !(y.kind is .Doc) || y.nsm == NONE || w.docs[y.nsm].unparsed.len() == 0 { return }
+    let list = w.docs[y.nsm].unparsed.clone()
+    w.docs.push(DocInfo { root: d, unparsed: list })
+    w.nodes[d].nsm = (w.docs.len() - 1).to_u32()
+}
+
+/// Replaces nodes above `base` by copies, and sends them out.
+fn World.copy_items(mut w: World, base: u64, ns: bool) fails { Err } {
+    if w.tree {
+        for i in base..w.st.len() {
+            let x = w.st[i]
+            w.put_item(x, ns)?
+        }
+        w.st.truncate(base)
+        return
+    }
+    for i in base..w.st.len() {
+        let x = w.st[i]
+        match x {
+            .Node(n) => {
+                let y = w.nodes[n]
+                if y.kind is .Elem | .Doc {
+                    let b = w.base_uri(n)
+                    let bs = w.sym(b)
+                    // An xml:base that is copied counts from where the copy is made.
+                    let xb = w.name_of(NS_XML, "base")
+                    if w.copy_base != NONE && y.kind is .Elem && w.attr_of(n, xb) is .Some(_) { bs = w.copy_base }
+                    w.begin(bs)
+                    if y.kind is .Doc { w.start_doc(NONE) }
+                    if ns { w.copy_node(n, true) } else { w.copy_bare(n) }
+                    if y.kind is .Doc { w.end_node() }
+                    let d = w.finish()
+                    w.keep_entities(n, d)
+                    w.st[i] = .Node(d)
+                } else {
+                    let id = w.nodes.len().to_u32()
+                    w.nodes.push(Node { parent: NONE, prev: NONE, end: id + 1, ..y })
+                    w.st[i] = .Node(id)
+                }
+            },
+            .Ns { pfx, uri, .. } => {
+                let id = w.nodes.len().to_u32()
+                let u = own(w.symv(uri))
+                let q = w.text.len()
+                w.text.push(u)
+                let nm = w.name(0, pfx)
+                w.nodes.push(Node { kind: .Ns, name: nm, at: q, n: u.len().to_u32(), end: id + 1 })
+                w.st[i] = .Node(id)
+            },
+            _ => {},
+        }
+    }
+}
+
+fn World.for_each(mut w: World, at: u32) needs { Outside } fails { Err } {
+    let b = w.st.len()
+    let sel = w.kids[at]
+    w.eval(sel)?
+    if w.kids[at + 3] > 0 {
+        w.expand(b)?
+        w.sort_items(b, w.kids[at + 2], w.kids[at + 3])?
+    }
+    let end = w.st.len()
+    let n = w.count_from(b)
+    let body = w.kids[at + 1]
+    let old = w.cx
+    let xc = w.xc
+    w.xc.rule = NONE
+    for i in 0..n {
+        w.cx = Focus { it: w.nth_from(b, i), has: true, pos: i + 1, last: n }
+        w.eval(body)?
+    }
+    w.cx = old
+    w.xc = xc
+    w.drop_under(b, end)
+}
+
+// ---- Templates ------------------------------------------------------------------------------------------------------
+
+/// Evaluates `xsl:with-param`s. Tunnel parameters go into the tunnel; others are the answer.
+fn World.eval_params(mut w: World, at: u32, n: u32, heap: bool) -> Vec<Passed> needs { Outside } fails { Err } {
+    let out: Vec<Passed> = []
+    let tunnel: Vec<Passed> = []
+    let tree = w.tree
+    w.tree = false
+    for i in at..at + n {
+        let p = w.wparams[i]
+        let b = w.st.len()
+        w.eval(p.e)?
+        let v = if heap || p.tunnel { w.keep(b) } else { w.to_vars(b) }
+        if p.tunnel { tunnel.push(Passed { name: p.name, val: v, tunnel: true }) } else { out.push(Passed { name: p.name, val: v, tunnel: false }) }
+    }
+    w.tree = tree
+    if tunnel.len() > 0 {
+        if w.xc.tun != NONE {
+            for q in w.tunnels[w.xc.tun].clone() {
+                let over = false
+                for z in tunnel { if z.name == q.name { over = true } }
+                if !over { tunnel.push(q) }
+            }
+        }
+        w.tunnels.push(tunnel)
+        w.xc.tun = (w.tunnels.len() - 1).to_u32()
+    }
+    out
+}
+
+/// Runs a template with the context item as it is.
+pub fn World.run_template(mut w: World, t: u32, passed: Vec<Passed>) needs { Outside } fails { Err } {
+    let t = t
+    let passed = passed.clone()
+    let fp = w.fp
+    let cx = w.cx
+    let xc = w.xc
+    let vs0 = w.vs.len()
+    let lb = w.loc.len()
+    // A template does not see the merge group of its caller.
+    w.xc.merge = NONE
+    w.depth += 1
+    if w.depth > MAX_DEPTH { fail err("XTDE0560", "templates are nested too deeply") }
+    while true {
+        if w.pr.tpls[t].abst { fail err("XTDE3052", "the template ${w.eqname(w.pr.tpls[t].name)} is abstract") }
+        for _ in 0..w.pr.tpls[t].slots { w.loc.push(Val {}) }
+        w.fp = lb
+        let use_ = w.pr.tpls[t].cx_use
+        if use_ != "" {
+            let ty = w.pr.tpls[t].cx_type
+            if w.pr.tpls[t].cx_use == "absent" {
+                w.cx = Focus {}
+                w.xc.rule = NONE
+            } else {
+                if !w.cx.has {
+                    if w.pr.tpls[t].cx_use == "required" { fail err("XTTE3090", "the template needs a context item") }
+                } else if ty != NONE && !w.item_is(w.cx.it, w.stys[ty].it) {
+                    fail err("XTTE0590", "the context item must be ${w.show_sty(ty)}, not ${w.show_kind(w.cx.it)}")
+                }
+            }
+        }
+        for i in 0..w.pr.tpls[t].params.len() {
+            let p = w.pr.tpls[t].params[i]
+            let found: Option<Val> = .None
+            if p.tunnel {
+                if w.xc.tun != NONE { for q in w.tunnels[w.xc.tun] { if q.name == p.name { found = .Some(q.val) } } }
+            } else {
+                for q in passed { if q.name == p.name { found = .Some(q.val) } }
+            }
+            let v: Val = match found {
+                .Some(v) => if p.ty == w.std_items { v } else {
+                    let b = w.st.len()
+                    w.load(v)
+                    let role = w.sym("XTTE0590|the parameter $$${w.eqname(p.name)}")
+                    w.convert(b, p.ty, role)?
+                    w.to_vars(b)
+                },
+                .None => {
+                    if p.required || p.e == NONE { fail err("XTDE0700", "the parameter $$${w.eqname(p.name)} has no value") }
+                    let tree = w.tree
+                    w.tree = false
+                    let b = w.st.len()
+                    w.eval(p.e)?
+                    w.tree = tree
+                    w.to_vars(b)
+                },
+            }
+            w.loc[lb + p.slot.to_u64()] = v
+        }
+        let body = w.pr.tpls[t].body
+        if body != NONE { w.eval(body)? }
+        w.loc.truncate(lb)
+        w.vs.truncate(vs0)
+        if w.tail_t == NONE { break }
+        t = w.tail_t
+        w.tail_t = NONE
+        passed = std.mem.take(mut w.tail_p)
+    }
+    w.fp = fp
+    w.cx = cx
+    w.xc = xc
+    w.depth -= 1
+}
+
+fn World.call_op(mut w: World, k: I, at: u32, t: u32) needs { Outside } fails { Err } {
+    let xc = w.xc
+    let mark = w.vs.len()
+    let tail = k == .CallTail
+    let list = w.eval_params(w.kids[at], w.kids[at + 1], tail)?
+    if tail {
+        w.tail_t = t
+        w.tail_p = list
+        return
+    }
+    w.run_template(t, list)?
+    w.vs.truncate(mark)
+    w.xc = xc
+}
+
+fn World.apply_op(mut w: World, at: u32, mode: u32) needs { Outside } fails { Err } {
+    let b = w.st.len()
+    let sel = w.kids[at]
+    if !w.cx.has && w.ops[sel] is .Step { .. } { fail err("XTTE0510", "xsl:apply-templates without select needs a context node") }
+    w.eval(sel) catch { e => { fail if e.code == "XPTY0020" && w.ops[sel] is .Step { .. } { Err { code: "XTTE0510", ..e } } else { e } } }
+    w.expand(b)?
+    if w.kids[at + 4] > 0 { w.sort_items(b, w.kids[at + 3], w.kids[at + 4])? }
+    let xc = w.xc
+    let mark = w.vs.len()
+    let list = w.eval_params(w.kids[at + 1], w.kids[at + 2], false)?
+    let m = mode
+    if m == HEAP { m = if w.xc.mode == NONE { w.mode_of(w.pr.main, NONE) } else { w.xc.mode } }
+    w.apply_all(b, m, list)?
+    w.vs.truncate(mark)
+    w.xc = xc
+}
+
+/// Applies templates to everything above `base`, which is taken away.
+pub fn World.apply_all(mut w: World, base: u64, m: u32, passed: Vec<Passed>) needs { Outside } fails { Err } {
+    let end = w.st.len()
+    let n = end - base
+    let old = w.cx
+    w.depth += 1
+    if w.depth > MAX_DEPTH { fail err("XTDE0560", "templates are nested too deeply") }
+    for i in base..end {
+        w.cx = Focus { it: w.st[i], has: true, pos: i - base + 1, last: n }
+        w.apply_rule(m, passed, 0, 0, NONE)?
+    }
+    w.depth -= 1
+    w.cx = old
+    w.drop_under(base, end)
+}
+
+/// Finds the best rule for the context item from position `from` on, with a precedence in `lo..hi`, and runs it.
+fn World.apply_rule(mut w: World, m: u32, passed: Vec<Passed>, from: u32, lo: u32, hi: u32) needs { Outside } fails { Err } {
+    let it = w.cx.it
+    if w.pr.modes[m].typed != "" && it is .Node(n) && w.nodes[n].kind is .Elem | .Attr && in_list(w.pr.modes[m].typed, ["yes", "true", "1", "strict"]) {
+        fail err("XTTE3100", "this mode is for typed nodes, and ${w.show_kind(it)} is not typed")
+    }
+    let r = w.find_rule(m, it, from, lo, hi)?
+    if r == NONE {
+        if w.pr.modes[m].warn_none { w.warn("no template rule matches ${w.show_kind(it)}") }
+        return w.built_in(m, passed)?
+    }
+    if w.pr.modes[m].multi_fail || w.pr.modes[m].warn_multi {
+        let a = w.pr.modes[m].rules[r].prec
+        let p = w.pr.modes[m].rules[r].prio
+        let q = w.find_rule(m, it, r + 1, lo, hi)?
+        if q != NONE && w.pr.modes[m].rules[q].prec == a && w.pr.modes[m].rules[q].prio == p && w.pr.modes[m].rules[q].tpl != w.pr.modes[m].rules[r].tpl {
+            if w.pr.modes[m].multi_fail { fail err("XTDE0540", "two template rules match ${w.show_kind(it)}") }
+            w.warn("two template rules match ${w.show_kind(it)}")
+        }
+    }
+    let xc = w.xc
+    w.xc.rule = r
+    w.xc.mode = m
+    let t = w.pr.modes[m].rules[r].tpl
+    w.run_template(t, passed)?
+    w.xc = xc
+}
+
+/// Tells the user something once.
+fn World.warn(mut w: World, text: str) needs { Outside } {
+    if w.pr.warnings.contains(text) { return }
+    w.pr.warnings.push(own(text))
+    Outside.message("Warning: $text")
+}
+
+fn World.find_rule(mut w: World, m: u32, x: Item, from: u32, lo: u32, hi: u32) -> u32 needs { Outside } fails { Err } {
+    let i: u64 = 0
+    let j: u64 = 0
+    let name = NONE
+    if x is .Node(n) && w.nodes[n].kind is .Elem && w.pr.modes[m].by_name.contains(w.nodes[n].name) { name = w.nodes[n].name }
+    let na: u64 = if name == NONE { 0 } else { match w.pr.modes[m].by_name.get_view(name) { .Some(l) => l.len(), .None => 0 } }
+    let nb = w.pr.modes[m].others.len()
+    while i < na || j < nb {
+        let a: u32 = if i < na { match w.pr.modes[m].by_name.get_view(name) { .Some(l) => l[i], .None => NONE } } else { NONE }
+        let b: u32 = if j < nb { w.pr.modes[m].others[j] } else { NONE }
+        let r = std.num.min(a, b)
+        if a < b { i += 1 } else { j += 1 }
+        if r < from { continue }
+        let q = w.pr.modes[m].rules[r].prec
+        if q < lo || hi != NONE && q >= hi { continue }
+        let p = w.pr.modes[m].rules[r].pat
+        if w.matches(p, x)? { return r }
+    }
+    NONE
+}
+
+fn World.next_op(mut w: World, k: I, at: u32) needs { Outside } fails { Err } {
+    let xc = w.xc
+    if xc.rule == NONE { fail err("XTDE0560", "there is no current template rule") }
+    if !w.cx.has { fail err("XTDE0565", "there is no context item") }
+    let mark = w.vs.len()
+    let list = w.eval_params(w.kids[at], w.kids[at + 1], false)?
+    let m = xc.mode
+    if k == .NextMatch { w.apply_rule(m, list, xc.rule + 1, 0, NONE)? } else {
+        let lo = w.pr.modes[m].rules[xc.rule].lo
+        let hi = w.pr.modes[m].rules[xc.rule].prec
+        w.apply_rule(m, list, 0, lo, hi)?
+    }
+    w.vs.truncate(mark)
+    w.xc = xc
+}
+
+fn World.children_of(mut w: World, n: u32, atts: bool) {
+    let y = w.nodes[n]
+    let i = n + 1
+    while i < y.end {
+        if atts || !(w.nodes[i].kind is .Attr) { w.st.push(.Node(i)) }
+        i = w.nodes[i].end
+    }
+}
+
+/// What a mode does with an item that no rule matches.
+fn World.built_in(mut w: World, m: u32, passed: Vec<Passed>) needs { Outside } fails { Err } {
+    let it = w.cx.it
+    let how = w.pr.modes[m].no_match
+    let b = w.st.len()
+    let kind: Option<Kind> = if it is .Node(n) { .Some(w.nodes[n].kind) } else { .None }
+    let xc = w.xc
+    w.xc.mode = m
+    if how == .Fail { fail err("XTDE0555", "no template rule matches ${w.show_kind(it)}") }
+    if it is .Arr(a) && how != .DeepCopy && how != .ShallowCopy && how != .DeepSkip {
+        for q in w.arr_members(a) { w.load(q) }
+        w.apply_all(b, m, passed)?
+        w.xc = xc
+        return
+    }
+    match how {
+        .TextOnly => match kind {
+            .Some(.Doc) | .Some(.Elem) => {
+                if it is .Node(n) { w.children_of(n, false) }
+                w.apply_all(b, m, passed)?
+            },
+            .Some(.Text) | .Some(.Attr) => {
+                if it is .Node(n) {
+                    let y = w.nodes[n]
+                    if w.tree {
+                        let k = w.bs.len() - 1
+                        w.bs[k].atom = false
+                        w.add_text(y.at, y.n, y.flags & RAW)
+                    } else {
+                        w.lone(.Text, NONE, 0, y.at, y.n, 0)
+                    }
+                }
+            },
+            .Some(_) => {},
+            .None => {
+                if is_atomic(it) {
+                    let s = w.atom_str(it)
+                    let p = w.text.len()
+                    w.text.push(s)
+                    if w.tree {
+                        let k = w.bs.len() - 1
+                        w.bs[k].atom = false
+                        w.add_text(p, s.len().to_u32(), 0)
+                    } else {
+                        w.lone(.Text, NONE, 0, p, s.len().to_u32(), 0)
+                    }
+                }
+            },
+        },
+        .ShallowCopy => match it {
+            .Node(n) => {
+                let y = w.nodes[n]
+                if y.kind is .Elem {
+                    let base: u32 = 0
+                    if !w.tree {
+                        let u = w.base_uri(n)
+                        base = w.sym(u)
+                    }
+                    let mine = w.open_own(base)
+                    w.start_elem(y.name, y.pfx, y.nsm, true)
+                    w.children_of(n, true)
+                    w.apply_all(b, m, passed)?
+                    w.end_node()
+                    w.close_own(mine)
+                } else if y.kind is .Doc {
+                    let mine = !w.tree
+                    if mine {
+                        let u = w.base_uri(n)
+                        let us = w.sym(u)
+                        w.begin(us)
+                        w.start_doc(NONE)
+                        w.tree = true
+                    }
+                    w.children_of(n, false)
+                    w.apply_all(b, m, passed)?
+                    if mine {
+                        w.end_node()
+                        let d = w.finish()
+                        w.keep_entities(n, d)
+                        w.tree = false
+                        w.st.push(.Node(d))
+                    }
+                } else {
+                    w.st.push(it)
+                    w.copy_items(b, true)?
+                }
+            },
+            _ => {
+                w.st.push(it)
+                w.copy_items(b, true)?
+            },
+        },
+        .DeepCopy => {
+            w.st.push(it)
+            w.copy_items(b, true)?
+        },
+        .ShallowSkip => {
+            if it is .Node(n) && w.nodes[n].kind is .Doc | .Elem {
+                w.children_of(n, true)
+                w.apply_all(b, m, passed)?
+            }
+        },
+        .DeepSkip => {
+            if it is .Node(n) && w.nodes[n].kind is .Doc {
+                w.children_of(n, false)
+                w.apply_all(b, m, passed)?
+            }
+        },
+        .Fail => {},
+    }
+    w.xc = xc
+}

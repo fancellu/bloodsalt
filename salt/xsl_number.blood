@@ -1,0 +1,255 @@
+namespace salt
+
+// xsl:number.
+
+/// Splits a format such as `1.A)` into tokens and what stands between them.
+struct NumFormat { front: str = "", tokens: Vec<str> = [], seps: Vec<str> = [], back: str = "" }
+
+fn read_num_format(s: str) -> NumFormat {
+    let f = NumFormat {}
+    let cur: str = ""
+    let alnum = false
+    let first = true
+    for c in s.chars() {
+        let g = category(c)
+        let a = g <= 4 || g >= 8 && g <= 10
+        if first || a != alnum {
+            if !first {
+                if alnum { f.tokens.push(cur) } else if f.tokens.len() == 0 { f.front = cur } else { f.seps.push(cur) }
+                cur = ""
+            }
+            alnum = a
+            first = false
+        }
+        cur.push_scalar(c)
+    }
+    if !first {
+        if alnum { f.tokens.push(cur) } else if f.tokens.len() == 0 { f.front = cur } else { f.back = cur }
+    }
+    if f.tokens.len() == 0 {
+        // Only punctuation: it goes on both sides.
+        f.tokens.push("1")
+        f.back = f.front.clone()
+    }
+    f
+}
+
+fn World.number_op(mut w: World, x: u32) needs { Outside } fails { Err } {
+    let s = w.numbers[x]
+    let format = w.avt_str(s.format, "1")?
+    let letter = own(trim_ws(w.avt_str(s.letter, "")?))
+    if s.letter != NONE && letter != "alphabetic" && letter != "traditional" { fail err("XTDE0030", "letter-value must be alphabetic or traditional") }
+    let ordinal = own(trim_ws(w.avt_str(s.ordinal, "")?))
+    let gsep = w.avt_str(s.gsep, "")?
+    let gsize_text = own(trim_ws(w.avt_str(s.gsize, "")?))
+    let gsize: u64 = 0
+    if gsize_text != "" { gsize = std.num.parse_u64(gsize_text) ?? { fail err("XTDE0030", "grouping-size must be a number") } }
+    let starts_: Vec<i64> = []
+    for t in words(w.avt_str(s.start, "1")?) { starts_.push(std.num.parse_i64(t) ?? { fail err("XTDE0030", "start-at must be whole numbers") }) }
+    let lang = own(trim_ws(w.avt_str(s.lang, "")?))
+    if lang != "" && !is_language(lang) { fail err("XTDE0030", "${show_short(lang)} is not a language") }
+    let nums: Vec<Result<i64, str>> = []
+    if s.value != NONE {
+        let b = w.st.len()
+        w.eval(s.value)?
+        w.atomize(b)?
+        w.expand(b)?
+        let vals: Vec<Item> = [w.st[i] for i in b..w.st.len()]
+        w.st.truncate(b)
+        if s.v1 && vals.len() > 1 { vals.truncate(1) }
+        if s.v1 && vals.len() == 0 { nums.push(.Err("NaN")) }
+        for v in vals {
+            let d: Item = if num_kind(v) == .Not || s.v1 { .Dbl(w.number_fn(v)?) } else { v }
+            let f = w.to_dbl(d)
+            if f.is_nan() || f.is_infinite() || f < -0.5 {
+                if s.v1 {
+                    nums.push(.Err(fmt_dbl(f)))
+                    continue
+                }
+                fail err("XTDE0980", "xsl:number cannot format ${w.atom_str(v)}")
+            }
+            if f > 9.0e18 {
+                let r = w.round_num(d, 0, .HalfUp)
+                let add: i64 = if starts_.len() == 0 { 1 } else { starts_[std.num.min(nums.len(), starts_.len() - 1)] }
+                nums.push(.Err(add_digits(w.num_str(if num_kind(r) is .Dbl | .Flt { w.f_to_int(w.to_dbl(r)) } else { r }), add - 1)))
+                continue
+            }
+            let r = w.round_num(d, 0, .HalfUp)
+            nums.push(.Ok(w.to_dbl(r).to_i64()))
+        }
+    } else {
+        let n: u32 = 0
+        if s.select != NONE {
+            let b = w.st.len()
+            w.eval(s.select)?
+            if w.st.len() != b + 1 { fail err("XTTE1000", "the select of xsl:number gives ${w.st.len() - b} items, not one") }
+            let .Node(k) = w.st[b] else { fail err("XTTE1000", "the select of xsl:number must give a node") }
+            w.st.truncate(b)
+            n = k
+        } else {
+            if !w.cx.has { fail err("XTTE0990", "xsl:number needs a context item") }
+            let .Node(k) = w.cx.it else { fail err("XTTE0990", "xsl:number needs a node, not ${w.show_kind(w.cx.it)}") }
+            n = k
+        }
+        for v in w.count_nodes(x, n, s)? { nums.push(.Ok(v)) }
+    }
+    for i in 0..nums.len() {
+        let add: i64 = if i < starts_.len() { starts_[i] } else if starts_.len() > 0 { starts_[starts_.len() - 1] } else { 1 }
+        if nums[i] is .Ok(v) {
+            let sum: i64 = v.checked_add(add) ?? { fail err("XTDE0030", "start-at makes the number too big") }
+            nums[i] = .Ok(sum.checked_sub(1) ?? { fail err("XTDE0030", "start-at makes the number too small") })
+        }
+    }
+    let f = read_num_format(format)
+    let out: str = f.front.clone()
+    for i in 0..nums.len() {
+        if i > 0 {
+            // The separator before a token, or the last one, or a full stop.
+            out.push(if i <= f.seps.len() { f.seps[i - 1] } else if f.seps.len() > 0 { f.seps[f.seps.len() - 1] } else { "." })
+        }
+        let t = f.tokens[std.num.min(i, f.tokens.len() - 1)].clone()
+        match nums[i] {
+            .Err(q) => {
+                // A number too big to count with: digits, in groups.
+                let c: u32 = std.text.decode_char(t, 0).c
+                let zero: u32 = match digit_value(c) { .Some(d) => c - d, .None => '0' }
+                let b: [u8] = q
+                for i in 0..b.len() {
+                    if gsep != "" && gsize > 0 && i > 0 && (b.len() - i) % gsize == 0 { out.push(gsep) }
+                    if std.text.is_ascii_digit(b[i]) { out.push_scalar(zero + (b[i] - '0').to_u32()) } else { out.push(q[i..i + 1]) }
+                }
+            },
+            .Ok(v) => {
+                if v < 0 {
+                    out.push("$v")
+                    continue
+                }
+                let grouping: Option<Grouping> = .None
+                let c: u32 = std.text.decode_char(t, 0).c
+                if gsep != "" && gsize > 0 && digit_value(c) is .Some(d) {
+                    let mark: u32 = std.text.decode_char(gsep, 0).c
+                    grouping = .Some(Grouping { plain: t.clone(), at: [gsize], marks: [mark], regular: true, zero: c - d, min: char_count(t) })
+                }
+                out.push(format_token(v, t, ordinal != "" && ordinal != "no", letter == "alphabetic", grouping))
+            },
+        }
+    }
+    out.push(f.back)
+    let p = w.text.len()
+    w.text.push(out)
+    if w.tree {
+        let k = w.bs.len() - 1
+        w.bs[k].atom = false
+        w.add_text(p, out.len().to_u32(), 0)
+    } else {
+        w.lone(.Text, NONE, 0, p, out.len().to_u32(), 0)
+    }
+}
+
+/// Adds a small number to one written in digits.
+fn add_digits(s: str, add: i64) -> str {
+    if add <= 0 { return own(s) }
+    let b: [u8] = s
+    let d: Vec<u8> = [c for c in b]
+    let carry = add.to_u64()
+    let i = d.len()
+    while carry > 0 && i > 0 {
+        i -= 1
+        let v = (d[i] - '0').to_u64() + carry
+        d[i] = '0' + (v % 10).to_u8()
+        carry = v / 10
+    }
+    let t = std.text.from_utf8(d) ?? ""
+    if carry > 0 { "$carry$t" } else { t }
+}
+
+/// Is this node counted? Without a pattern: nodes of the same kind and name as the one that is numbered.
+fn World.counts(mut w: World, k: u32, n: u32, s: NumSpec) -> bool needs { Outside } fails { Err } {
+    if s.count != NONE { return w.matches(s.count, .Node(k))? }
+    w.nodes[k].kind == w.nodes[n].kind && w.nodes[k].name == w.nodes[n].name
+}
+
+fn World.count_before(mut w: World, x: u32, k: u32, n: u32, s: NumSpec) -> i64 needs { Outside } fails { Err } {
+    let c: i64 = 1
+    let p = w.nodes[k].prev
+    // The last node that was counted here says how many come before it.
+    let keep = w.same_count(s, n)
+    let slot = (x, if s.count == NONE { w.nodes[n].name } else { NONE }, w.nodes[k].parent)
+    let last: (u32, i64) = if keep { w.num_memo.get_cloned(slot) ?? (NONE, 0) } else { (NONE, 0) }
+    while p != NONE {
+        if p == last.0 {
+            c += last.1
+            break
+        }
+        if w.counts(p, n, s)? { c += 1 }
+        p = w.nodes[p].prev
+    }
+    if keep { w.num_memo.insert(slot, (k, c)) }
+    c
+}
+
+/// Do the patterns of an xsl:number count the same nodes every time? Without a pattern it depends on the name, so only
+/// elements are remembered.
+fn World.same_count(w: World, s: NumSpec, n: u32) -> bool {
+    (if s.count == NONE { w.nodes[n].kind is .Elem } else { w.patterns[s.count].fixed }) && (s.from == NONE || w.patterns[s.from].fixed)
+}
+
+fn World.count_nodes(mut w: World, x: u32, n: u32, s: NumSpec) -> Vec<i64> needs { Outside } fails { Err } {
+    let out: Vec<i64> = []
+    match s.level {
+        0 => {
+            // The first ancestor that counts, inside the first one that `from` matches.
+            let i = n
+            let found = NONE
+            while i != NONE {
+                if found == NONE && w.counts(i, n, s)? { found = i }
+                if s.from != NONE && w.matches(s.from, .Node(i))? {
+                    if found == NONE { return out }
+                    break
+                }
+                if found != NONE && s.from == NONE { break }
+                i = w.nodes[i].parent
+            }
+            if found == NONE { return out }
+            out.push(w.count_before(x, found, n, s)?)
+        },
+        1 => {
+            let i = n
+            while i != NONE {
+                if w.counts(i, n, s)? { out.push(w.count_before(x, i, n, s)?) }
+                if s.from != NONE && w.matches(s.from, .Node(i))? {
+                    break
+                }
+                i = w.nodes[i].parent
+            }
+            out.reverse()
+        },
+        _ => {
+            // Everything before in document order, back to the last node that `from` matches.
+            let c: i64 = 0
+            let root = w.root_of(n)
+            let i = n
+            let is_attr = w.nodes[n].kind is .Attr
+            let keep = !is_attr && w.same_count(s, n)
+            let slot = (x, if s.count == NONE { w.nodes[n].name } else { NONE }, NONE)
+            let last: (u32, i64) = if keep { w.num_memo.get_cloned(slot) ?? (NONE, 0) } else { (NONE, 0) }
+            while true {
+                if i == last.0 {
+                    c += last.1
+                    break
+                }
+                if !(w.nodes[i].kind is .Attr) || i == n && is_attr {
+                    if w.counts(i, n, s)? { c += 1 }
+                    if s.from != NONE && w.matches(s.from, .Node(i))? { break }
+                }
+                if i == root {
+                    break
+                }
+                i -= 1
+            }
+            if keep { w.num_memo.insert(slot, (n, c)) }
+            if c > 0 { out.push(c) }
+        },
+    }
+    out
+}

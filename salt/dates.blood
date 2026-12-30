@@ -1,0 +1,337 @@
+namespace salt
+
+// Dates, times and durations. A date/time is a count of seconds since 1970 on its own local clock.
+
+pub const DAY: i64 = 86400
+
+/// Days since 1970-01-01 in the proleptic Gregorian calendar. (Howard Hinnant's algorithm.)
+pub fn days_of(y: i64, m: i64, d: i64) -> i64 {
+    let y = if m <= 2 { y - 1 } else { y }
+    let era = floor_div(y, 400)
+    let yoe = y - era * 400
+    let doy = (153 * (m + (if m > 2 { -3 } else { 9 })) + 2) / 5 + d - 1
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy
+    era * 146097 + doe - 719468
+}
+
+pub fn floor_div(a: i64, b: i64) -> i64 {
+    let q = a / b
+    if a % b != 0 && (a < 0) != (b < 0) { q - 1 } else { q }
+}
+
+pub fn floor_mod(a: i64, b: i64) -> i64 { a - floor_div(a, b) * b }
+
+@derive(Copy, Eq)
+pub struct Civil {
+    pub y: i64 = 1972
+    pub m: i64 = 1
+    pub d: i64 = 1
+    pub h: i64 = 0
+    pub mi: i64 = 0
+    pub s: i64 = 0
+    pub ns: u32 = 0
+}
+
+pub fn Civil.seconds(c: Civil) -> i64 { days_of(c.y, c.m, c.d) * DAY + c.h * 3600 + c.mi * 60 + c.s }
+
+pub fn civil(s: i64, ns: u32) -> Civil {
+    let days = floor_div(s, DAY)
+    let rest = s - days * DAY
+    let z = days + 719468
+    let era = floor_div(z, 146097)
+    let doe = z - era * 146097
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100)
+    let mp = (5 * doy + 2) / 153
+    let m = if mp < 10 { mp + 3 } else { mp - 9 }
+    let y = yoe + era * 400
+    Civil {
+        y: if m <= 2 { y + 1 } else { y }
+        m
+        d: doy - (153 * mp + 2) / 5 + 1
+        h: rest / 3600
+        mi: rest % 3600 / 60
+        s: rest % 60
+        ns
+    }
+}
+
+pub fn days_in_month(y: i64, m: i64) -> i64 {
+    match m {
+        4 | 6 | 9 | 11 => 30,
+        2 => if y % 4 == 0 && (y % 100 != 0 || y % 400 == 0) { 29 } else { 28 },
+        _ => 31,
+    }
+}
+
+/// 1 for Monday to 7 for Sunday.
+pub fn weekday(s: i64) -> i64 { floor_mod(floor_div(s, DAY) + 3, 7) + 1 }
+
+// ---- Reading --------------------------------------------------------------------------------------------------------
+
+/// A cursor over ASCII text.
+struct Scan { b: [u8], i: u64 = 0 }
+
+fn Scan.done(c: Scan) -> bool { c.i >= c.b.len() }
+fn Scan.peek(c: Scan) -> u8 { if c.i < c.b.len() { c.b[c.i] } else { 0 } }
+
+fn Scan.eat(mut c: Scan, x: u8) -> bool {
+    if c.peek() == x && !c.done() {
+        c.i += 1
+        true
+    } else {
+        false
+    }
+}
+
+/// How many digits there are from here.
+fn Scan.digits(c: Scan) -> u64 {
+    let j = c.i
+    while j < c.b.len() && c.b[j] >= '0' && c.b[j] <= '9' { j += 1 }
+    j - c.i
+}
+
+fn Scan.num(mut c: Scan, n: u64) -> i64 {
+    let v: i64 = 0
+    for _ in 0..n {
+        v = v * 10 + (c.b[c.i] - '0').to_i64()
+        c.i += 1
+    }
+    v
+}
+
+/// Exactly two digits.
+fn Scan.two(mut c: Scan) -> Option<i64> {
+    if c.digits() < 2 { return .None }
+    .Some(c.num(2))
+}
+
+/// `Z`, `+hh:mm`, `-hh:mm` or nothing; `.None` when malformed.
+fn Scan.zone(mut c: Scan) -> Option<i16> {
+    if c.done() { return .Some(NO_TZ) }
+    if c.eat('Z') { return if c.done() { .Some(0) } else { .None } }
+    let neg = c.peek() == '-'
+    if !neg && c.peek() != '+' { return .None }
+    c.i += 1
+    let .Some(h) = c.two() else { return .None }
+    if !c.eat(':') { return .None }
+    let .Some(m) = c.two() else { return .None }
+    if !c.done() || m > 59 || h > 14 || h == 14 && m != 0 { return .None }
+    let z = h * 60 + m
+    .Some(if neg { (-z).to_i16() } else { z.to_i16() })
+}
+
+/// Digits after the point as nanoseconds. More than nine are cut off.
+fn Scan.fraction(mut c: Scan) -> Option<u32> {
+    if !c.eat('.') { return .Some(0) }
+    let n = c.digits()
+    if n == 0 { return .None }
+    let v: u32 = 0
+    for i in 0u64..std.num.max(n, 9) {
+        let d: u32 = if i < n { (c.b[c.i + i] - '0').to_u32() } else { 0 }
+        if i < 9 { v = v * 10 + d }
+    }
+    c.i += n
+    .Some(v)
+}
+
+@derive(Copy, Eq)
+pub enum DtBad { Lexical, TooBig }
+
+/// Reads a date/time of type `t`; `.Err` says whether it is malformed or out of range.
+pub fn parse_dt(t: T, s: str) -> Result<Item, DtBad> {
+    let c = Scan { b: s }
+    let v = Civil {}
+    let day_after = false
+    if t is .DateTime | .Stamp | .Date | .GYearMonth | .GYear {
+        let neg = c.eat('-')
+        let n = c.digits()
+        if n < 4 || n > 4 && c.peek() == '0' { return .Err(.Lexical) }
+        if n > 11 {
+            // Out of range, if the rest is right.
+            let rest: str = s[c.i + n..].clone()
+            return if parse_dt(t, "2000$rest") is .Ok(_) { .Err(.TooBig) } else { .Err(.Lexical) }
+        }
+        v.y = c.num(n)
+        if neg { v.y = -v.y }
+        if v.y > 2_147_483_647 || v.y < -2_147_483_647 { return .Err(.TooBig) }
+    }
+    if t is .DateTime | .Stamp | .Date | .GYearMonth {
+        if !c.eat('-') { return .Err(.Lexical) }
+        v.m = c.two() ?? 0
+    }
+    if t is .DateTime | .Stamp | .Date {
+        if !c.eat('-') { return .Err(.Lexical) }
+        v.d = c.two() ?? 0
+    }
+    if t is .GMonth | .GMonthDay {
+        if !c.eat('-') || !c.eat('-') { return .Err(.Lexical) }
+        v.m = c.two() ?? 0
+    }
+    if t is .GMonthDay {
+        if !c.eat('-') { return .Err(.Lexical) }
+        v.d = c.two() ?? 0
+    }
+    if t is .GDay {
+        if !c.eat('-') || !c.eat('-') || !c.eat('-') { return .Err(.Lexical) }
+        v.m = 12
+        v.d = c.two() ?? 0
+    }
+    if t is .DateTime | .Stamp {
+        if !c.eat('T') { return .Err(.Lexical) }
+    }
+    if v.m < 1 || v.m > 12 || v.d < 1 || v.d > days_in_month(v.y, v.m) { return .Err(.Lexical) }
+    if t is .DateTime | .Stamp | .Time {
+        v.h = c.two() ?? 99
+        if !c.eat(':') { return .Err(.Lexical) }
+        v.mi = c.two() ?? 99
+        if !c.eat(':') { return .Err(.Lexical) }
+        v.s = c.two() ?? 99
+        v.ns = c.fraction() ?? { return .Err(.Lexical) }
+        if v.h == 24 && v.mi == 0 && v.s == 0 && v.ns == 0 {
+            v.h = 0
+            day_after = !(t is .Time)
+        }
+        if v.h > 23 || v.mi > 59 || v.s > 59 { return .Err(.Lexical) }
+        if t is .Time {
+            v.m = 12
+            v.d = 31
+        }
+    }
+    let tz = c.zone() ?? { return .Err(.Lexical) }
+    if t is .Stamp && tz == NO_TZ { return .Err(.Lexical) }
+    let secs = v.seconds()
+    if day_after { secs += DAY }
+    .Ok(.Dt { t, tz, ns: v.ns, s: secs })
+}
+
+/// Reads a duration of type `t`.
+pub fn parse_dur(t: T, s: str) -> Result<Item, DtBad> {
+    let c = Scan { b: s }
+    let neg = c.eat('-')
+    if !c.eat('P') { return .Err(.Lexical) }
+    let months: i64 = 0
+    let secs: i64 = 0
+    let ns: u32 = 0
+    let any = false
+    let stage: u64 = 0
+    let time = false
+    while !c.done() {
+        if c.eat('T') {
+            if time || c.done() { return .Err(.Lexical) }
+            time = true
+            stage = 3
+            continue
+        }
+        while c.digits() > 1 && c.peek() == '0' { c.i += 1 }
+        let n = c.digits()
+        if n == 0 { return .Err(.Lexical) }
+        if n > 18 { return .Err(.TooBig) }
+        let v = c.num(n)
+        let frac: u32 = 0
+        let dotted = c.peek() == '.'
+        if dotted { frac = c.fraction() ?? { return .Err(.Lexical) } }
+        let u = c.peek()
+        c.i += 1
+        let rank: u64 = if !time {
+            match u { 'Y' => 1, 'M' => 2, 'D' => 3, _ => 0 }
+        } else {
+            match u { 'H' => 4, 'M' => 5, 'S' => 6, _ => 0 }
+        }
+        if rank == 0 || rank <= stage || dotted && rank != 6 { return .Err(.Lexical) }
+        stage = rank
+        any = true
+        let unit: i64 = match rank { 1 => 12, 2 => 1, 3 => DAY, 4 => 3600, 5 => 60, _ => 1 }
+        let add = v.checked_mul(unit) ?? { return .Err(.TooBig) }
+        if rank <= 2 {
+            months = months.checked_add(add) ?? { return .Err(.TooBig) }
+        } else {
+            secs = secs.checked_add(add) ?? { return .Err(.TooBig) }
+        }
+        ns = frac
+        if t is .Ymd && rank > 2 || t is .Dtd && rank <= 2 { return .Err(.Lexical) }
+    }
+    if !any || time && stage == 3 { return .Err(.Lexical) }
+    if months > 2_147_483_647 { return .Err(.TooBig) }
+    .Ok(if neg {
+        .Dur { t, m: (-months).to_i32(), s: -secs, ns: -(ns.to_i32()) }
+    } else {
+        .Dur { t, m: months.to_i32(), s: secs, ns: ns.to_i32() }
+    })
+}
+
+// ---- Writing --------------------------------------------------------------------------------------------------------
+
+pub fn pad(v: i64, n: u64) -> str {
+    let s = "${if v < 0 { -v } else { v }}"
+    while s.len() < n { s = "0$s" }
+    if v < 0 { "-$s" } else { s }
+}
+
+/// `.5` for half a second; nothing for none.
+pub fn fmt_fraction(ns: u32) -> str {
+    if ns == 0 { return "" }
+    let s = pad(ns.to_i64(), 9)
+    let b: [u8] = s
+    let n = b.len()
+    while b[n - 1] == '0' { n -= 1 }
+    ".${s[..n]}"
+}
+
+pub fn fmt_zone(tz: i16) -> str {
+    if tz == NO_TZ { return "" }
+    if tz == 0 { return "Z" }
+    let a: i64 = if tz < 0 { -tz.to_i64() } else { tz.to_i64() }
+    "${if tz < 0 { "-" } else { "+" }}${pad(a / 60, 2)}:${pad(a % 60, 2)}"
+}
+
+pub fn fmt_dt(t: T, s: i64, ns: u32, tz: i16) -> str {
+    let c = civil(s, ns)
+    let z = fmt_zone(tz)
+    let date = "${pad(c.y, 4)}-${pad(c.m, 2)}-${pad(c.d, 2)}"
+    let time = "${pad(c.h, 2)}:${pad(c.mi, 2)}:${pad(c.s, 2)}${fmt_fraction(ns)}"
+    match t {
+        .Date => "$date$z",
+        .Time => "$time$z",
+        .GYear => "${pad(c.y, 4)}$z",
+        .GYearMonth => "${pad(c.y, 4)}-${pad(c.m, 2)}$z",
+        .GMonth => "--${pad(c.m, 2)}$z",
+        .GMonthDay => "--${pad(c.m, 2)}-${pad(c.d, 2)}$z",
+        .GDay => "---${pad(c.d, 2)}$z",
+        _ => "${date}T$time$z",
+    }
+}
+
+pub fn fmt_dur(t: T, m: i32, s: i64, ns: i32) -> str {
+    if m == 0 && s == 0 && ns == 0 { return if t is .Ymd { "P0M" } else { "PT0S" } }
+    let out: str = if m < 0 || s < 0 || ns < 0 { "-P" } else { "P" }
+    let m: i64 = if m < 0 { -m.to_i64() } else { m.to_i64() }
+    let s = if s < 0 { -s } else { s }
+    let ns = if ns < 0 { -ns } else { ns }
+    if m / 12 != 0 { out.push("${m / 12}Y") }
+    if m % 12 != 0 { out.push("${m % 12}M") }
+    if s / DAY != 0 { out.push("${s / DAY}D") }
+    let r = s % DAY
+    if r != 0 || ns != 0 {
+        out.push("T")
+        if r / 3600 != 0 { out.push("${r / 3600}H") }
+        if r % 3600 / 60 != 0 { out.push("${r % 3600 / 60}M") }
+        if r % 60 != 0 || ns != 0 { out.push("${r % 60}${fmt_fraction(ns.to_u32())}S") }
+    }
+    out
+}
+
+// ---- Calculating ----------------------------------------------------------------------------------------------------
+
+/// The moment in UTC, given the zone to assume when there is none.
+pub fn utc(s: i64, tz: i16, implicit: i16) -> i64 { s - (if tz == NO_TZ { implicit } else { tz }).to_i64() * 60 }
+
+/// Adds months to a date, keeping the day inside the month.
+pub fn add_months(s: i64, months: i64) -> i64 {
+    let c = civil(s, 0)
+    let k = c.y * 12 + (c.m - 1) + months
+    c.y = floor_div(k, 12)
+    c.m = floor_mod(k, 12) + 1
+    c.d = std.num.min(c.d, days_in_month(c.y, c.m))
+    c.seconds()
+}

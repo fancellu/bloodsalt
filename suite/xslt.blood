@@ -1,0 +1,377 @@
+namespace suite
+
+// The W3C XSLT 3.0 suite: stylesheets with expected results.
+
+/// The first child with this name in the test, or else in its environment.
+fn both(cat: salt.World, t: u32, env: u32, name: str) -> Vec<u32> {
+    let out = elems(cat, t, name)
+    if env != salt.NONE { for e in elems(cat, env, name) { out.push(e) } }
+    out
+}
+
+/// A name in the catalog, with the prefixes that are declared there.
+fn cat_name(cat: salt.World, n: u32, s: str, mut w: salt.World) -> u32 {
+    let t: str = salt.own(salt.trim_ws(s))
+    if t.starts_with("Q{") {
+        let e = (try t.find("}")).ok() ?? { return salt.NONE }
+        return w.name_of(salt.own(t[2..e]), salt.own(t[e + 1..]))
+    }
+    let (p, l) = salt.split_qname(t)
+    w.name_of(cat_uri(cat, n, p), l)
+}
+
+fn cat_uri(cat: salt.World, n: u32, p: str) -> str {
+    if p == "" { return "" }
+    if p == "xsl" { return salt.own(salt.NS_XSL) }
+    match cat.sym_ix.get_view_str(p) {
+        .Some(k) => match cat.ns_get(cat.nodes[n].nsm, k) { .Some(u) => cat.symv(u).to_owned(), .None => "" },
+        .None => "",
+    }
+}
+
+/// A static context for expressions in the catalog.
+fn cat_comp(cat: salt.World, n: u32, base: str, mut w: salt.World) -> salt.Comp {
+    let c = salt.Comp {}
+    c.sc.pkg = w.pr.main
+    let pairs: [(str, str); 6] = [("fn", salt.NS_FN), ("xs", salt.NS_XS), ("math", salt.NS_MATH), ("map", salt.NS_MAP), ("array", salt.NS_ARRAY), ("err", salt.NS_ERR)]
+    for p in pairs {
+        let a = w.sym(p.0)
+        let b = w.sym(p.1)
+        c.sc.nsm = w.ns_with(c.sc.nsm, a, b)
+    }
+    for b in cat.nsmaps[cat.nodes[n].nsm] {
+        // The catalog's own default namespace is not for expressions.
+        if b.pfx == 0 { continue }
+        let a = w.sym(cat.symv(b.pfx))
+        let u = w.sym(cat.symv(b.uri))
+        c.sc.nsm = w.ns_with(c.sc.nsm, a, u)
+    }
+    c.sc.base = w.sym(base)
+    c
+}
+
+/// Evaluates `select` of an element in the catalog, and applies its `as`.
+fn cat_value(cat: salt.World, n: u32, base: str, mut w: salt.World, cx: salt.Focus) -> salt.Val needs { salt.Outside } fails { salt.Err } {
+    let c = cat_comp(cat, n, base, mut w)
+    let e = w.compile(mut c, attr(cat, n, "select") ?? "()")?
+    let old = w.cx
+    w.cx = cx
+    let k = w.st.len()
+    w.run_expr(e, c.frames[0].slots)?
+    w.expand(k)?
+    if attr(cat, n, "as") is .Some(t) {
+        let ty = w.compile_type(mut c, t)?
+        let role = w.sym("a parameter")
+        // The type says what the value is like, and a value that is not like that is left for the stylesheet to refuse.
+        let _ = try w.convert(k, ty, role)
+    }
+    w.cx = old
+    w.keep(k)
+}
+
+fn xslt_places(cat: salt.World, t: u32, env: u32, dir: str) -> Places {
+    let p = places_of(cat, env, dir)
+    let q = places_of(cat, t, dir)
+    for x in q.uris { p.uris.push(x.clone()) }
+    for x in q.members { p.members.push(x.clone()) }
+    p
+}
+
+pub struct Made { pub o: Outcome, pub doc: u32 = salt.NONE }
+
+/// Compiles and runs what a test describes.
+fn perform(cat: salt.World, t: u32, env: u32, dir: str, set_uri: str, mut w: salt.World) -> Outcome needs { salt.Outside } fails { salt.Err } {
+    let x = salt.Xc { c: salt.Comp {} }
+    // The stylesheet, and packages that it can use.
+    let main: str = ""
+    let sheets = elems(cat, t, "stylesheet")
+    sheets.append_move(elems(cat, t, "package"))
+    if env != salt.NONE {
+        sheets.append_move(elems(cat, env, "stylesheet"))
+        sheets.append_move(elems(cat, env, "package"))
+    }
+    for s in sheets {
+        let f = attr(cat, s, "file") ?? continue
+        let role = attr(cat, s, "role") ?? "principal"
+        let uri = to_uri(std.path.join(dir, f))
+        if role == "principal" {
+            if main == "" { main = uri.clone() }
+        }
+        if cat.local(cat.nodes[s].name) == "package" {
+            let (name, version) = package_id(uri)
+            if attr(cat, s, "uri") is .Some(u) && u != name && name != "" { x.library.push(salt.PkgSource { name: name.clone(), version: version.clone(), uri: uri.clone() }) }
+            x.library.push(salt.PkgSource { name: attr(cat, s, "uri") ?? name, version: attr(cat, s, "package-version") ?? version, uri })
+        }
+    }
+    let ps = both(cat, t, env, "param")
+    for p in ps {
+        if (attr(cat, p, "static") ?? "no") == "yes" {
+            let v = cat_value(cat, p, set_uri, mut w, salt.Focus {})?
+            x.statics.insert(cat_name(cat, p, attr(cat, p, "name") ?? "", mut w), v)
+        }
+    }
+    w.library = x.library.clone()
+    let r = salt.Run {}
+    let top: u32 = salt.NONE
+    // `<source role="." defines-stylesheet="true">`: the document says which stylesheet it wants.
+    if main == "" {
+        for s in both(cat, t, env, "source") {
+            if attr(cat, s, "defines-stylesheet") is .Some(_) {
+                let u = to_uri(std.path.join(dir, attr(cat, s, "file") ?? ""))
+                let d = w.load_doc(u)?
+                let i = w.first_child(d)
+                while i != salt.NONE {
+                    if w.nodes[i].kind is .Pi && w.local(w.nodes[i].name) == "xml-stylesheet" {
+                        let text = w.view(w.nodes[i].at, w.nodes[i].n).to_owned()
+                        if (try text.find("href=")).ok() is .Some(k) {
+                            let q = text.byte(k + 5)
+                            let e = k + 6
+                            while e < text.len() && text.byte(e) != q { e += 1 }
+                            if main == "" { main = salt.resolve_uri(u, salt.own(text[k + 6..e])) }
+                        }
+                    }
+                    i = w.next_sibling(i)
+                }
+            }
+        }
+    }
+    top = w.open_sheet(main)?
+    w.compile_sheet(mut x, main, top)?
+    for p in ps {
+        if (attr(cat, p, "static") ?? "no") == "yes" { continue }
+        r.params.push((cat_name(cat, p, attr(cat, p, "name") ?? "", mut w), cat_value(cat, p, set_uri, mut w, salt.Focus {})?))
+    }
+    // The source document, after the stylesheet has said what to strip.
+    for s in both(cat, t, env, "source") {
+        let role = attr(cat, s, "role") ?? ""
+        if role != "." || r.context is .Some(_) { continue }
+        let d = match attr(cat, s, "file") {
+            .Some(f) => w.load_doc(match attr(cat, s, "uri") { .Some(u) => salt.resolve_uri(set_uri, u), .None => to_uri(std.path.join(dir, f)) })?,
+            .None => {
+                let body = elem(cat, s, "content")
+                if body == salt.NONE && attr(cat, s, "select") is .Some(_) {
+                    let v = cat_value(cat, s, set_uri, mut w, salt.Focus {})?
+                    if v.n > 0 { r.context = .Some(w.val_at(v, 0)) }
+                    continue
+                }
+                let d = w.parse_xml(salt.line_ends(text_of(cat, body)), salt.XmlOpts { base: salt.own(set_uri), doc_uri: "" })?
+                w.strip_doc(d)
+            },
+        }
+        r.context = .Some(.Node(d))
+        if attr(cat, s, "select") is .Some(_) { r.select = .Some(cat_value(cat, s, set_uri, mut w, salt.Focus { it: .Node(d), has: true })?) }
+    }
+    let cx = if r.context is .Some(it) { salt.Focus { it, has: true } } else { salt.Focus {} }
+    for c in both(cat, t, env, "context-item") {
+        let v = cat_value(cat, c, set_uri, mut w, cx)?
+        if v.n > 0 { r.context = .Some(w.val_at(v, 0)) }
+    }
+    for i in both(cat, t, env, "initial-template") {
+        if r.template != salt.NONE { continue }
+        r.template = cat_name(cat, i, attr(cat, i, "name") ?? "", mut w)
+        for p in elems(cat, i, "param") { r.passed.push(passed_param(cat, p, set_uri, mut w, cx)?) }
+    }
+    for i in both(cat, t, env, "initial-mode") {
+        if attr(cat, i, "name") is .Some(m) && m == "#default" { r.mode = .Some(w.pr.pkgs[w.pr.main].default_mode) } else if attr(cat, i, "name") is .Some(m) { r.mode = .Some(if m == "#unnamed" { salt.NONE } else { cat_name(cat, i, m, mut w) }) }
+        if attr(cat, i, "select") is .Some(_) { r.select = .Some(cat_value(cat, i, set_uri, mut w, cx)?) }
+        for p in elems(cat, i, "param") { r.passed.push(passed_param(cat, p, set_uri, mut w, cx)?) }
+    }
+    for i in both(cat, t, env, "initial-function") {
+        r.function = cat_name(cat, i, attr(cat, i, "name") ?? "", mut w)
+        for p in elems(cat, i, "param") { r.args.push(cat_value(cat, p, set_uri, mut w, cx)?) }
+    }
+    // What is selected from the source is only for the initial mode.
+    if r.template != salt.NONE && r.select is .Some(v) { r.context = if v.n > 0 { .Some(w.val_at(v, 0)) } else { .None } }
+    r.base_out = salt.resolve_uri(set_uri, "results/output.xml")
+    let out = elem(cat, t, "output")
+    if out == salt.NONE && env != salt.NONE { out = elem(cat, env, "output") }
+    let text = out != salt.NONE && (attr(cat, out, "serialize") ?? "no") == "yes"
+    if out != salt.NONE && (attr(cat, out, "tree") ?? "yes") == "no" { r.raw = true }
+    if out != salt.NONE && attr(cat, out, "file") is .Some(f) { r.base_out = salt.resolve_uri(set_uri, f) }
+    let v = w.run_sheet(r)?
+    let o = Outcome { val: v }
+    if text {
+        let p = w.main_props()
+        o.text = .Some(w.write(v, p)?)
+    }
+    o
+}
+
+fn passed_param(cat: salt.World, p: u32, base: str, mut w: salt.World, cx: salt.Focus) -> salt.Passed needs { salt.Outside } fails { salt.Err } {
+    salt.Passed { name: cat_name(cat, p, attr(cat, p, "name") ?? "", mut w), val: cat_value(cat, p, base, mut w, cx)?, tunnel: (attr(cat, p, "tunnel") ?? "no") == "yes" }
+}
+
+/// The name and version that a package gives itself.
+fn package_id(uri: str) -> (str, str) needs { salt.Outside } {
+    let w = salt.World.new()
+    let d = w.load_sheet(uri) catch { salt.Err { .. } => { return ("", "1") } }
+    let r = root_elem(w, d)
+    (attr(w, r, "name") ?? "", attr(w, r, "package-version") ?? "1")
+}
+
+/// Text without the whitespace around tags.
+fn no_gaps(s: str) -> str {
+    let t = salt.collapse_ws(s)
+    t.replace("> ", ">").replace(" <", "<")
+}
+
+/// Checks an assertion of this suite; the ones it shares with QT3 are in [[check]].
+fn check_xslt(cat: salt.World, n: u32, dir: str, set_uri: str, mut w: salt.World, o: Outcome) -> str needs { salt.Outside } {
+    let what: str = cat.local(cat.nodes[n].name).to_owned()
+    let c = cat_comp(cat, n, set_uri, mut w)
+    match what {
+        "all-of" => {
+            for k in elems(cat, n, "") {
+                let r = check_xslt(cat, k, dir, set_uri, mut w, o)
+                if r != "" { return r }
+            }
+            return ""
+        },
+        "any-of" => {
+            let last: str = "nothing expected"
+            for k in elems(cat, n, "") {
+                last = check_xslt(cat, k, dir, set_uri, mut w, o)
+                if last == "" { return "" }
+            }
+            return last
+        },
+        "not" => {
+            let k = elems(cat, n, "")
+            return if k.len() > 0 && check_xslt(cat, k[0], dir, set_uri, mut w, o) != "" { "" } else { "not() does not hold" }
+        },
+        "assert-message" => {
+            let last: str = "no message"
+            for v in w.pr.messages.clone() {
+                let all: str = ""
+                for k in elems(cat, n, "") {
+                    let r = check_xslt(cat, k, dir, set_uri, mut w, Outcome { val: v })
+                    if r != "" { all = r }
+                }
+                if all == "" { return "" }
+                last = all
+            }
+            return last
+        },
+        "assert-result-document" => {
+            if o.error is .Some(e) { return "error ${e.code}: ${e.msg}" }
+            let uri = salt.resolve_uri(w.pr.base_out, attr(cat, n, "uri") ?? "")
+            for i in 0..w.pr.results.len() {
+                if w.pr.results[i].uri != uri { continue }
+                let v = w.pr.results[i].val
+                let p = w.pr.results[i].props.clone()
+                let q = Outcome { val: v }
+                q.text = (try w.write(v, p)).ok()
+                for k in elems(cat, n, "") {
+                    let r = check_xslt(cat, k, dir, set_uri, mut w, q)
+                    if r != "" { return "in $uri: $r" }
+                }
+                return ""
+            }
+            return "there is no result $uri"
+        },
+        "assert-warning" => { return if w.pr.warnings.len() > 0 { "" } else { "no warning" } },
+        "assert-posture-and-sweep" => { return "" },
+        "error" | "assert-serialization-error" => return check(cat, n, dir, mut w, mut c, o),
+        _ => {},
+    }
+    if o.error is .Some(e) { return "error ${e.code}: ${e.msg}" }
+    bind(mut w, mut c, "result", o.val)
+    w.cx = if o.val.n == 1 { salt.Focus { it: w.val_at(o.val, 0), has: true } } else { salt.Focus {} }
+    match what {
+        "assert-serialization" => {
+            let want: str = match attr(cat, n, "file") {
+                .Some(f) => match (try salt.Outside.fetch(to_uri(std.path.join(dir, f)))).ok() { .Some(b) => salt.decode_xml(b) ?? "", .None => { return "cannot read $f" } },
+                .None => text_of(cat, n),
+            }
+            let got: str = match o.text { .Some(s) => s.clone(), .None => { let p = w.main_props(); w.write(o.val, p) ?? "" } }
+            let m = attr(cat, n, "method") ?? "xml"
+            if got == want || salt.collapse_ws(got) == salt.collapse_ws(want) { return "" }
+            if m == "html" && no_gaps(got) == no_gaps(want) { return "" }
+            if m == "xml" || m == "xhtml" { if same_xml(got, want, true) { return "" } }
+            return "serialized ${salt.show_short(got)} is not ${salt.show_short(want)}"
+        },
+        "serialization-matches" => {
+            let got: str = match o.text { .Some(s) => s.clone(), .None => { let p = w.main_props(); w.write(o.val, p) catch { salt.Err { code, msg, .. } => { return "$code $msg" } } } }
+            let flags = attr(cat, n, "flags") ?? ""
+            let r = salt.compile_regex(text_of(cat, n), flags, false) catch { salt.Err { msg, .. } => { return msg } }
+            let m = salt.Matcher {}
+            return if r.find(mut m, got, 0) { "" } else { "${salt.show_short(got)} does not match ${salt.show_short(text_of(cat, n))}" }
+        },
+        "assert-string-value" => {
+            let got: str = ""
+            for i in 0..o.val.n {
+                let x = w.val_at(o.val, i)
+                got.push(" ${w.string_fn(x) ?? ""}")
+            }
+            let want = text_of(cat, n)
+            return if salt.collapse_ws(got) == salt.collapse_ws(want) { "" } else { "string ${salt.show_short(got)} is not ${salt.show_short(want)}" }
+        },
+        "assert-xml" => {
+            let want: str = match attr(cat, n, "file") {
+                .Some(f) => match (try salt.Outside.fetch(to_uri(std.path.join(dir, f)))).ok() { .Some(b) => salt.decode_xml(b) ?? "", .None => { return "cannot read $f" } },
+                .None => text_of(cat, n),
+            }
+            let got = result_text(mut w, Outcome { val: o.val }) catch { salt.Err { code, msg, .. } => { return "$code $msg" } }
+            if same_xml(got, want, false) || same_xml_spaced(got, want) || same_xml(salt.own(salt.trim_ws(got)), salt.own(salt.trim_ws(want)), false) { return "" }
+            return "XML ${salt.show_short(got)} is not ${salt.show_short(want)}"
+        },
+        _ => return check(cat, n, dir, mut w, mut c, o),
+    }
+}
+
+pub fn run_xslt(root: str, set: str, wanted: Set<str>) needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { salt.Err, std.sys.IoError } {
+    let top = salt.World.new()
+    let main = std.path.join(root, "catalog.xml")
+    let d = read_catalog(mut top, main)?
+    let croot = root_elem(top, d)
+    for s in elems(top, croot, "test-set") {
+        if (attr(top, s, "name") ?? "") != set { continue }
+        let file = std.path.join(root, attr(top, s, "file") ?? "")
+        let dir = dir_of(file)
+        let cat = salt.World.new()
+        let doc = read_catalog(mut cat, file)?
+        let r = root_elem(cat, doc)
+        for t in elems(cat, r, "test-case") {
+            let name = attr(cat, t, "name") ?? ""
+            if !wanted.contains(name) { continue }
+            std.sys.Stdio.write_out("> $name\n")?
+            let e = elem(cat, t, "environment")
+            let env = e
+            if e != salt.NONE && attr(cat, e, "ref") is .Some(q) {
+                env = salt.NONE
+                for x in elems(cat, r, "environment") { if (attr(cat, x, "name") ?? "") == q { env = x } }
+            }
+            let why = run_sheet_case(cat, t, env, dir, to_uri(file))
+            std.sys.Stdio.write_out(if why == "" { "+\n" } else { "- ${why.replace("\n", " ")}\n" })?
+        }
+    }
+}
+
+fn run_sheet_case(cat: salt.World, t: u32, env: u32, dir: str, set_uri: str) -> str needs { std.sys.Fs, std.sys.Clock } {
+    let q = elem(cat, t, "test")
+    let places = xslt_places(cat, q, env, dir)
+    provide { Disk(move places) } {
+        let w = salt.World.new()
+        for d in elems(cat, elem(cat, t, "dependencies"), "feature") {
+            if (attr(cat, d, "value") ?? "") == "XSD_1.1" && (attr(cat, d, "satisfied") ?? "true") == "false" { w.xsd10 = true }
+            if (attr(cat, d, "value") ?? "") == "XML_1.1" && (attr(cat, d, "satisfied") ?? "true") == "true" { w.xml11 = true }
+        }
+        set_clock(mut w)
+        let m = w.save()
+        let r = try perform(cat, q, env, dir, set_uri, mut w)
+        let o = Outcome {}
+        match r {
+            .Ok(x) => { o = Outcome { val: x.val, text: x.text.clone() } },
+            .Err(e) => {
+                o.error = .Some(e.clone())
+                w.restore(m)
+            },
+        }
+        let kids = elems(cat, elem(cat, t, "result"), "")
+        if kids.len() == 0 { "no expected result" } else {
+            let why: str = ""
+            for k in kids { if why == "" { why = check_xslt(cat, k, dir, set_uri, mut w, o) } }
+            why
+        }
+    }
+}

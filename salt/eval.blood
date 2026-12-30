@@ -1,0 +1,1794 @@
+namespace salt
+
+// The evaluator. Every expression pushes its items on the operand stack `st`; whoever asked remembers how high the
+// stack was. Variables are ranges of a second stack, `vs`. A very long range (`1 to 3000000000`) lies on the stack as
+// one item, alone.
+
+/// Ranges longer than this stay compressed.
+const BIG_RANGE: u64 = 100_000
+/// More items than this cannot be made from a range.
+const MAX_ITEMS: u64 = 100_000_000
+/// How deep calls may nest.
+pub const MAX_DEPTH: u32 = 50_000
+
+/// What to put back when an error is caught.
+@derive(Copy)
+pub struct Mark { st: u64, vs: u64, loc: u64, args: u64, fp: u64, cx: Focus, xc: XCx, depth: u32, bs: u64, tree: bool, copy_base: u32, anchor: u32 }
+
+pub fn World.save(w: World) -> Mark {
+    Mark {
+        st: w.st.len()
+        vs: w.vs.len()
+        loc: w.loc.len()
+        args: w.args.len()
+        fp: w.fp
+        cx: w.cx
+        xc: w.xc
+        depth: w.depth
+        bs: w.bs.len()
+        tree: w.tree
+        copy_base: w.copy_base
+        anchor: w.anchor
+    }
+}
+
+pub fn World.restore(mut w: World, m: Mark) {
+    w.st.truncate(m.st)
+    w.vs.truncate(m.vs)
+    w.loc.truncate(m.loc)
+    w.args.truncate(m.args)
+    w.fp = m.fp
+    w.cx = m.cx
+    w.xc = m.xc
+    w.depth = m.depth
+    w.bs.truncate(m.bs)
+    w.tree = m.tree
+    w.copy_base = m.copy_base
+    w.anchor = m.anchor
+    w.tail.f = NONE
+    w.tail_t = NONE
+    w.jump = 0
+}
+
+/// Moves the results above `base` to the variable stack.
+pub fn World.to_vars(mut w: World, base: u64) -> Val {
+    let at = w.vs.len().to_u32()
+    let n = w.st.len()
+    for i in base..n {
+        let x = w.st[i]
+        w.vs.push(x)
+    }
+    w.st.truncate(base)
+    Val { at, n: (n - base).to_u32() }
+}
+
+/// How many integers there are from `a` to `b`, at most all of 64 bits.
+pub fn span(a: i64, b: i64) -> u64 {
+    let d = b.wrapping_sub(a).to_u64()
+    if d == std.u64.MAX { d } else { d + 1 }
+}
+
+/// Pushes the integers from `a` to `b`.
+fn World.push_ints(mut w: World, a: i64, b: i64) {
+    let i = a
+    while true {
+        w.st.push(int(i))
+        if i >= b { break }
+        i += 1
+    }
+}
+
+/// How many items there are from `base` up, and which is the `i`th: these see through a compressed range.
+pub fn World.count_from(w: World, base: u64) -> u64 {
+    let n = w.st.len() - base
+    if n == 1 && w.st[base] is .Range { a, b } { return span(a, b) }
+    n
+}
+
+fn World.nth_from(w: World, base: u64, i: u64) -> Item {
+    if w.st[base] is .Range { a, .. } { int(a + i.to_i64()) } else { w.st[base + i] }
+}
+
+/// Writes out a compressed range.
+pub fn World.expand(mut w: World, base: u64) fails { Err } {
+    if w.st.len() - base != 1 { return }
+    if w.st[base] is .Range { a, b } {
+        if span(a, b) > MAX_ITEMS { fail err("XPDY0130", "a sequence of ${span(a, b)} items is too long") }
+        w.st.truncate(base)
+        w.push_ints(a, b)
+    }
+}
+
+// ---- Nodes ----------------------------------------------------------------------------------------------------------
+
+/// Document order as a number: namespace nodes come after their element and before its attributes.
+fn order_key(x: Item) -> u64 {
+    match x {
+        .Node(n) => n.to_u64() << 32,
+        .Ns { el, pfx, .. } => el.to_u64() << 32 | pfx.to_u64() + 1,
+        _ => 0,
+    }
+}
+
+/// Sorts the nodes above `base` and drops duplicates.
+pub fn World.sort_nodes(mut w: World, base: u64) {
+    let n = w.st.len()
+    if n - base < 2 { return }
+    let last = order_key(w.st[base])
+    let ok = true
+    for i in base + 1..n {
+        let k = order_key(w.st[i])
+        if k <= last {
+            ok = false
+            break
+        }
+        last = k
+    }
+    if ok { return }
+    let list: Vec<Item> = Vec.with_capacity(n - base)
+    for i in base..n { list.push(w.st[i]) }
+    list.sort_by { a, b => order_key(a).cmp(order_key(b)) }
+    w.st.truncate(base)
+    let prev: u64 = std.u64.MAX
+    for x in list {
+        let k = order_key(x)
+        if k != prev { w.st.push(x) }
+        prev = k
+    }
+}
+
+pub fn World.root_of(w: World, n: u32) -> u32 {
+    let i = n
+    while w.nodes[i].parent != NONE { i = w.nodes[i].parent }
+    i
+}
+
+/// The first child, or [[NONE]].
+pub fn World.first_child(w: World, n: u32) -> u32 {
+    let end = w.nodes[n].end
+    let i = n + 1
+    while i < end && w.nodes[i].kind is .Attr { i += 1 }
+    if i < end { i } else { NONE }
+}
+
+pub fn World.next_sibling(w: World, n: u32) -> u32 {
+    let x = w.nodes[n]
+    if x.parent == NONE || x.kind is .Attr { return NONE }
+    if x.end < w.nodes[x.parent].end { x.end } else { NONE }
+}
+
+/// Pushes the nodes on an axis that pass the test, in the order of the axis.
+pub fn World.push_axis(mut w: World, n: u32, ax: Axis, nt: u32) {
+    let x = w.nodes[n]
+    match ax {
+        .Child => {
+            if !(x.kind is .Elem | .Doc) { return }
+            let i = n + 1
+            while i < x.end && w.nodes[i].kind is .Attr { i += 1 }
+            let t = w.tests[nt]
+            if t.name is .Is(name) && t.kinds == K_ELEM && t.ty == .AnyType {
+                while i < x.end {
+                    let y = w.nodes[i]
+                    if y.name == name && y.kind is .Elem { w.st.push(.Node(i)) }
+                    i = y.end
+                }
+                return
+            }
+            while i < x.end {
+                if w.node_is(i, nt) { w.st.push(.Node(i)) }
+                i = w.nodes[i].end
+            }
+        },
+        .Desc | .DescSelf => {
+            if ax == .DescSelf && w.node_is(n, nt) { w.st.push(.Node(n)) }
+            let t = w.tests[nt]
+            if t.name is .Is(name) && t.kinds == K_ELEM && t.ty == .AnyType {
+                for i in n + 1..x.end {
+                    if w.nodes[i].name == name && w.nodes[i].kind is .Elem { w.st.push(.Node(i)) }
+                }
+                return
+            }
+            for i in n + 1..x.end {
+                if !(w.nodes[i].kind is .Attr) && w.node_is(i, nt) { w.st.push(.Node(i)) }
+            }
+        },
+        .Attribute => {
+            if !(x.kind is .Elem) { return }
+            let i = n + 1
+            while i < x.end && w.nodes[i].kind is .Attr {
+                if w.node_is(i, nt) { w.st.push(.Node(i)) }
+                i += 1
+            }
+        },
+        .SelfAx => { if w.node_is(n, nt) { w.st.push(.Node(n)) } },
+        .Parent => { if x.parent != NONE && w.node_is(x.parent, nt) { w.st.push(.Node(x.parent)) } },
+        .Ancestor | .AncSelf => {
+            let i = if ax == .AncSelf { n } else { x.parent }
+            while i != NONE {
+                if w.node_is(i, nt) { w.st.push(.Node(i)) }
+                i = w.nodes[i].parent
+            }
+        },
+        .FollowSib => {
+            let i = w.next_sibling(n)
+            while i != NONE {
+                if w.node_is(i, nt) { w.st.push(.Node(i)) }
+                i = w.next_sibling(i)
+            }
+        },
+        .PrecSib => {
+            if x.kind is .Attr | .Ns { return }
+            let i = x.prev
+            while i != NONE {
+                if w.node_is(i, nt) { w.st.push(.Node(i)) }
+                i = w.nodes[i].prev
+            }
+        },
+        .Following => {
+            let end = w.nodes[w.root_of(n)].end
+            for i in x.end..end {
+                if !(w.nodes[i].kind is .Attr) && w.node_is(i, nt) { w.st.push(.Node(i)) }
+            }
+        },
+        .Preceding => {
+            let root = w.root_of(n)
+            let from: u32 = if x.kind is .Attr { x.parent } else { n }
+            let up = w.nodes[from].parent
+            let i = from
+            while i > root {
+                i -= 1
+                if i == up {
+                    up = w.nodes[i].parent
+                    continue
+                }
+                if !(w.nodes[i].kind is .Attr) && w.node_is(i, nt) { w.st.push(.Node(i)) }
+            }
+        },
+        .NsAxis => {
+            if !(x.kind is .Elem) { return }
+            let xml = w.sym("xml")
+            let xml_uri = w.sym(NS_XML)
+            if w.ns_node_is(xml, nt) { w.st.push(.Ns { el: n, pfx: xml, uri: xml_uri }) }
+            for i in 0..w.nsmaps[x.nsm].len() {
+                let y = w.nsmaps[x.nsm][i]
+                if y.uri != 0 && w.ns_node_is(y.pfx, nt) { w.st.push(.Ns { el: n, pfx: y.pfx, uri: y.uri }) }
+            }
+        },
+    }
+}
+
+/// The same for a namespace node, which has few relatives.
+fn World.push_ns_axis(mut w: World, x: Item, ax: Axis, nt: u32) {
+    let .Ns { el, pfx, .. } = x else { return }
+    if ax is .SelfAx | .DescSelf | .AncSelf && w.ns_node_is(pfx, nt) { w.st.push(x) }
+    if el == NONE { return }
+    match ax {
+        .Parent => { if w.node_is(el, nt) { w.st.push(.Node(el)) } },
+        .Ancestor | .AncSelf => w.push_axis(el, .AncSelf, nt),
+        .Following => {
+            w.push_axis(el, .Desc, nt)
+            w.push_axis(el, .Following, nt)
+        },
+        .Preceding => w.push_axis(el, .Preceding, nt),
+        _ => {},
+    }
+}
+
+// ---- Evaluation -----------------------------------------------------------------------------------------------------
+
+fn World.need_cx(w: World) fails { Err } {
+    if !w.cx.has { fail err("XPDY0002", "there is no context item here") }
+}
+
+pub fn World.eval(mut w: World, e: u32) needs { Outside } fails { Err } {
+    let op = w.ops[e]
+    match op {
+        .Nil => {},
+        .Lit(x) => w.st.push(x),
+        .Local(s) => { let v = w.loc[w.fp + s.to_u64()]; w.load(v) },
+        .Global(g) => { let v = w.global(g)?; w.load(v) },
+        .Ctx => {
+            w.need_cx()?
+            let x = w.cx.it
+            w.st.push(x)
+        },
+        .Seq { at, n } => {
+            for i in 0..n {
+                let base = w.st.len()
+                let k = w.kids[at + i]
+                w.eval(k)?
+                w.expand(base)?
+            }
+        },
+        .Do { k, at, n, x } => w.eval_do(k, at, n, x) catch {
+            q => {
+                if q.line != 0 { fail q }
+                fail w.placed(q, e)
+            },
+        },
+        .Step { ax, nt } => {
+            w.need_cx()?
+            match w.cx.it {
+                .Node(n) => w.push_axis(n, ax, nt),
+                .Ns { .. } => { let x = w.cx.it; w.push_ns_axis(x, ax, nt) },
+                _ => { fail err("XPTY0020", "a step needs a node, but the context item is ${w.show_kind(w.cx.it)}") },
+            }
+        },
+        .Path { a, b } => w.eval_path(a, b)?,
+        .Filter { e, p } => w.eval_filter(e, p)?,
+        .Fn { f, at, n, sc } => w.eval_fn(f, at, n, sc)?,
+        .Convert { e, ty, role } => {
+            let base = w.st.len()
+            w.eval(e)?
+            w.convert(base, ty, role)?
+        },
+        .If { c, t, e } => { if w.holds(c)? { w.eval(t)? } else { w.eval(e)? } },
+        .And { .. } | .Or { .. } | .General { .. } | .Some { .. } | .Every { .. } => {
+            let r = w.holds(e)?
+            w.st.push(.Bool(r))
+        },
+        .Call { f, at, n, tail } => w.eval_call(f, at, n, tail)?,
+        .Let { slot, e, body } => {
+            let mark = w.vs.len()
+            let base = w.st.len()
+            w.eval(e)?
+            let v = w.to_vars(base)
+            let k = w.fp + slot.to_u64()
+            w.loc[k] = v
+            w.eval(body)?
+            w.vs.truncate(mark)
+        },
+        _ => w.eval_more(op)?,
+    }
+}
+
+/// The less common instructions: kept apart so that the frames of [[World.eval]] stay small.
+@inline(never)
+fn World.eval_more(mut w: World, op: Op) needs { Outside } fails { Err } {
+    match op {
+        .Root => {
+            w.need_cx()?
+            let n: u32 = match w.cx.it {
+                .Node(n) => n,
+                .Ns { el, .. } => if el == NONE { NONE } else { el },
+                _ => { fail err("XPTY0020", "/ needs a node, but the context item is ${w.show_kind(w.cx.it)}") },
+            }
+            let r = if n == NONE { NONE } else { w.root_of(n) }
+            if r == NONE || !(w.nodes[r].kind is .Doc) { fail err("XPDY0050", "/ needs a tree with a document node at its root") }
+            w.st.push(.Node(r))
+        },
+        .Bang { a, b } => {
+            let base = w.st.len()
+            w.eval(a)?
+            let end = w.st.len()
+            let n = w.count_from(base)
+            let old = w.cx
+            for i in 0..n {
+                w.cx = Focus { it: w.nth_from(base, i), has: true, pos: i + 1, last: n }
+                let from = w.st.len()
+                w.eval(b)?
+                w.expand(from)?
+            }
+            w.cx = old
+            w.drop_under(base, end)
+        },
+        .Nth { e, i } => {
+            let base = w.st.len()
+            w.eval(e)?
+            let n = w.count_from(base)
+            if i.to_u64() > n {
+                w.st.truncate(base)
+            } else {
+                let x = w.nth_from(base, i.to_u64() - 1)
+                w.st.truncate(base)
+                w.st.push(x)
+            }
+        },
+        .Sorted(e) => {
+            let base = w.st.len()
+            w.eval(e)?
+            w.sort_nodes(base)
+        },
+        .Value { op, a, b, sc } => {
+            let base = w.st.len()
+            let x = w.operand(a)?
+            let y = w.operand(b)?
+            w.st.truncate(base)
+            if x is .Some(p) && y is .Some(q) {
+                let r = w.compare(op, w.typed(p), w.typed(q), w.scs[sc].coll)?
+                w.st.push(.Bool(r))
+            }
+        },
+        .Is { a, b } => {
+            if w.two_nodes(a, b)? is .Some(r) { w.st.push(.Bool(order_key(r.0) == order_key(r.1))) }
+        },
+        .Before { a, b } => {
+            if w.two_nodes(a, b)? is .Some(r) { w.st.push(.Bool(order_key(r.0) < order_key(r.1))) }
+        },
+        .Arith { op, a, b, v1 } => {
+            let base = w.st.len()
+            let x = w.operand_v(a, v1)?
+            let y = w.operand_v(b, v1)?
+            w.st.truncate(base)
+            if x is .Some(p) && y is .Some(q) {
+                let r = w.arith(op, p, q, v1)?
+                w.st.push(r)
+            } else if v1 {
+                w.st.push(.Dbl(std.f64.NAN))
+            }
+        },
+        .Neg { a, minus, v1 } => {
+            let base = w.st.len()
+            let x = w.operand_v(a, v1)?
+            w.st.truncate(base)
+            if x is .Some(p) {
+                let y = w.arith(.Mul, p, int(1), v1)?
+                if num_kind(y) == .Not { fail err("XPTY0004", "a sign needs a number, not ${w.show_kind(p)}") }
+                let r = if minus { w.neg(y) } else { y }
+                w.st.push(r)
+            } else if v1 {
+                w.st.push(.Dbl(std.f64.NAN))
+            }
+        },
+        .To { a, b } => {
+            let base = w.st.len()
+            let x = w.operand(a)?
+            let y = w.operand(b)?
+            w.st.truncate(base)
+            if x is .Some(p) && y is .Some(q) {
+                if p is .BigInt { .. } || q is .BigInt { .. } {
+                    w.big_range(p, q)?
+                    return
+                }
+                let i = w.range_end(p)?
+                let j = w.range_end(q)?
+                if i > j { return }
+                if span(i, j) > BIG_RANGE { w.st.push(.Range { a: i, b: j }) } else { w.push_ints(i, j) }
+            }
+        },
+        .Concat { at, n } => {
+            let out = std.bytes.Bytes.new()
+            for i in 0..n {
+                let base = w.st.len()
+                let k = w.kids[at + i]
+                w.eval(k)?
+                if w.st.len() > base {
+                    let x = w.st[base]
+                    if x is .Str { at, n, .. } { out.push_str(w.view(at, n)) } else { out.push_str(w.atom_str(x)) }
+                }
+                w.st.truncate(base)
+            }
+            let r = w.str(out.to_str() ?? "")
+            w.st.push(r)
+        },
+        .Union { a, b } => {
+            let base = w.st.len()
+            w.eval(a)?
+            w.eval(b)?
+            w.all_nodes(base)?
+            w.sort_nodes(base)
+        },
+        .Inter { a, b } => w.eval_set(a, b, true)?,
+        .Except { a, b } => w.eval_set(a, b, false)?,
+        .For { slot, e, body } => {
+            let base = w.st.len()
+            w.eval(e)?
+            let end = w.st.len()
+            let n = w.count_from(base)
+            let k = w.fp + slot.to_u64()
+            let mark = w.vs.len()
+            for i in 0..n {
+                let x = w.nth_from(base, i)
+                w.vs.push(x)
+                w.loc[k] = Val { at: mark.to_u32(), n: 1 }
+                let from = w.st.len()
+                w.eval(body)?
+                w.expand(from)?
+                w.vs.truncate(mark)
+            }
+            w.drop_under(base, end)
+        },
+        .InstOf { e, ty } => {
+            let base = w.st.len()
+            w.eval(e)?
+            let r = w.stack_is(base, ty)
+            w.st.truncate(base)
+            w.st.push(.Bool(r))
+        },
+        .Treat { e, ty } => {
+            let base = w.st.len()
+            w.eval(e)?
+            if !w.stack_is(base, ty) { fail err("XPDY0050", "treat as ${w.show_sty(ty)} does not hold") }
+        },
+        .Castable { e, ty, sc } => {
+            let base = w.st.len()
+            w.eval(e)?
+            let m = w.save()
+            // An error in the operand is an error; only the cast itself may fail quietly.
+            w.atomize(base)?
+            let n = w.count_from(base)
+            let s = w.stys[ty]
+            let r = if n != 1 { n == 0 && s.occ is .Opt } else {
+                let .Atom(t) = w.itys[s.it] else { return }
+                let x = w.st[base]
+                let nsm = w.scs[sc].nsm
+                (try w.cast_all(x, t, nsm)).is_ok()
+            }
+            w.restore(m)
+            w.st.truncate(base)
+            w.st.push(.Bool(r))
+        },
+        .Cast { e, ty, sc } => {
+            let base = w.st.len()
+            w.eval(e)?
+            w.atomize(base)?
+            let n = w.count_from(base)
+            let s = w.stys[ty]
+            let .Atom(t) = w.itys[s.it] else { return }
+            if n == 0 && s.occ is .Opt { return }
+            if n != 1 { fail err("XPTY0004", "a cast to xs:${t.name()} needs one value, not $n") }
+            let x = w.st[base]
+            w.st.truncate(base)
+            let nsm = w.scs[sc].nsm
+            w.cast_all(x, t, nsm)?
+        },
+        .Dyn { f, at, n, tail } => w.eval_dyn(f, at, n, tail)?,
+        .FnRef { f, sc } => {
+            let v = w.funs[f]
+            if v.kind is .Builtin { f: b, .. } && b != NONE && w.builtins[b].focus {
+                // It keeps the focus, but no current group and the like.
+                w.bound.push(Bound { cx: w.cx, xc: XCx { temp: true } })
+                w.funs.push(FunVal { kind: .InFocus { f: b, sc, at: (w.bound.len() - 1).to_u32() }, ..v })
+                let h = (w.funs.len() - 1).to_u32()
+                w.st.push(.Fun(h))
+            } else {
+                w.st.push(.Fun(f))
+            }
+        },
+        .Partial { f, at, n } => {
+            let base = w.st.len()
+            w.eval(f)?
+            let g = w.st[base]
+            w.st.truncate(base)
+            let b = w.partial(g, at, n)?
+            w.st.push(b)
+        },
+        .Inline(i) => {
+            let at = w.bound.len().to_u32()
+            for k in 0..w.fns[i].caps.len() / 2 {
+                let v = w.loc[w.fp + w.fns[i].caps[k * 2].to_u64()]
+                let kept = w.to_heap(v)
+                w.bound.push(Bound { val: kept })
+            }
+            let g = FunVal { kind: .User { f: i, at }, arity: w.fns[i].arity, params: w.fns[i].params, ret: w.fns[i].ret }
+            w.funs.push(g)
+            w.st.push(.Fun((w.funs.len() - 1).to_u32()))
+        },
+        .MapOf { at, n } => {
+            let m = w.new_map()
+            let fresh = w.fresh()
+            for i in 0u32..n / 2 {
+                let k = w.kids[at + i * 2]
+                let v = w.kids[at + i * 2 + 1]
+                let base = w.st.len()
+                let key = w.operand(k)? ?? { fail err("XPTY0004", "the key of a map entry is empty") }
+                w.st.truncate(base)
+                w.eval(v)?
+                w.expand(base)?
+                let val = w.keep(base)
+                // Nested constructors may have added entries of their own, but never below `fresh` for this map.
+                if w.map_find(m, key) != NONE { fail err("XQDY0137", "the key ${show_short(w.atom_str(key))} is in the map twice") }
+                let _ = w.map_set(m, key, val, fresh)
+            }
+            w.st.push(.Map(m))
+        },
+        .Square { at, n } => {
+            let ms: Vec<Val> = []
+            for i in 0..n {
+                let base = w.st.len()
+                let k = w.kids[at + i]
+                w.eval(k)?
+                w.expand(base)?
+                ms.push(w.keep(base))
+            }
+            let a = w.mk_arr(ms)
+            w.st.push(a)
+        },
+        .Curly(e) => {
+            let base = w.st.len()
+            w.eval(e)?
+            w.expand(base)?
+            let ms: Vec<Val> = []
+            for i in base..w.st.len() {
+                let x = w.st[i]
+                ms.push(w.keep_one(x))
+            }
+            w.st.truncate(base)
+            let a = w.mk_arr(ms)
+            w.st.push(a)
+        },
+        .Lookup { e, key } => w.eval_lookup(e, key)?,
+        .WithCurrent { slot, body } => {
+            let k = w.fp + slot.to_u64()
+            let mark = w.vs.len()
+            if w.cx.has {
+                let x = w.cx.it
+                w.vs.push(x)
+                w.loc[k] = Val { at: mark.to_u32(), n: 1 }
+            } else {
+                w.loc[k] = Val {}
+            }
+            w.eval(body)?
+            w.vs.truncate(mark)
+        },
+        .Current(slot) => {
+            let v = w.loc[w.fp + slot.to_u64()]
+            if v.n == 0 { fail err("XTDE1360", "current() needs a context item") }
+            w.load(v)
+        },
+        .V1Arg { e, how } => {
+            let base = w.st.len()
+            w.eval(e)?
+            w.expand(base)?
+            if w.st.len() > base + 1 { w.st.truncate(base + 1) }
+            if how == 0 { return }
+            let some = w.st.len() > base
+            let x: Item = if some { w.st[base] } else { .Bool(false) }
+            w.st.truncate(base)
+            if how == 1 {
+                let s: str = if some { w.string_fn(x)? } else { "" }
+                let r = w.str(s)
+                w.st.push(r)
+            } else {
+                let r = if some { w.number_fn(x)? } else { std.f64.NAN }
+                w.st.push(.Dbl(r))
+            }
+        },
+        .Raise(i) => {
+            let e = w.errors[i].clone()
+            fail e
+        },
+        _ => { fail err("XPST0003", "an instruction that is not an expression") },
+    }
+}
+
+/// `fn:string` of one item.
+pub fn World.string_fn(mut w: World, x: Item) -> str fails { Err } {
+    match x {
+        .Map(_) | .Arr(_) | .Fun(_) => { fail err("FOTY0014", "${w.show_kind(x)} has no string value") },
+        _ => w.text_of(x),
+    }
+}
+
+/// `fn:number` of one item.
+pub fn World.number_fn(mut w: World, x: Item) -> f64 fails { Err } {
+    let base = w.st.len()
+    w.push_atoms(x)?
+    if w.st.len() != base + 1 {
+        w.st.truncate(base)
+        return std.f64.NAN
+    }
+    let a = w.st[base]
+    w.st.truncate(base)
+    match (try w.cast(a, .Dbl, 0)).ok() {
+        .Some(r) => if r is .Dbl(d) { d } else { std.f64.NAN },
+        .None => std.f64.NAN,
+    }
+}
+
+/// Casts, and pushes the result; list types can give several values.
+pub fn World.cast_all(mut w: World, x: Item, t: T, nsm: u32) fails { Err } {
+    if t is .Nmtokens | .Idrefs | .Entities {
+        let part: T = match t { .Nmtokens => .Nmtoken, .Idrefs => .Idref, _ => .Entity }
+        if !(type_of(x).prim() is .Str | .Untyped) { fail err("XPTY0004", "only a string can become xs:${t.name()}") }
+        let list = words(w.atom_str(x))
+        if list.len() == 0 { fail err("FORG0001", "an empty xs:${t.name()}") }
+        for s in list {
+            let y = w.str(s)
+            let z = w.cast(y, part, nsm)?
+            w.st.push(z)
+        }
+        return
+    }
+    if t is .Numeric {
+        let from = type_of(x)
+        if from.is_a(.Numeric) {
+            w.st.push(x)
+        } else {
+            let y = w.cast(x, .Dbl, nsm)?
+            w.st.push(y)
+        }
+        return
+    }
+    let y = w.cast(x, t, nsm)?
+    w.st.push(y)
+}
+
+/// A range with an end beyond 64 bits.
+fn World.big_range(mut w: World, p: Item, q: Item) fails { Err } {
+    let i = w.cast(p, .Int, 0)?
+    let j = w.cast(q, .Int, 0)?
+    if w.num_cmp(i, j) is .Some(.Greater) { return }
+    let n = w.arith_num(.Sub, j, i)?
+    let .Int { v, .. } = n else { fail err("XPDY0130", "a range is too long") }
+    if v > 10_000_000 { fail err("XPDY0130", "a range of $v items is too long") }
+    let x = i
+    for _ in 0..v + 1 {
+        w.st.push(x)
+        x = w.arith_num(.Add, x, int(1))?
+    }
+}
+
+fn World.range_end(mut w: World, x: Item) -> i64 fails { Err } {
+    let y = if type_of(x) is .Untyped { w.cast(x, .Int, 0)? } else { x }
+    match y {
+        .Int { v, .. } => v,
+        .BigInt { .. } => { fail err("FOAR0002", "a range beyond 64 bits") },
+        _ => { fail err("XPTY0004", "the ends of a range are integers, not ${w.show_kind(x)}") },
+    }
+}
+
+pub fn World.stack_is(w: World, base: u64, ty: u32) -> bool {
+    let s = w.stys[ty]
+    if !s.occ.allows(w.count_from(base)) { return false }
+    if w.itys[s.it] is .Any { return true }
+    for i in base..w.st.len() {
+        if !w.item_is(w.st[i], s.it) { return false }
+    }
+    true
+}
+
+fn World.all_nodes(w: World, base: u64) fails { Err } {
+    for i in base..w.st.len() {
+        if !is_node(w.st[i]) { fail err("XPTY0004", "a set operation needs nodes, not ${w.show_kind(w.st[i])}") }
+    }
+}
+
+fn World.eval_set(mut w: World, a: u32, b: u32, both: bool) needs { Outside } fails { Err } {
+    let base = w.st.len()
+    w.eval(a)?
+    w.all_nodes(base)?
+    w.sort_nodes(base)
+    let mid = w.st.len()
+    w.eval(b)?
+    w.all_nodes(mid)?
+    w.sort_nodes(mid)
+    let end = w.st.len()
+    let j = mid
+    let k = base
+    for i in base..mid {
+        let x = w.st[i]
+        while j < end && order_key(w.st[j]) < order_key(x) { j += 1 }
+        let there = j < end && order_key(w.st[j]) == order_key(x)
+        if there == both {
+            w.st[k] = x
+            k += 1
+        }
+    }
+    w.st.truncate(k)
+}
+
+fn World.two_nodes(mut w: World, a: u32, b: u32) -> Option<(Item, Item)> needs { Outside } fails { Err } {
+    let base = w.st.len()
+    w.eval(a)?
+    let mid = w.st.len()
+    w.eval(b)?
+    let end = w.st.len()
+    if mid > base + 1 || end > mid + 1 { fail err("XPTY0004", "a node comparison needs single nodes") }
+    for i in base..end {
+        if !is_node(w.st[i]) { fail err("XPTY0004", "a node comparison needs nodes, not ${w.show_kind(w.st[i])}") }
+    }
+    if mid == base || end == mid {
+        w.st.truncate(base)
+        return .None
+    }
+    let r = (w.st[base], w.st[mid])
+    w.st.truncate(base)
+    .Some(r)
+}
+
+/// Evaluates an operand that must be one atomic value or nothing.
+pub fn World.operand(mut w: World, e: u32) -> Option<Item> needs { Outside } fails { Err } {
+    let base = w.st.len()
+    w.eval(e)?
+    if w.st.len() == base { return .None }
+    w.atomize(base)?
+    let n = w.count_from(base)
+    if n == 0 { return .None }
+    if n > 1 { fail err("XPTY0004", "one value is wanted here, not $n") }
+    let x = w.st[base]
+    w.st.truncate(base)
+    .Some(x)
+}
+
+/// The same with the XPath 1.0 rule: the first of several.
+fn World.operand_v(mut w: World, e: u32, v1: bool) -> Option<Item> needs { Outside } fails { Err } {
+    if !v1 { return w.operand(e)? }
+    let base = w.st.len()
+    w.eval(e)?
+    w.expand(base)?
+    if w.st.len() > base + 1 { w.st.truncate(base + 1) }
+    w.atomize(base)?
+    if w.st.len() == base { return .None }
+    let x = w.st[base]
+    w.st.truncate(base)
+    .Some(x)
+}
+
+fn World.eval_path(mut w: World, a: u32, b: u32) needs { Outside } fails { Err } {
+    let base = w.st.len()
+    w.eval(a)?
+    let end = w.st.len()
+    let n = end - base
+    if n == 0 { return }
+    let old = w.cx
+    for i in base..end {
+        let x = w.st[i]
+        if !is_node(x) { fail err("XPTY0019", "/ needs nodes on its left, not ${w.show_kind(x)}") }
+        w.cx = Focus { it: x, has: true, pos: i - base + 1, last: n }
+        w.eval(b)?
+    }
+    w.cx = old
+    w.drop_under(base, end)
+    let nodes: u64 = 0
+    let total = w.st.len() - base
+    for i in base..w.st.len() {
+        if is_node(w.st[i]) { nodes += 1 }
+    }
+    if nodes == total {
+        w.sort_nodes(base)
+    } else if nodes > 0 {
+        fail err("XPTY0018", "a path gives both nodes and other items")
+    } else {
+        w.expand(base)?
+    }
+}
+
+fn World.eval_filter(mut w: World, e: u32, p: u32) needs { Outside } fails { Err } {
+    let base = w.st.len()
+    w.eval(e)?
+    let end = w.st.len()
+    let n = w.count_from(base)
+    if n == 0 { return }
+    let old = w.cx
+    if n != end - base {
+        // A compressed range: keep the ones that pass.
+        let kept: Vec<Item> = []
+        for i in 0..n {
+            let x = w.nth_from(base, i)
+            w.cx = Focus { it: x, has: true, pos: i + 1, last: n }
+            if w.passes(p)? { kept.push(x) }
+        }
+        w.st.truncate(base)
+        for x in kept { w.st.push(x) }
+        w.cx = old
+        return
+    }
+    let k = base
+    for i in 0..n {
+        let x = w.st[base + i]
+        w.cx = Focus { it: x, has: true, pos: i + 1, last: n }
+        if w.passes(p)? {
+            w.st[k] = x
+            k += 1
+        }
+    }
+    w.st.truncate(k)
+    w.cx = old
+}
+
+/// A predicate: a number is a position, anything else a condition.
+fn World.passes(mut w: World, p: u32) -> bool needs { Outside } fails { Err } {
+    match w.ops[p] {
+        .General { .. } | .And { .. } | .Or { .. } => { return w.holds(p)? },
+        _ => {},
+    }
+    let base = w.st.len()
+    w.eval(p)?
+    if w.st.len() == base + 1 {
+        let x = w.st[base]
+        if num_kind(x) != .Not {
+            w.st.truncate(base)
+            return w.num_cmp(x, int(w.cx.pos.to_i64())) is .Some(.Equal)
+        }
+    }
+    let r = w.ebv(base)?
+    w.st.truncate(base)
+    r
+}
+
+/// The effective boolean value of what is above `base`.
+pub fn World.ebv(w: World, base: u64) -> bool fails { Err } {
+    let n = w.st.len() - base
+    if n == 0 { return false }
+    let x = w.st[base]
+    if is_node(x) { return true }
+    if w.count_from(base) > 1 { fail err("FORG0006", "a sequence of several values is neither true nor false") }
+    match x {
+        .Bool(b) => b,
+        .Str { t, n, .. } => {
+            if !(t.prim() is .Str | .Untyped | .Uri) { fail err("FORG0006", "an xs:${t.name()} is neither true nor false") }
+            n > 0
+        },
+        .Dt { .. } | .Dur { .. } | .Bin { .. } | .QName { .. } | .Map(_) | .Arr(_) | .Fun(_) => {
+            fail err("FORG0006", "${w.show_kind(x)} is neither true nor false")
+        },
+        _ => {
+            let d = w.to_dbl(x)
+            !(d == 0.0 || d.is_nan())
+        },
+    }
+}
+
+/// Is this condition true?
+pub fn World.holds(mut w: World, e: u32) -> bool needs { Outside } fails { Err } {
+    match w.ops[e] {
+        .And { a, b } => w.holds(a)? && w.holds(b)?,
+        .Or { a, b } => w.holds(a)? || w.holds(b)?,
+        .General { op, a, b, sc, v1 } => w.general(op, a, b, sc, v1)?,
+        .Some { slot, e, body } => w.quantified(slot, e, body, true)?,
+        .Every { slot, e, body } => w.quantified(slot, e, body, false)?,
+        _ => {
+            let base = w.st.len()
+            w.eval(e)?
+            let r = w.ebv(base)?
+            w.st.truncate(base)
+            r
+        },
+    }
+}
+
+fn World.quantified(mut w: World, slot: u32, e: u32, body: u32, some: bool) -> bool needs { Outside } fails { Err } {
+    let base = w.st.len()
+    w.eval(e)?
+    let n = w.count_from(base)
+    let k = w.fp + slot.to_u64()
+    let mark = w.vs.len()
+    let found = false
+    for i in 0..n {
+        let x = w.nth_from(base, i)
+        w.vs.push(x)
+        w.loc[k] = Val { at: mark.to_u32(), n: 1 }
+        let r = w.holds(body)?
+        w.vs.truncate(mark)
+        if r == some {
+            found = true
+            break
+        }
+    }
+    w.st.truncate(base)
+    found == some
+}
+
+// ---- Comparisons ----------------------------------------------------------------------------------------------------
+
+pub fn World.compare(w: World, op: Cmp, a: Item, b: Item, coll: u32) -> bool fails { Err } {
+    let eq = op is .Eq | .Ne
+    let o = w.atom_cmp(a, b, coll, eq)? ?? { return op == .Ne }
+    match op {
+        .Eq => o is .Equal,
+        .Ne => !(o is .Equal),
+        .Lt => o is .Less,
+        .Le => !(o is .Greater),
+        .Gt => o is .Greater,
+        .Ge => !(o is .Less),
+    }
+}
+
+/// Compares two values as `=` and its relatives do: untyped values take the other's type.
+fn World.compare_loose(mut w: World, op: Cmp, a: Item, b: Item, coll: u32) -> bool fails { Err } {
+    let p = a
+    let q = b
+    let ua = type_of(a) is .Untyped
+    let ub = type_of(b) is .Untyped
+    if ua && ub {
+        p = w.typed(a)
+        q = w.typed(b)
+    } else if ua {
+        p = w.to_type_of(a, b)?
+    } else if ub {
+        q = w.to_type_of(b, a)?
+    }
+    w.compare(op, p, q, coll)?
+}
+
+fn World.to_type_of(mut w: World, x: Item, y: Item) -> Item fails { Err } {
+    let t = type_of(y)
+    if num_kind(y) != .Not { return w.cast(x, .Dbl, 0)? }
+    if t.prim() is .Str | .Uri { return w.typed(x) }
+    if t is .Dtd | .Ymd { return w.cast(x, t, 0)? }
+    if t.prim() is .QName | .Notation { fail err("XPTY0004", "cannot compare an untyped value with an xs:QName") }
+    w.cast(x, t.prim(), 0)?
+}
+
+fn World.general(mut w: World, op: Cmp, a: u32, b: u32, sc: u32, v1: bool) -> bool needs { Outside } fails { Err } {
+    let base = w.st.len()
+    w.eval(a)?
+    if w.st.len() == base && !v1 { return false }
+    let mid = w.st.len()
+    w.eval(b)?
+    if v1 { return w.general_v1(op, base, mid, sc)? }
+    w.atomize_part(base, mid)?
+    let coll = w.scs[sc].coll
+    let end = w.st.len()
+    if end == base { return false }
+    // The left side may have changed its size.
+    let mid2 = w.split
+    w.atomize(mid2)?
+    let end2 = w.st.len()
+    let found = false
+    let na = mid2 - base
+    let nb = end2 - mid2
+    if na == 0 || nb == 0 {
+        w.st.truncate(base)
+        return false
+    }
+    if w.st[mid2] is .Range { .. } || w.st[base] is .Range { .. } {
+        let r = w.with_range(op, base, mid2, coll)?
+        w.st.truncate(base)
+        return r
+    }
+    for i in base..mid2 {
+        let x = w.st[i]
+        for j in mid2..end2 {
+            let y = w.st[j]
+            if x is .Str { at: p, n: m, .. } && y is .Str { at: q, n: k, .. } && coll == 0 && op is .Eq | .Ne {
+                let same = m == k && w.view(p, m) == w.view(q, k)
+                if same == (op == .Eq) {
+                    found = true
+                    break
+                }
+                continue
+            }
+            if w.compare_loose(op, x, y, coll)? {
+                found = true
+                break
+            }
+        }
+        if found { break }
+    }
+    w.st.truncate(base)
+    found
+}
+
+/// Atomizes only `from..to`, and leaves where that part ends now in `split`.
+fn World.atomize_part(mut w: World, from: u64, to: u64) fails { Err } {
+    let end = w.st.len()
+    let clean = true
+    for i in from..to {
+        if !is_atomic(w.st[i]) { clean = false }
+    }
+    w.split = to
+    if clean { return }
+    // Atomize a copy on top, and put the parts back together.
+    let tail: Vec<Item> = [w.st[i] for i in to..end]
+    w.st.truncate(to)
+    w.atomize(from)?
+    w.split = w.st.len()
+    for x in tail { w.st.push(x) }
+}
+
+/// A comparison where at least one side is a compressed range of integers.
+fn World.with_range(mut w: World, op: Cmp, base: u64, mid: u64, coll: u32) -> bool fails { Err } {
+    let left = w.st[base] is .Range { .. }
+    let lo: i64 = 0
+    let hi: i64 = 0
+    if w.st[if left { base } else { mid }] is .Range { a, b } {
+        lo = a
+        hi = b
+    }
+    let from = if left { mid } else { base }
+    let to = if left { w.st.len() } else { mid }
+    for i in from..to {
+        let x = w.st[i]
+        if x is .Range { a, b } {
+            return match op {
+                .Eq => a <= hi && lo <= b,
+                .Ne => true,
+                .Lt => if left { lo < b } else { a < hi },
+                .Le => if left { lo <= b } else { a <= hi },
+                .Gt => if left { hi > a } else { b > lo },
+                .Ge => if left { hi >= a } else { b >= lo },
+            }
+        }
+        let y = if type_of(x) is .Untyped { w.cast(x, .Dbl, 0)? } else { x }
+        // Some member compares as wanted exactly when an end or the value itself does.
+        let tries: Vec<Item> = [int(lo), int(hi)]
+        if op == .Eq && num_kind(y) != .Not {
+            let d = w.to_dbl(y)
+            if d.is_nan() || d.is_infinite() { continue }
+            // Exactly: doubles run out of whole numbers above 2^53.
+            let z = w.exact(y)
+            if z.round(0, .Trunc).cmp(z) is .Equal && !(z.cmp(BigDec.of(lo, 0)) is .Less) && !(z.cmp(BigDec.of(hi, 0)) is .Greater) { return true }
+            continue
+        }
+        for t in tries {
+            if if left { w.compare(op, t, y, coll)? } else { w.compare(op, y, t, coll)? } { return true }
+        }
+    }
+    false
+}
+
+/// `=` and `<` in XPath 1.0.
+fn World.general_v1(mut w: World, op: Cmp, base: u64, mid: u64, sc: u32) -> bool fails { Err } {
+    let end = w.st.len()
+    let lone_a = mid == base + 1 && w.st[base] is .Bool(_)
+    let lone_b = end == mid + 1 && w.st[mid] is .Bool(_)
+    if lone_a || lone_b {
+        let right = w.ebv(mid)?
+        w.st.truncate(mid)
+        let left = w.ebv(base)?
+        w.st.truncate(base)
+        return w.compare(op, .Bool(left), .Bool(right), 0)?
+    }
+    w.expand(mid)?
+    w.atomize_part(base, mid)?
+    let mid = w.split
+    w.atomize(mid)?
+    let end = w.st.len()
+    let coll = w.scs[sc].coll
+    for i in base..mid {
+        for j in mid..end {
+            let x = w.st[i]
+            let y = w.st[j]
+            let hit = if !(op is .Eq | .Ne) || num_kind(x) != .Not || num_kind(y) != .Not {
+                let p = w.number_fn(x)?
+                let q = w.number_fn(y)?
+                w.compare(op, .Dbl(p), .Dbl(q), 0)?
+            } else {
+                w.compare_loose(op, x, y, coll)?
+            }
+            if hit {
+                w.st.truncate(base)
+                return true
+            }
+        }
+    }
+    w.st.truncate(base)
+    false
+}
+
+// ---- Function conversion rules --------------------------------------------------------------------------------------
+
+/// Makes what is above `base` fit the type `ty`, as for a function's argument. `role` says what it is, for messages.
+pub fn World.convert(mut w: World, base: u64, ty: u32, role: u32) fails { Err } {
+    let s = w.stys[ty]
+    match w.itys[s.it] {
+        .Any => {},
+        .Atom(t) => {
+            w.atomize(base)?
+            if !T.Int.is_a(t) { w.expand(base)? }
+            for i in base..w.st.len() {
+                let x = w.st[i]
+                let y = w.promote(x, t, role)?
+                w.st[i] = y
+            }
+        },
+        .Union { .. } => {
+            w.atomize(base)?
+            for i in base..w.st.len() {
+                if !w.item_is(w.st[i], s.it) { fail w.misfit(w.st[i], ty, role) }
+            }
+        },
+        .Fun { at, n, ret } => {
+            for i in base..w.st.len() {
+                let x = w.st[i]
+                match x {
+                    .Fun(f) => {
+                        if w.funs[f].arity != n { fail w.misfit(x, ty, role) }
+                        w.funs.push(FunVal { kind: .Coerced(f), arity: n, name: w.funs[f].name, params: at, ret })
+                        w.st[i] = .Fun((w.funs.len() - 1).to_u32())
+                    },
+                    .Map(_) | .Arr(_) => {
+                        if n != 1 { fail w.misfit(x, ty, role) }
+                        if !w.item_is(x, s.it) {
+                            // Checked entry by entry when it is called.
+                            w.bound.push(Bound { val: w.keep_one(x) })
+                            w.funs.push(FunVal { kind: .Partial { f: NONE, at: (w.bound.len() - 1).to_u32(), n: 0 }, arity: 1, params: at, ret })
+                            w.st[i] = .Fun((w.funs.len() - 1).to_u32())
+                        }
+                    },
+                    _ => { fail w.misfit(x, ty, role) },
+                }
+            }
+        },
+        _ => {
+            for i in base..w.st.len() {
+                if !w.item_is(w.st[i], s.it) { fail w.misfit(w.st[i], ty, role) }
+            }
+        },
+    }
+    let n = w.count_from(base)
+    if !s.occ.allows(n) {
+        let what: str = w.symv(role).to_owned()
+        let (code, what) = role_code(what)
+        fail err(code, if n == 0 { "$what must not be empty" } else if s.occ is .Zero { "$what must be empty" } else { "$what must be one item, not $n" })
+    }
+}
+
+fn World.misfit(w: World, x: Item, ty: u32, role: u32) -> Err {
+    let (code, what) = role_code(w.symv(role))
+    err(code, "$what must be ${w.show_sty(ty)}, not ${w.show_kind(x)}")
+}
+
+/// A role can begin with the error code to use: `XTTE0570|the value of $$x`.
+fn role_code(role: str) -> (str, str) {
+    match (try role.find("|")).ok() { .Some(i) if i == 8 => (own(role[..8]), own(role[9..])), _ => ("XPTY0004", own(role)) }
+}
+
+/// One atomic value for a parameter of type `t`.
+pub fn World.promote(mut w: World, x: Item, t: T, role: u32) -> Item fails { Err } {
+    let from = type_of(x)
+    if from == t || t is .Any { return x }
+    if from is .Untyped {
+        if t is .Numeric { return w.cast(x, .Dbl, 0)? }
+        if t.prim() is .QName | .Notation {
+            fail err("XPTY0117", "${role_code(w.symv(role)).1} must be an xs:QName, not an untyped value")
+        }
+        return w.cast(x, t, 0)?
+    }
+    if from.is_a(t) { return x }
+    if t is .Dbl && num_kind(x) != .Not { return .Dbl(w.to_dbl(x)) }
+    if t is .Flt && from.is_a(.Dec) { return .Flt(w.to_flt(x)) }
+    if t is .Str && from is .Uri && x is .Str { at, n, .. } { return .Str { t: .Str, n, at } }
+    let (code, what) = role_code(w.symv(role))
+    fail err(code, "$what must be an xs:${t.name()}, not ${w.show_kind(x)}")
+}
+
+// ---- Calls ----------------------------------------------------------------------------------------------------------
+
+/// Where the arguments of a built-in function lie on the stack.
+@derive(Copy)
+pub struct Args { pub b: [u64; 7], pub n: u32 }
+
+fn World.eval_fn(mut w: World, f: u32, at: u32, n: u32, sc: u32) needs { Outside } fails { Err } {
+    let base = w.st.len()
+    let a = Args { b: [base; 7], n }
+    for i in 0..n {
+        let k = w.kids[at + i]
+        w.eval(k)?
+        a.b[i + 1] = w.st.len()
+    }
+    let end = w.st.len()
+    w.builtin(f, sc, a)?
+    w.drop_under(base, end)
+}
+
+fn World.eval_call(mut w: World, f: u32, at: u32, n: u32, tail: bool) needs { Outside } fails { Err } {
+    if tail && !w.fns[f].cache {
+        // Evaluate everything before touching the pending call: arguments can make calls of their own.
+        let base = w.st.len()
+        let counts: Vec<u32> = []
+        for i in 0..n {
+            let from = w.st.len()
+            let k = w.kids[at + i]
+            w.eval(k)?
+            counts.push((w.st.len() - from).to_u32())
+        }
+        w.set_tail(f, 0, base, counts)
+        return
+    }
+    let vs0 = w.vs.len()
+    let lb = w.loc.len()
+    for i in 0..n {
+        let base = w.st.len()
+        let k = w.kids[at + i]
+        w.eval(k)?
+        let v = w.to_vars(base)
+        // The arguments of the new frame go above the current one.
+        w.args.push(v)
+    }
+    let k0 = w.args.len() - n.to_u64()
+    for i in k0..w.args.len() {
+        let v = w.args[i]
+        w.loc.push(v)
+    }
+    w.args.truncate(k0)
+    w.invoke(f, 0, lb, vs0)?
+}
+
+fn World.set_tail(mut w: World, f: u32, bound: u32, base: u64, counts: Vec<u32>) {
+    w.tail.f = f
+    w.tail.bound = bound
+    w.tail.items.clear()
+    w.tail.counts.clear()
+    for i in base..w.st.len() {
+        let x = w.st[i]
+        w.tail.items.push(x)
+    }
+    for c in counts { w.tail.counts.push(c) }
+    w.st.truncate(base)
+}
+
+/// Runs a function whose arguments are in `loc` from `lb` and on `vs` from `vs0`.
+pub fn World.invoke(mut w: World, f: u32, bound: u32, lb: u64, vs0: u64) needs { Outside } fails { Err } {
+    if !w.fns[f].cache { return w.invoke_new(f, bound, lb, vs0)? }
+    // It has said that equal arguments give the same result.
+    let n = w.fns[f].arity.to_u64()
+    let args: Vec<Val> = []
+    let h: u64 = 7
+    // Maps, arrays and functions have no identity to look up.
+    let known = true
+    for i in 0..n {
+        let b = w.st.len()
+        w.load(w.loc[lb + i])
+        w.expand(b)?
+        for j in b..w.st.len() {
+            let y: u64 = match w.st[j] {
+                .Node(k) => k.to_u64() + 1,
+                .Map(_) | .Arr(_) | .Fun(_) | .Ns { .. } => { known = false; 5 },
+                x => w.key_hash(x),
+            }
+            h = mix(h ^ y)
+        }
+        h = mix(h ^ (w.st.len() - b))
+        if known { args.push(w.keep(b)) } else {
+            w.st.truncate(b)
+            return w.invoke_new(f, bound, lb, vs0)?
+        }
+    }
+    if w.memo.get_view((f, h)) is .Some(l) {
+        for q in l {
+            let same = true
+            for i in 0..n { if same && !w.same_vals(q.0[i], args[i]) { same = false } }
+            if same {
+                let v = q.1
+                w.loc.truncate(lb)
+                w.vs.truncate(vs0)
+                w.load(v)
+                return
+            }
+        }
+    }
+    let b = w.st.len()
+    w.invoke_new(f, bound, lb, vs0)?
+    let v = w.keep(b)
+    w.memo.push_entry((f, h), (args, v))
+    w.load(v)
+}
+
+/// The same nodes, and atomic values that nothing can tell apart: equal is not enough, as `-0`, a time in another zone
+/// and a name with another prefix are equal to what they are not.
+fn World.same_vals(w: World, a: Val, b: Val) -> bool {
+    if a.n != b.n { return false }
+    for i in 0..a.n {
+        let x = w.val_at(a, i)
+        let y = w.val_at(b, i)
+        let ok = if x is .Node(m) { y is .Node(k) && k == m } else {
+            is_atomic(x) && is_atomic(y) && type_of(x) == type_of(y) && match x {
+                .Dt { tz: a, .. } => y is .Dt { tz: b, .. } && a == b && w.equal_atoms(x, y, 0),
+                .QName { pfx: a, .. } => y is .QName { pfx: b, .. } && a == b && w.equal_atoms(x, y, 0),
+                .Dbl(_) | .Flt(_) => w.both_nan(x, y) || w.equal_atoms(x, y, 0) && w.atom_str(x) == w.atom_str(y),
+                _ => w.equal_atoms(x, y, 0),
+            }
+        }
+        if !ok { return false }
+    }
+    true
+}
+
+/// An error with the place of the instruction that it happened in.
+@inline(never)
+fn World.placed(w: World, e: Err, op: u32) -> Err {
+    if w.marks.get_view(op) is .Some(n) { w.with_place(e, n) } else { e.clone() }
+}
+
+fn World.invoke_new(mut w: World, f: u32, bound: u32, lb: u64, vs0: u64) needs { Outside } fails { Err } {
+    let f = f
+    let bound = bound
+    let fp = w.fp
+    let cx = w.cx
+    let xc = w.xc
+    let tree = w.tree
+    w.depth += 1
+    if w.depth > MAX_DEPTH { fail err("XPDY0130", "calls are nested too deeply") }
+    while true {
+        let slots = w.fns[f].slots.to_u64()
+        while w.loc.len() < lb + slots { w.loc.push(Val {}) }
+        for k in 0..w.fns[f].caps.len() / 2 {
+            let v = w.bound[bound.to_u64() + k].val
+            let to = lb + w.fns[f].caps[k * 2 + 1].to_u64()
+            w.loc[to] = v
+        }
+        w.fp = lb
+        w.cx = Focus {}
+        w.xc = XCx { out: w.xc.out, temp: true }
+        w.tree = false
+        let body = w.fns[f].body
+        w.eval(body)?
+        w.loc.truncate(lb)
+        w.vs.truncate(vs0)
+        if w.tail.f == NONE { break }
+        f = w.tail.f
+        bound = w.tail.bound
+        w.tail.f = NONE
+        let at: u64 = 0
+        for i in 0..w.tail.counts.len() {
+            let n = w.tail.counts[i]
+            let v = Val { at: w.vs.len().to_u32(), n }
+            for j in at..at + n.to_u64() {
+                let x = w.tail.items[j]
+                w.vs.push(x)
+            }
+            at += n.to_u64()
+            w.loc.push(v)
+        }
+    }
+    w.fp = fp
+    w.cx = cx
+    w.xc = xc
+    w.tree = tree
+    w.depth -= 1
+}
+
+fn World.eval_dyn(mut w: World, f: u32, at: u32, n: u32, tail: bool) needs { Outside } fails { Err } {
+    let base = w.st.len()
+    w.eval(f)?
+    if w.st.len() != base + 1 { fail err("XPTY0004", "a call needs one function, not ${w.st.len() - base} items") }
+    let g = w.st[base]
+    w.st.truncate(base)
+    for i in 0..n {
+        if w.kids[at + i] == NONE {
+            let p = w.partial(g, at, n)?
+            w.st.push(p)
+            return
+        }
+    }
+    let vs0 = w.vs.len()
+    let vals: Vec<Val> = []
+    for i in 0..n {
+        let k = w.kids[at + i]
+        let b = w.st.len()
+        w.eval(k)?
+        vals.push(w.to_vars(b))
+    }
+    // A plain function in tail position does not need another frame.
+    if tail && g is .Fun(h) && w.funs[h].kind is .User { f: u, at: bound } && w.funs[h].arity == n {
+        let counts: Vec<u32> = []
+        let params = w.funs[h].params
+        for i in 0..vals.len() {
+            let b = w.st.len()
+            let v = vals[i]
+            w.load(v)
+            w.arg_as(b, params, i)?
+            counts.push((w.st.len() - b).to_u32())
+        }
+        w.set_tail(u, bound, base, counts)
+        w.vs.truncate(vs0)
+        return
+    }
+    w.call_item(g, vals)?
+    w.vs.truncate(vs0)
+}
+
+fn World.arg_as(mut w: World, base: u64, params: u32, i: u64) fails { Err } {
+    if params == NONE { return }
+    let ty = w.kids[params.to_u64() + i]
+    if ty == w.std_items { return }
+    let role = w.sym("argument ${i + 1}")
+    w.convert(base, ty, role)?
+}
+
+/// Makes a function of the open arguments of `g(1, ?)`.
+fn World.partial(mut w: World, g: Item, at: u32, n: u32) -> Item needs { Outside } fails { Err } {
+    let arity: u32 = match g {
+        .Fun(h) => w.funs[h].arity,
+        .Map(_) | .Arr(_) => 1,
+        _ => { fail err("XPTY0004", "${w.show_kind(g)} cannot be called") },
+    }
+    if arity != n { fail err("XPTY0004", "a function with $arity parameters gets $n arguments") }
+    let list: Vec<Bound> = []
+    let open: Vec<u32> = []
+    for i in 0..n {
+        let k = w.kids[at + i]
+        let ty: u32 = if g is .Fun(h) && w.funs[h].params != NONE { w.kids[w.funs[h].params + i] } else { w.std_items }
+        if k == NONE {
+            list.push(Bound { open: true })
+            open.push(ty)
+        } else {
+            let base = w.st.len()
+            w.eval(k)?
+            if g is .Fun(h) { w.arg_as(base, w.funs[h].params, i.to_u64())? }
+            list.push(Bound { val: w.keep(base) })
+        }
+    }
+    let b = w.bound.len().to_u32()
+    for x in list { w.bound.push(x) }
+    let (ps, m) = w.list(open)
+    let (f, ret) = match g {
+        .Fun(h) => (h, w.funs[h].ret),
+        _ => {
+            // A map or array: wrap it so that it can be called later.
+            w.bound.push(Bound { val: w.keep_one(g) })
+            w.funs.push(FunVal { kind: .Partial { f: NONE, at: (w.bound.len() - 1).to_u32(), n: 0 }, arity: 1 })
+            ((w.funs.len() - 1).to_u32(), NONE)
+        },
+    }
+    w.funs.push(FunVal { kind: .Partial { f, at: b, n }, arity: m, params: ps, ret })
+    .Fun((w.funs.len() - 1).to_u32())
+}
+
+/// Calls a function item, map or array. The arguments must be on `vs` or in the heap; the result is pushed.
+pub fn World.call_item(mut w: World, g: Item, vals: Vec<Val>) needs { Outside } fails { Err } {
+    let n = vals.len().to_u32()
+    match g {
+        .Map(m) => {
+            let k = w.key_arg(vals)?
+            let e = w.map_find(m, k)
+            if e != NONE {
+                let v = w.entries[e].val
+                w.load(v)
+            }
+        },
+        .Arr(a) => {
+            let k = w.key_arg(vals)?
+            let v = w.member(a, k)?
+            w.load(v)
+        },
+        .Fun(h) => {
+            let v = w.funs[h]
+            if v.arity != n { fail err("XPTY0004", "a function with ${v.arity} parameters gets $n arguments") }
+            match v.kind {
+                .User { f, at } => {
+                    let vs0 = w.vs.len()
+                    let lb = w.loc.len()
+                    let list: Vec<Val> = []
+                    for i in 0..vals.len() {
+                        let ty = if v.params == NONE { w.std_items } else { w.kids[v.params.to_u64() + i] }
+                        let x = vals[i]
+                        if ty == w.std_items { list.push(x) } else {
+                            let b = w.st.len()
+                            w.load(x)
+                            w.arg_as(b, v.params, i)?
+                            list.push(w.to_vars(b))
+                        }
+                    }
+                    for x in list { w.loc.push(x) }
+                    w.invoke(f, at, lb, vs0)?
+                },
+                .Builtin { f, sc } => {
+                    // There is no current group and so on in a call through a function item.
+                    if f != NONE && is_xslt_fn(w.builtins[f].f) {
+                        let xc = w.xc
+                        w.xc = XCx { temp: true }
+                        w.call_builtin(f, sc, v.params, vals)?
+                        w.xc = xc
+                    } else { w.call_builtin(f, sc, v.params, vals)? }
+                },
+                .InFocus { f, sc, at } => {
+                    let old = w.cx
+                    let old_xc = w.xc
+                    w.cx = w.bound[at].cx
+                    w.xc = w.bound[at].xc
+                    w.call_builtin(f, sc, v.params, vals)?
+                    w.cx = old
+                    w.xc = old_xc
+                },
+                .Coerced(inner) => {
+                    let vs0 = w.vs.len()
+                    let list: Vec<Val> = []
+                    for i in 0..vals.len() {
+                        let b = w.st.len()
+                        let x = vals[i]
+                        w.load(x)
+                        w.arg_as(b, v.params, i)?
+                        list.push(w.to_vars(b))
+                    }
+                    let b = w.st.len()
+                    w.call_item(.Fun(inner), list)?
+                    w.vs.truncate(vs0)
+                    if v.ret != NONE && v.ret != w.std_items {
+                        let role = w.sym("the result of a function")
+                        w.convert(b, v.ret, role)?
+                    }
+                },
+                .Partial { f, at, n: m } => {
+                    if f == NONE {
+                        let x = w.val_at(w.bound[at].val, 0)
+                        let b = w.st.len()
+                        w.call_item(x, vals)?
+                        if v.ret != NONE {
+                            let role = w.sym("the result of a function")
+                            w.convert(b, v.ret, role)?
+                        }
+                        return
+                    }
+                    let list: Vec<Val> = []
+                    let next: u64 = 0
+                    for i in at..at + m {
+                        if w.bound[i].open {
+                            list.push(vals[next])
+                            next += 1
+                        } else {
+                            list.push(w.bound[i].val)
+                        }
+                    }
+                    w.call_item(.Fun(f), list)?
+                },
+                .Random { at, permute } => w.call_random(at, permute, vals),
+                .Cons { t, sc } => {
+                    let b = w.st.len()
+                    let x = vals[0]
+                    w.load(x)
+                    w.atomize(b)?
+                    let k = w.count_from(b)
+                    if k == 0 { return }
+                    if k > 1 { fail err("XPTY0004", "xs:${t.name()}() needs one value, not $k") }
+                    let y = w.st[b]
+                    w.st.truncate(b)
+                    let nsm = w.scs[sc].nsm
+                    w.cast_all(y, t, nsm)?
+                },
+            }
+        },
+        _ => { fail err("XPTY0004", "${w.show_kind(g)} cannot be called") },
+    }
+}
+
+fn World.call_builtin(mut w: World, f: u32, sc: u32, params: u32, vals: Vec<Val>) needs { Outside } fails { Err } {
+    let base = w.st.len()
+    if f == NONE {
+        // concat#n
+        let out = std.bytes.Bytes.new()
+        for v in vals {
+            w.load(v)
+            w.atomize(base)?
+            if w.st.len() > base + 1 { fail err("XPTY0004", "an argument of concat() must be one item") }
+            if w.st.len() > base { out.push_str(w.atom_str(w.st[base])) }
+            w.st.truncate(base)
+        }
+        let r = w.str(out.to_str() ?? "")
+        w.st.push(r)
+        return
+    }
+    let a = Args { b: [base; 7], n: vals.len().to_u32() }
+    for i in 0..vals.len() {
+        let b = w.st.len()
+        let v = vals[i]
+        w.load(v)
+        w.arg_as(b, params, i)?
+        a.b[i + 1] = w.st.len()
+    }
+    let end = w.st.len()
+    w.builtin(f, sc, a)?
+    w.drop_under(base, end)
+}
+
+/// The one atomic value that a map or array is called with.
+fn World.key_arg(mut w: World, vals: Vec<Val>) -> Item fails { Err } {
+    if vals.len() != 1 { fail err("XPTY0004", "a map or array takes one argument") }
+    let b = w.st.len()
+    let v = vals[0]
+    w.load(v)
+    w.atomize(b)?
+    if w.count_from(b) != 1 { fail err("XPTY0004", "the key of a lookup must be one value") }
+    let x = w.st[b]
+    w.st.truncate(b)
+    x
+}
+
+/// Member `k` of an array.
+pub fn World.member(mut w: World, a: u32, k: Item) -> Val fails { Err } {
+    let i: i64 = match k {
+        .Int { v, .. } => v,
+        .Str { t, .. } => {
+            if !(t is .Untyped) { fail err("XPTY0004", "the index of an array is an integer, not a string") }
+            let y = w.cast(k, .Int, 0)?
+            if y is .Int { v, .. } { v } else { 0 }
+        },
+        .BigInt { .. } => 0,
+        _ => { fail err("XPTY0004", "the index of an array is an integer, not ${w.show_kind(k)}") },
+    }
+    let r = w.arrs[a]
+    if i < 1 || i > r.n.to_i64() { fail err("FOAY0001", "there is no member $i in an array of ${r.n}") }
+    w.members[r.at.to_u64() + i.to_u64() - 1]
+}
+
+fn World.eval_lookup(mut w: World, e: u32, key: u32) needs { Outside } fails { Err } {
+    let base = w.st.len()
+    w.eval(e)?
+    let end = w.st.len()
+    for i in base..end {
+        let x = w.st[i]
+        if !(x is .Map(_) | .Arr(_)) { fail err("XPTY0004", "? needs a map or array, not ${w.show_kind(x)}") }
+        if key == NONE {
+            match x {
+                .Map(m) => {
+                    let list = w.map_entries(m)
+                    for k in list {
+                        let v = w.entries[k].val
+                        w.load(v)
+                    }
+                },
+                .Arr(a) => {
+                    let ms = w.arr_members(a)
+                    for v in ms { w.load(v) }
+                },
+                _ => {},
+            }
+            continue
+        }
+        let from = w.st.len()
+        w.eval(key)?
+        w.atomize(from)?
+        w.expand(from)?
+        let mid = w.st.len()
+        for j in from..mid {
+            let k = w.st[j]
+            match x {
+                .Map(m) => {
+                    let f = w.map_find(m, k)
+                    if f != NONE {
+                        let v = w.entries[f].val
+                        w.load(v)
+                    }
+                },
+                .Arr(a) => {
+                    let v = w.member(a, k)?
+                    w.load(v)
+                },
+                _ => {},
+            }
+        }
+        w.drop_under(from, mid)
+    }
+    w.drop_under(base, end)
+}
+
+// ---- Global variables -----------------------------------------------------------------------------------------------
+
+/// The value of a global variable, worked out when it is first needed.
+pub fn World.global(mut w: World, g: u32) -> Val needs { Outside } fails { Err } {
+    match w.globals[g].state {
+        .Done => { return w.globals[g].val },
+        .Busy => { fail err("XTDE0640", "the variable $$${w.eqname(w.globals[g].name)} depends on itself") },
+        .New => {},
+    }
+    if w.globals[g].required { fail err("XTDE0050", "the parameter $$${w.eqname(w.globals[g].name)} has no value") }
+    w.globals[g].state = .Busy
+    let m = w.save()
+    let v = w.global_value(g) catch {
+        e => {
+            w.globals[g].state = .New
+            w.restore(m)
+            fail Err { fatal: true, ..e }
+        },
+    }
+    w.globals[g].state = .Done
+    w.globals[g].val = v
+    v
+}
+
+fn World.global_value(mut w: World, g: u32) -> Val needs { Outside } fails { Err } {
+    let fp = w.fp
+    let cx = w.cx
+    let tree = w.tree
+    let lb = w.loc.len()
+    for _ in 0..w.globals[g].slots { w.loc.push(Val {}) }
+    w.fp = lb
+    w.cx = if w.globals[g].pkg == w.pr.main { w.gcx } else { Focus {} }
+    let xc = w.xc
+    w.xc = XCx { temp: true }
+    w.tree = false
+    let base = w.st.len()
+    let body = w.globals[g].body
+    w.eval(body)?
+    let v = w.keep(base)
+    w.loc.truncate(lb)
+    w.fp = fp
+    w.cx = cx
+    w.xc = xc
+    w.tree = tree
+    v
+}
+
+/// Evaluates an expression with a frame of its own and pushes the result.
+pub fn World.run_expr(mut w: World, e: u32, slots: u32) needs { Outside } fails { Err } {
+    let fp = w.fp
+    let lb = w.loc.len()
+    for _ in 0..slots { w.loc.push(Val {}) }
+    w.fp = lb
+    w.eval(e)?
+    w.loc.truncate(lb)
+    w.fp = fp
+}

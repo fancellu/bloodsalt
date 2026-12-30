@@ -1,0 +1,598 @@
+namespace salt
+
+// JSON: reading it into maps and arrays or into XML, and turning that XML back.
+
+struct JsonOpts {
+    liberal: bool = false
+    /// use-first, use-last, reject or retain.
+    dups: str = "use-first"
+    escape: bool = false
+    fallback: Option<Item> = .None
+}
+
+struct Json { b: Vec<u8>, i: u64 = 0, depth: u32 = 0, opts: JsonOpts }
+
+fn js_err(j: Json, msg: str) -> Err { err("FOJS0001", "invalid JSON: $msg at character ${j.i + 1}") }
+
+fn Json.ws(mut j: Json) { while j.i < j.b.len() && is_ws(j.b[j.i]) { j.i += 1 } }
+fn Json.peek(j: Json) -> u8 { if j.i < j.b.len() { j.b[j.i] } else { 0 } }
+
+/// Reads the options of `parse-json` and `json-to-xml`.
+fn World.json_opts(mut w: World, a: Args, to_xml: bool) -> JsonOpts fails { Err } {
+    let o = JsonOpts {}
+    if a.n < 2 { return o }
+    let m = w.arg_map(a, 1)
+    if w.option(m, "liberal") is .Some(v) { o.liberal = w.bool_option(v, "liberal")? }
+    if w.option(m, "escape") is .Some(v) { o.escape = w.bool_option(v, "escape")? }
+    if to_xml && w.option(m, "validate") is .Some(v) {
+        if w.bool_option(v, "validate")? { fail err("FOJS0004", "this processor cannot validate") }
+    }
+    if w.option(m, "duplicates") is .Some(v) {
+        if v.n != 1 || !(w.val_at(v, 0) is .Str { .. }) { fail err("XPTY0004", "the option duplicates must be a string") }
+        o.dups = w.atom_str(w.val_at(v, 0))
+        let ok = o.dups == "reject" || o.dups == "use-first" || !to_xml && o.dups == "use-last" || to_xml && o.dups == "retain"
+        if !ok { fail err("FOJS0005", "unknown value ${o.dups} for the option duplicates") }
+    }
+    if w.option(m, "fallback") is .Some(v) {
+        if v.n != 1 || !(w.val_at(v, 0) is .Fun(_)) { fail err("XPTY0004", "the option fallback must be a function") }
+        if o.escape { fail err("FOJS0005", "the options escape and fallback cannot be combined") }
+        let ty = w.fun_type(["s"], "s")
+        let t = w.sty(ty, .One)
+        let role = w.sym("the option fallback")
+        let b = w.st.len()
+        w.load(v)
+        w.convert(b, t, role)?
+        o.fallback = .Some(w.st[b])
+        w.st.truncate(b)
+    }
+    o
+}
+
+fn World.bool_option(w: World, v: Val, name: str) -> bool fails { Err } {
+    if v.n == 1 && w.val_at(v, 0) is .Bool(b) { return b }
+    fail err("XPTY0004", "the option $name must be a boolean")
+}
+
+/// Reads four hex digits.
+fn Json.hex4(mut j: Json) -> u32 fails { Err } {
+    let v: u32 = 0
+    for _ in 0u64..4 {
+        let c = j.peek()
+        if !std.text.is_ascii_hexdigit(c) { fail js_err(j, "a bad \\u escape") }
+        let d: u8 = if std.text.is_ascii_digit(c) { c - '0' } else { std.text.ascii_lower(c) - 'a' + 10 }
+        v = v << 4 | d.to_u32()
+        j.i += 1
+    }
+    v
+}
+
+fn json_u(c: u32) -> str {
+    let s = std.text.fmt_hex_u64_upper(c.to_u64(), 4)
+    "\\u$s"
+}
+
+/// Reads a string after its opening quote. With `escape`, special characters stay as escapes. The second answer says
+/// whether there are any.
+fn World.json_string(mut w: World, mut j: Json) -> (str, bool) needs { Outside } fails { Err } {
+    let out = std.bytes.Bytes.new()
+    let special = false
+    while true {
+        if j.i >= j.b.len() { fail js_err(j, "a string has no end") }
+        let c = j.b[j.i]
+        if c == '"' {
+            j.i += 1
+            break
+        }
+        if c < 32 { fail js_err(j, "a control character in a string") }
+        if c != '\\' {
+            out.push_byte(c)
+            j.i += 1
+            continue
+        }
+        j.i += 1
+        let e = j.peek()
+        j.i += 1
+        let u: u32 = match e {
+            '"' => 34,
+            '\\' => 92,
+            '/' => 47,
+            'b' => 8,
+            'f' => 12,
+            'n' => 10,
+            'r' => 13,
+            't' => 9,
+            'u' => j.hex4()?,
+            _ => { fail js_err(j, "a bad escape") },
+        }
+        let written: str = ""
+        if e == 'u' { written = json_u(u) }
+        if u >= 0xD800 && u < 0xDC00 && j.peek() == '\\' && j.i + 1 < j.b.len() && j.b[j.i + 1] == 'u' {
+            let back = j.i
+            j.i += 2
+            let v = j.hex4()?
+            if v >= 0xDC00 && v < 0xE000 { u = 0x10000 + ((u - 0xD800) << 10) + (v - 0xDC00) } else { j.i = back }
+        }
+        if j.opts.escape {
+            // Keep what XML cannot hold, and the backslash itself.
+            let t: str = match u {
+                92 => "\\\\",
+                8 => "\\b",
+                12 => "\\f",
+                10 => "\\n",
+                13 => "\\r",
+                9 => "\\t",
+                _ => if is_xml_char(u) { "" } else { json_u(u) },
+            }
+            if t != "" {
+                out.push_str(t)
+                special = true
+            } else {
+                push_char(mut out, u)
+            }
+            continue
+        }
+        if is_xml_char(u) {
+            push_char(mut out, u)
+        } else if j.opts.fallback is .Some(f) {
+            let s = if written != "" { written } else if u == 8 { "\\b" } else { "\\f" }
+            let x = w.str(s)
+            let k = w.st.len()
+            w.call1(f, x)?
+            out.push_str(w.atom_str(w.st[k]))
+            w.st.truncate(k)
+        } else {
+            push_char(mut out, 0xFFFD)
+        }
+    }
+    (out.to_str() ?? "", special)
+}
+
+fn Json.number(mut j: Json) -> str fails { Err } {
+    let from = j.i
+    if j.peek() == '-' { j.i += 1 }
+    if j.peek() == '0' {
+        j.i += 1
+        if std.text.is_ascii_digit(j.peek()) && !j.opts.liberal { fail js_err(j, "a number with a leading zero") }
+    }
+    while std.text.is_ascii_digit(j.peek()) { j.i += 1 }
+    if j.i == from || j.b[j.i - 1] == '-' { fail js_err(j, "a malformed number") }
+    if j.peek() == '.' {
+        j.i += 1
+        if !std.text.is_ascii_digit(j.peek()) { fail js_err(j, "a malformed number") }
+        while std.text.is_ascii_digit(j.peek()) { j.i += 1 }
+    }
+    if j.peek() == 'e' || j.peek() == 'E' {
+        j.i += 1
+        if j.peek() == '+' || j.peek() == '-' { j.i += 1 }
+        if !std.text.is_ascii_digit(j.peek()) { fail js_err(j, "a malformed number") }
+        while std.text.is_ascii_digit(j.peek()) { j.i += 1 }
+    }
+    std.text.from_utf8_slice(j.b.view_of()[from..j.i]) ?? ""
+}
+
+fn Json.word(mut j: Json, s: str) -> bool {
+    let p: [u8] = s
+    if j.i + p.len() > j.b.len() { return false }
+    for i in 0..p.len() {
+        if j.b[j.i + i] != p[i] { return false }
+    }
+    j.i += p.len()
+    true
+}
+
+/// Reads one value and pushes it; `null` pushes nothing.
+fn World.json_value(mut w: World, mut j: Json) needs { Outside } fails { Err } {
+    j.ws()
+    j.depth += 1
+    if j.depth > 2000 { fail js_err(j, "nested too deeply") }
+    let c = j.peek()
+    if c == '{' {
+        j.i += 1
+        let m = w.new_map()
+        let fresh = w.fresh()
+        j.ws()
+        if j.peek() == '}' { j.i += 1 } else {
+            while true {
+                j.ws()
+                if j.peek() != '"' { fail js_err(j, "a key must be a string") }
+                j.i += 1
+                let (k, _) = w.json_string(mut j)?
+                let key = w.str(k)
+                j.ws()
+                if j.peek() != ':' { fail js_err(j, "a : is missing") }
+                j.i += 1
+                let b = w.st.len()
+                w.json_value(mut j)?
+                let v = w.keep(b)
+                let old = w.map_find(m, key)
+                if old != NONE && j.opts.dups == "reject" { fail err("FOJS0003", "the key ${show_short(k)} appears twice") }
+                if old == NONE || j.opts.dups == "use-last" { let _ = w.map_set(m, key, v, fresh) }
+                j.ws()
+                if j.peek() == ',' {
+                    j.i += 1
+                    j.ws()
+                    if j.opts.liberal && j.peek() == '}' {
+                        j.i += 1
+                        break
+                    }
+                    continue
+                }
+                if j.peek() != '}' { fail js_err(j, "a } is missing") }
+                j.i += 1
+                break
+            }
+        }
+        w.push(.Map(m))
+    } else if c == '[' {
+        j.i += 1
+        let ms: Vec<Val> = []
+        j.ws()
+        if j.peek() == ']' { j.i += 1 } else {
+            while true {
+                let b = w.st.len()
+                w.json_value(mut j)?
+                ms.push(w.keep(b))
+                j.ws()
+                if j.peek() == ',' {
+                    j.i += 1
+                    j.ws()
+                    if j.opts.liberal && j.peek() == ']' {
+                        j.i += 1
+                        break
+                    }
+                    continue
+                }
+                if j.peek() != ']' { fail js_err(j, "a ] is missing") }
+                j.i += 1
+                break
+            }
+        }
+        let a = w.mk_arr(ms)
+        w.push(a)
+    } else if c == '"' {
+        j.i += 1
+        let (s, _) = w.json_string(mut j)?
+        w.push_str(s)
+    } else if j.word("true") {
+        w.push_bool(true)
+    } else if j.word("false") {
+        w.push_bool(false)
+    } else if !j.word("null") {
+        let s = j.number()?
+        w.push(.Dbl(std.num.parse_f64(s) ?? 0.0))
+    }
+    j.depth -= 1
+}
+
+fn json_start(s: str, move opts: JsonOpts) -> Json {
+    let text: str = if s.starts_with("\u{FEFF}") { s[3..].clone() } else { s.clone() }
+    Json { b: std.bytes.of_str(text), opts }
+}
+
+pub fn World.parse_json(mut w: World, s: str, move opts: JsonOpts) needs { Outside } fails { Err } {
+    let j = json_start(s, move opts)
+    w.json_value(mut j)?
+    j.ws()
+    if j.i < j.b.len() { fail js_err(j, "something after the value") }
+}
+
+// ---- JSON as XML ----------------------------------------------------------------------------------------------------
+
+/// The names of the elements and attributes of this vocabulary.
+@derive(Copy)
+struct JNames { map: u32, array: u32, string: u32, number: u32, boolean: u32, null: u32, key: u32, esc: u32, esc_key: u32, nsm: u32 }
+
+fn World.jnames(mut w: World) -> JNames {
+    let u = w.sym(NS_FN)
+    JNames {
+        map: w.name_of(NS_FN, "map")
+        array: w.name_of(NS_FN, "array")
+        string: w.name_of(NS_FN, "string")
+        number: w.name_of(NS_FN, "number")
+        boolean: w.name_of(NS_FN, "boolean")
+        null: w.name_of(NS_FN, "null")
+        key: w.name_of("", "key")
+        esc: w.name_of("", "escaped")
+        esc_key: w.name_of("", "escaped-key")
+        nsm: w.ns_with(0, 0, u)
+    }
+}
+
+fn World.attr_str(mut w: World, name: u32, s: str) {
+    let at = w.text.len()
+    w.text.push(s)
+    w.add_attr(name, 0, at, s.len().to_u32(), 0)
+}
+
+fn World.json_elem(mut w: World, mut j: Json, n: JNames, key: Option<(str, bool)>) needs { Outside } fails { Err } {
+    j.ws()
+    j.depth += 1
+    if j.depth > 2000 { fail js_err(j, "nested too deeply") }
+    let c = j.peek()
+    let name = if c == '{' { n.map } else if c == '[' { n.array } else if c == '"' { n.string } else if c == 't' || c == 'f' { n.boolean } else if c == 'n' { n.null } else { n.number }
+    w.start_elem(name, 0, n.nsm, true)
+    if key is .Some(k) {
+        w.attr_str(n.key, k.0)
+        if k.1 { w.attr_str(n.esc_key, "true") }
+    }
+    if c == '{' {
+        j.i += 1
+        let seen: Set<str> = Set.new()
+        j.ws()
+        if j.peek() == '}' { j.i += 1 } else {
+            while true {
+                j.ws()
+                if j.peek() != '"' { fail js_err(j, "a key must be a string") }
+                j.i += 1
+                let (k, special) = w.json_string(mut j)?
+                j.ws()
+                if j.peek() != ':' { fail js_err(j, "a : is missing") }
+                j.i += 1
+                let dup = !seen.insert(k.clone())
+                if dup && j.opts.dups == "reject" { fail err("FOJS0003", "the key ${show_short(k)} appears twice") }
+                if dup && j.opts.dups == "use-first" {
+                    // Read it, and throw it away.
+                    let base = w.sym("")
+                    w.begin(base)
+                    w.json_elem(mut j, n, .None)?
+                    w.bs.truncate(w.bs.len() - 1)
+                } else {
+                    w.json_elem(mut j, n, .Some((k, special)))?
+                }
+                j.ws()
+                if j.peek() == ',' {
+                    j.i += 1
+                    j.ws()
+                    if j.opts.liberal && j.peek() == '}' {
+                        j.i += 1
+                        break
+                    }
+                    continue
+                }
+                if j.peek() != '}' { fail js_err(j, "a } is missing") }
+                j.i += 1
+                break
+            }
+        }
+    } else if c == '[' {
+        j.i += 1
+        j.ws()
+        if j.peek() == ']' { j.i += 1 } else {
+            while true {
+                w.json_elem(mut j, n, .None)?
+                j.ws()
+                if j.peek() == ',' {
+                    j.i += 1
+                    j.ws()
+                    if j.opts.liberal && j.peek() == ']' {
+                        j.i += 1
+                        break
+                    }
+                    continue
+                }
+                if j.peek() != ']' { fail js_err(j, "a ] is missing") }
+                j.i += 1
+                break
+            }
+        }
+    } else if c == '"' {
+        j.i += 1
+        let (s, special) = w.json_string(mut j)?
+        if special { w.attr_str(n.esc, "true") }
+        w.write_text(s)
+    } else if j.word("true") {
+        w.write_text("true")
+    } else if j.word("false") {
+        w.write_text("false")
+    } else if !j.word("null") {
+        let s = j.number()?
+        w.write_text(s)
+    }
+    w.end_node()
+    j.depth -= 1
+}
+
+pub fn World.json_to_xml(mut w: World, s: str, move opts: JsonOpts, base: str) -> u32 needs { Outside } fails { Err } {
+    let j = json_start(s, move opts)
+    let n = w.jnames()
+    let h = w.bs.len()
+    errdefer w.abandon(h)
+    let b = w.sym(base)
+    w.begin(b)
+    w.start_doc(NONE)
+    w.json_elem(mut j, n, .None)?
+    j.ws()
+    if j.i < j.b.len() { fail js_err(j, "something after the value") }
+    w.end_node()
+    w.finish()
+}
+
+fn xj_err(msg: str) -> Err { err("FOJS0006", "this is not JSON as XML: $msg") }
+
+/// A string with the escapes that JSON needs. `escaped` says it has some already.
+pub fn json_escape(s: str, escaped: bool) -> str fails { Err } {
+    let out = std.bytes.Bytes.new()
+    let b: [u8] = s
+    let i: u64 = 0
+    while i < b.len() {
+        let (c, next) = step_char(b, i)
+        if c == '\\' && escaped {
+            // An escape must be a good one, and stays.
+            let e: u8 = if i + 1 < b.len() { b[i + 1] } else { 0 }
+            if e == 'u' {
+                for k in 2u64..6 {
+                    if i + k >= b.len() || !std.text.is_ascii_hexdigit(b[i + k]) { fail err("FOJS0007", "a bad escape in ${show_short(s)}") }
+                }
+                out.push_str(s[i..i + 6])
+                i += 6
+                continue
+            }
+            if !(e == '"' || e == '\\' || e == '/' || e == 'b' || e == 'f' || e == 'n' || e == 'r' || e == 't') {
+                fail err("FOJS0007", "a bad escape in ${show_short(s)}")
+            }
+            out.push_str(s[i..i + 2])
+            i += 2
+            continue
+        }
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '/' => out.push_str("\\/"),
+            8 => out.push_str("\\b"),
+            12 => out.push_str("\\f"),
+            10 => out.push_str("\\n"),
+            13 => out.push_str("\\r"),
+            9 => out.push_str("\\t"),
+            _ => { if c < 32 || c >= 127 && c < 160 { out.push_str(json_u(c)) } else { push_char(mut out, c) } },
+        }
+        i = next
+    }
+    out.to_str() ?? ""
+}
+
+fn World.attr_of(w: World, n: u32, name: u32) -> Option<u32> {
+    let x = w.nodes[n]
+    let i = n + 1
+    while i < x.end && w.nodes[i].kind is .Attr {
+        if w.nodes[i].name == name { return .Some(i) }
+        i += 1
+    }
+    .None
+}
+
+/// Is an `escaped` attribute true?
+fn World.xj_flag(w: World, n: u32, name: u32) -> bool fails { Err } {
+    let .Some(i) = w.attr_of(n, name) else { return false }
+    match trim_ws(w.view(w.nodes[i].at, w.nodes[i].n)) {
+        "true" | "1" => true,
+        "false" | "0" => false,
+        _ => { fail xj_err("a bad value for ${w.local(name)}") },
+    }
+}
+
+fn World.xml_to_json_at(mut w: World, n: u32, j: JNames, mut out: std.bytes.Bytes, indent: bool, depth: u64, in_map: bool) fails { Err } {
+    let x = w.nodes[n]
+    if !(x.kind is .Elem) { fail xj_err("text in the wrong place") }
+    let i = n + 1
+    while i < x.end && w.nodes[i].kind is .Attr {
+        let a = w.nodes[i].name
+        let ok = (a == j.key || a == j.esc_key) && in_map || a == j.esc && x.name == j.string || w.names[a].ns != 0 && w.uri(a) != NS_FN
+        if !ok && !((a == j.key || a == j.esc_key) && depth == 0) { fail xj_err("the attribute ${w.local(a)} on ${w.local(x.name)}") }
+        i += 1
+    }
+    if x.name == j.map || x.name == j.array {
+        let map = x.name == j.map
+        out.push_str(if map { "{" } else { "[" })
+        let first = true
+        let seen: Set<str> = Set.new()
+        while i < x.end {
+            let y = w.nodes[i]
+            if y.kind is .Comment | .Pi {
+                i = y.end
+                continue
+            }
+            if y.kind is .Text {
+                if !all_ws(w.view(y.at, y.n)) { fail xj_err("text in a ${w.local(x.name)}") }
+                i = y.end
+                continue
+            }
+            if !first { out.push_str(",") }
+            first = false
+            if indent { json_newline(mut out, depth + 1) }
+            if map {
+                let k = w.attr_of(i, j.key) ?? { fail xj_err("an entry has no key") }
+                let s: str = w.view(w.nodes[k].at, w.nodes[k].n).to_owned()
+                let e = json_escape(s, w.xj_flag(i, j.esc_key)?)?
+                if !seen.insert(json_plain(e)) { fail xj_err("the key ${show_short(s)} appears twice") }
+                out.push_str("\"$e\":")
+                if indent { out.push_str(" ") }
+            }
+            w.xml_to_json_at(i, j, mut out, indent, depth + 1, map)?
+            i = y.end
+        }
+        if indent && !first { json_newline(mut out, depth) }
+        out.push_str(if map { "}" } else { "]" })
+        return
+    }
+    let text = std.bytes.Bytes.new()
+    while i < x.end {
+        let y = w.nodes[i]
+        if y.kind is .Elem { fail xj_err("an element in a ${w.local(x.name)}") }
+        if y.kind is .Text { text.push_str(w.view(y.at, y.n)) }
+        i = y.end
+    }
+    let s = text.to_str() ?? ""
+    if x.name == j.string {
+        let e = json_escape(s, w.xj_flag(n, j.esc)?)?
+        out.push_str("\"$e\"")
+    } else if x.name == j.number {
+        let t = trim_ws(s)
+        let d = parse_dbl(t) ?? { fail xj_err("${show_short(s)} is not a number") }
+        if d.is_nan() || d.is_infinite() { fail xj_err("${show_short(s)} is not a number in JSON") }
+        out.push_str(json_number(d))
+    } else if x.name == j.boolean {
+        match trim_ws(s) {
+            "true" | "1" => out.push_str("true"),
+            "false" | "0" => out.push_str("false"),
+            _ => { fail xj_err("${show_short(s)} is not a boolean") },
+        }
+    } else if x.name == j.null {
+        if s != "" { fail xj_err("a null with content") }
+        out.push_str("null")
+    } else {
+        fail xj_err("the element ${w.eqname(x.name)}")
+    }
+}
+
+/// The text that a string with escapes stands for.
+fn json_plain(s: str) -> str {
+    if !s.contains("\\") { return s.clone() }
+    let j = Json { b: std.bytes.of_str("$s\""), opts: JsonOpts {} }
+    let out = std.bytes.Bytes.new()
+    while j.i < j.b.len() && j.b[j.i] != '"' {
+        let c = j.b[j.i]
+        j.i += 1
+        if c != '\\' {
+            out.push_byte(c)
+            continue
+        }
+        let e = j.peek()
+        j.i += 1
+        let u: u32 = match e { 'b' => 8, 'f' => 12, 'n' => 10, 'r' => 13, 't' => 9, 'u' => j.hex4() ?? 0, _ => e.to_u32() }
+        push_char(mut out, if u >= 0xD800 && u < 0xE000 { 0xFFFD } else { u })
+    }
+    out.to_str() ?? ""
+}
+
+fn json_newline(mut out: std.bytes.Bytes, depth: u64) {
+    out.push_str("\n")
+    for _ in 0..depth { out.push_str("  ") }
+}
+
+/// A double as JSON writes it.
+pub fn json_number(d: f64) -> str {
+    fmt_dbl(d)
+}
+
+pub fn World.xml_to_json(mut w: World, n: u32, indent: bool) -> str fails { Err } {
+    let j = w.jnames()
+    let out = std.bytes.Bytes.new()
+    let n = n
+    if w.nodes[n].kind is .Doc {
+        let root = NONE
+        let i = w.first_child(n)
+        while i != NONE {
+            if w.nodes[i].kind is .Elem {
+                if root != NONE { fail xj_err("two root elements") }
+                root = i
+            }
+            i = w.next_sibling(i)
+        }
+        if root == NONE { fail xj_err("no root element") }
+        n = root
+    }
+    if !(w.nodes[n].kind is .Elem) { fail xj_err("not an element") }
+    let keyed = w.nodes[n].parent != NONE && w.nodes[w.nodes[n].parent].name == j.map
+    w.xml_to_json_at(n, j, mut out, indent, 0, keyed)?
+    out.to_str() ?? ""
+}

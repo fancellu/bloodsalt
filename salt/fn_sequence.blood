@@ -1,0 +1,315 @@
+namespace salt
+
+// Functions on sequences, and aggregates.
+
+fn World.fn_sequence(mut w: World, g: Builtin, sc: u32, a: Args) fails { Err } {
+    let from = a.b[0]
+    let n = w.count_arg(a, 0)
+    match g.f {
+        .Head => { if n > 0 { let x = w.nth_from_arg(a, 0); w.push(x) } },
+        .Tail => w.push_part(a, 1, n),
+        .Unordered => w.push_arg(a, 0),
+        .Reverse => {
+            let b = w.st.len()
+            w.push_arg(a, 0)
+            w.expand(b)?
+            let i = b
+            let j = w.st.len()
+            while i + 1 < j {
+                j -= 1
+                let x = w.st[i]
+                w.st[i] = w.st[j]
+                w.st[j] = x
+                i += 1
+            }
+        },
+        .Remove => {
+            let k = w.arg_int(a, 1)
+            if k < 1 || k.to_u64() > n {
+                w.push_arg(a, 0)
+            } else {
+                let b = w.st.len()
+                w.push_part(a, 0, k.to_u64() - 1)
+                w.expand(b)?
+                let c = w.st.len()
+                w.push_part(a, k.to_u64(), n)
+                w.expand(c)?
+            }
+        },
+        .InsertBefore => {
+            let k = std.num.clamp(w.arg_int(a, 1), 1, n.to_i64() + 1).to_u64() - 1
+            let b = w.st.len()
+            w.push_part(a, 0, k)
+            w.expand(b)?
+            let c = w.st.len()
+            w.push_arg(a, 2)
+            w.expand(c)?
+            let d = w.st.len()
+            w.push_part(a, k, n)
+            w.expand(d)?
+        },
+        .Subsequence => {
+            // Positions p with round(start) <= p < round(start) + round(length).
+            let s = round_half_up(w.arg_dbl(a, 1))
+            let e = if a.n > 2 { s + round_half_up(w.arg_dbl(a, 2)) } else { std.f64.INFINITY }
+            if s.is_nan() || e.is_nan() { return }
+            let lo: u64 = if s <= 1.0 { 0 } else if s > n.to_f64() { n } else { s.to_u64() - 1 }
+            let hi: u64 = if e > n.to_f64() { n } else if e <= 1.0 { 0 } else { e.to_u64() - 1 }
+            if lo < hi { w.push_part(a, lo, hi) }
+        },
+        .IndexOf => {
+            let coll = w.arg_coll(a, 2, sc)?
+            let y = w.typed(w.arg(a, 1) ?? .Bool(false))
+            for i in 0..n {
+                let x = w.typed(w.nth_from_arg(a, i))
+                if w.equal_atoms(x, y, coll) { w.push_int(i.to_i64() + 1) }
+            }
+        },
+        .DistinctValues => {
+            let coll = w.arg_coll(a, 1, sc)?
+            if a.len(0) == 1 {
+                w.push_arg(a, 0)
+                return
+            }
+            // By hash for the codepoint collation, by collation key otherwise.
+            let seen: Map<u64, Vec<Item>> = Map.new()
+            for i in 0..n {
+                let x = w.nth_from_arg(a, i)
+                let h: u64 = if coll != 0 && x is .Str { at, n: m, .. } {
+                    let key = coll_key(w.colls[coll - 1], w.view(at, m))
+                    let h: u64 = 17
+                    for k in key { h = h.wrapping_mul(1_099_511_628_211) ^ k.to_u64() }
+                    h
+                } else { w.key_hash(x) }
+                let dup = false
+                if seen.get_view(h) is .Some(list) {
+                    for y in list {
+                        if w.equal_atoms(w.typed(x), w.typed(y), coll) || w.both_nan(x, y) { dup = true }
+                    }
+                }
+                if !dup {
+                    seen.push_entry(h, x)
+                    w.push(x)
+                }
+            }
+        },
+        .DeepEqual => {
+            let coll = w.arg_coll(a, 2, sc)?
+            let m = w.count_arg(a, 1)
+            let same = n == m
+            for i in 0..n {
+                if !same { break }
+                let x = w.nth_from_arg(a, i)
+                let y = w.nth_of_arg(a, 1, i)
+                same = w.deep_equal(x, y, coll)?
+            }
+            w.push_bool(same)
+        },
+        .Sum | .Avg => {
+            if n == 0 {
+                if g.f == .Sum { if a.n > 1 { w.push_arg(a, 1) } else { w.push_int(0) } }
+                return
+            }
+            if w.st[from] is .Range { a: lo, b: hi } {
+                let s = std.bigint.BigInt.add(std.bigint.BigInt.from_i64(lo), std.bigint.BigInt.from_i64(hi))
+                let t = w.mk_int(std.bigint.BigInt.mul(s, std.bigint.BigInt.from_u64(n)))
+                let half = w.arith(.Idiv, t, int(2), false)?
+                let r = if g.f == .Sum { half } else { w.arith(.Div, half, int(n.to_i64()), false)? }
+                w.push(r)
+                return
+            }
+            let acc = w.summand(w.st[from])?
+            let dur = acc is .Dur { .. }
+            for i in from + 1..from + n {
+                let x = w.summand(w.st[i])?
+                if (x is .Dur { .. }) != dur || dur && type_of(x) != type_of(acc) {
+                    fail err("FORG0006", "values of different types cannot be added up")
+                }
+                acc = w.arith(.Add, acc, x, false)?
+            }
+            let r = if g.f == .Sum { acc } else { w.arith(.Div, acc, int(n.to_i64()), false)? }
+            w.push(r)
+        },
+        .MaxFn | .MinFn => {
+            let coll = w.arg_coll(a, 1, sc)?
+            if n == 0 { return }
+            let max = g.f == .MaxFn
+            if w.st[from] is .Range { a: lo, b: hi } {
+                w.push_int(if max { hi } else { lo })
+                return
+            }
+            let vals: Vec<Item> = []
+            let kind: NumKind = .Int
+            let nan = false
+            for i in from..from + n {
+                let x = w.st[i]
+                let y = if type_of(x) is .Untyped { w.cast(x, .Dbl, 0)? } else { x }
+                match num_kind(y) {
+                    .Dbl => { kind = .Dbl },
+                    .Flt => { if kind != .Dbl { kind = .Flt } },
+                    .Dec => { if kind == .Int { kind = .Dec } },
+                    _ => {},
+                }
+                if num_kind(y) is .Dbl | .Flt && w.to_dbl(y).is_nan() { nan = true }
+                vals.push(y)
+            }
+            let best = vals[0]
+            if !(num_kind(best) != .Not || best is .Str { .. } | .Bool(_) | .Dur { .. } | .Bin { .. } || best is .Dt { t, .. } && t.prim() is .DateTime | .Date | .Time)
+                || type_of(best) is .Dur {
+                fail err("FORG0006", "${w.show_kind(best)} has no order")
+            }
+            for i in 1..vals.len() {
+                let y = vals[i]
+                if (num_kind(y) == .Not) != (num_kind(best) == .Not) { fail err("FORG0006", "cannot compare ${w.show_kind(best)} with ${w.show_kind(y)}") }
+                let o = w.atom_cmp(y, best, coll, false) catch { Err { .. } => { fail err("FORG0006", "cannot compare ${w.show_kind(best)} with ${w.show_kind(y)}") } }
+                if o is .Some(.Greater) && max || o is .Some(.Less) && !max { best = y }
+            }
+            let r: Item = if num_kind(best) == .Not {
+                // A URI among strings counts as a string.
+                if best is .Str { t, n: m, at } && t is .Uri {
+                    let all = true
+                    for v in vals { if !(type_of(v) is .Uri) { all = false } }
+                    if all { best } else { .Str { t: .Str, n: m, at } }
+                } else { best }
+            } else {
+                match kind {
+                    .Dbl => .Dbl(if nan { std.f64.NAN } else { w.to_dbl(best) }),
+                    .Flt => .Flt(if nan { std.f64.NAN.to_f32() } else { w.to_flt(best) }),
+                    _ => best,
+                }
+            }
+            w.push(r)
+        },
+        _ => {},
+    }
+}
+
+pub fn round_half_up(d: f64) -> f64 {
+    if d.is_nan() || d.is_infinite() || d.abs() > 4_503_599_627_370_496.0 { return d }
+    (d + 0.5).floor()
+}
+
+fn World.nth_of_arg(w: World, a: Args, k: u64, i: u64) -> Item {
+    if w.st[a.b[k]] is .Range { a: x, .. } { int(x + i.to_i64()) } else { w.st[a.b[k] + i] }
+}
+
+fn World.nth_from_arg(w: World, a: Args, i: u64) -> Item { w.nth_of_arg(a, 0, i) }
+
+/// Pushes items `lo..hi` of the first argument.
+fn World.push_part(mut w: World, a: Args, lo: u64, hi: u64) {
+    if lo >= hi { return }
+    if w.st[a.b[0]] is .Range { a: x, .. } {
+        let p = x + lo.to_i64()
+        let q = x + (hi - 1).to_i64()
+        if hi - lo > 100_000 { w.push(.Range { a: p, b: q }) } else { w.push_ints(p, q) }
+        return
+    }
+    for i in lo..hi {
+        let x = w.st[a.b[0] + i]
+        w.st.push(x)
+    }
+}
+
+fn World.both_nan(w: World, a: Item, b: Item) -> bool {
+    num_kind(a) is .Dbl | .Flt && num_kind(b) is .Dbl | .Flt && w.to_dbl(a).is_nan() && w.to_dbl(b).is_nan()
+}
+
+/// `eq`, where values of different types are different and not an error.
+pub fn World.equal_atoms(w: World, a: Item, b: Item, coll: u32) -> bool {
+    (try w.atom_cmp(a, b, coll, true)).ok() is .Some(.Some(.Equal))
+}
+
+fn World.summand(mut w: World, x: Item) -> Item fails { Err } {
+    if type_of(x) is .Untyped { return w.cast(x, .Dbl, 0)? }
+    if num_kind(x) != .Not { return x }
+    if x is .Dur { t, .. } && !(t is .Dur) { return x }
+    fail err("FORG0006", "${w.show_kind(x)} cannot be added up")
+}
+
+/// `fn:deep-equal` for two items.
+pub fn World.deep_equal(mut w: World, a: Item, b: Item, coll: u32) -> bool fails { Err } {
+    if a is .Fun(_) || b is .Fun(_) { fail err("FOTY0015", "deep-equal() cannot compare functions") }
+    if is_atomic(a) && is_atomic(b) { return w.equal_atoms(w.typed(a), w.typed(b), coll) || w.both_nan(a, b) }
+    if a is .Map(m) && b is .Map(k) {
+        if w.maps[m].n != w.maps[k].n { return false }
+        let list = w.map_entries(m)
+        for i in list {
+            let e = w.entries[i]
+            let j = w.map_find(k, e.key)
+            if j == NONE { return false }
+            let v = w.entries[j].val
+            if !w.deep_equal_vals(e.val, v, coll)? { return false }
+        }
+        return true
+    }
+    if a is .Arr(p) && b is .Arr(q) {
+        let x = w.arr_members(p)
+        let y = w.arr_members(q)
+        if x.len() != y.len() { return false }
+        for i in 0..x.len() {
+            if !w.deep_equal_vals(x[i], y[i], coll)? { return false }
+        }
+        return true
+    }
+    if a is .Node(p) && b is .Node(q) { return w.deep_equal_nodes(p, q, coll) }
+    if a is .Ns { pfx: p, uri: u, .. } && b is .Ns { pfx: q, uri: v, .. } { return p == q && u == v }
+    false
+}
+
+fn World.deep_equal_vals(mut w: World, a: Val, b: Val, coll: u32) -> bool fails { Err } {
+    if a.n != b.n { return false }
+    for i in 0..a.n {
+        let x = w.val_at(a, i)
+        let y = w.val_at(b, i)
+        if !w.deep_equal(x, y, coll)? { return false }
+    }
+    true
+}
+
+fn World.same_text(w: World, a: Node, b: Node, coll: u32) -> bool { w.coll_cmp(coll, w.view(a.at, a.n), w.view(b.at, b.n)) is .Equal }
+
+/// The next child that matters: comments and processing instructions do not.
+fn World.next_content(w: World, i: u32, end: u32) -> u32 {
+    let i = i
+    while i < end {
+        if !(w.nodes[i].kind is .Comment | .Pi | .Attr) { return i }
+        i = w.nodes[i].end
+    }
+    end
+}
+
+pub fn World.deep_equal_nodes(w: World, a: u32, b: u32, coll: u32) -> bool {
+    let x = w.nodes[a]
+    let y = w.nodes[b]
+    if x.kind != y.kind || x.name != y.name { return false }
+    if !(x.kind is .Elem | .Doc) { return w.same_text(x, y, coll) }
+    // Attributes in any order.
+    let na: u64 = 0
+    let nb: u64 = 0
+    let i = a + 1
+    while i < x.end && w.nodes[i].kind is .Attr {
+        na += 1
+        let found = false
+        let j = b + 1
+        while j < y.end && w.nodes[j].kind is .Attr {
+            if w.nodes[j].name == w.nodes[i].name && w.same_text(w.nodes[i], w.nodes[j], coll) { found = true }
+            j += 1
+        }
+        if !found { return false }
+        i += 1
+    }
+    let j = b + 1
+    while j < y.end && w.nodes[j].kind is .Attr {
+        nb += 1
+        j += 1
+    }
+    if na != nb { return false }
+    i = w.next_content(i, x.end)
+    j = w.next_content(j, y.end)
+    while i < x.end && j < y.end {
+        if !w.deep_equal_nodes(i, j, coll) { return false }
+        i = w.next_content(w.nodes[i].end, x.end)
+        j = w.next_content(w.nodes[j].end, y.end)
+    }
+    i >= x.end && j >= y.end
+}

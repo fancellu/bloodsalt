@@ -1,0 +1,88 @@
+namespace suite
+
+// Checking a result against what the catalogs expect. Trees are compared here and not with the engine's own
+// deep-equal, so that a mistake there cannot hide itself.
+
+/// What a test gave.
+pub struct Outcome {
+    /// The items, when there was no error.
+    pub val: salt.Val = salt.Val {}
+    pub error: Option<salt.Err> = .None
+    /// The result as text, when the test asks for serialization.
+    pub text: Option<str> = .None
+}
+
+/// Attributes and children of a node, and what it is.
+/// `loose` normalizes whitespace, and `skip` leaves out text that is only whitespace.
+pub fn same_tree(w: salt.World, a: u32, b: u32, loose: bool, skip: bool) -> bool {
+    let x = w.nodes[a]
+    let y = w.nodes[b]
+    if x.kind != y.kind { return false }
+    if x.kind is .Elem | .Attr | .Pi && x.name != y.name { return false }
+    if !(x.kind is .Elem | .Doc) {
+        let s = w.view(x.at, x.n)
+        let t = w.view(y.at, y.n)
+        return s == t || loose && salt.collapse_ws(s) == salt.collapse_ws(t)
+    }
+    let ka = kids(w, a, loose || skip)
+    let kb = kids(w, b, loose || skip)
+    if ka.len() != kb.len() { return false }
+    let used: Vec<u32> = []
+    for i in 0..ka.len() {
+        let k = w.nodes[ka[i]]
+        if k.kind is .Attr {
+            // Attributes have no order.
+            let hit = salt.NONE
+            for j in kb {
+                if w.nodes[j].kind is .Attr && !used.contains(j) && same_tree(w, ka[i], j, loose, skip) { hit = j }
+            }
+            if hit == salt.NONE { return false }
+            used.push(hit)
+        } else if !same_tree(w, ka[i], kb[i], loose, skip) {
+            return false
+        }
+    }
+    true
+}
+
+fn kids(w: salt.World, n: u32, skip: bool) -> Vec<u32> {
+    let out: Vec<u32> = []
+    let i = n + 1
+    while i < w.nodes[n].end {
+        let x = w.nodes[i]
+        if !(skip && x.kind is .Text && salt.all_ws(w.view(x.at, x.n))) { out.push(i) }
+        i = x.end
+    }
+    out
+}
+
+/// Compares XML without the text that is only whitespace, as Saxon's own driver for these suites does.
+pub fn same_xml_spaced(got: str, want: str) -> bool needs { salt.Outside } { same_xml_how(got, want, false, true) }
+
+/// Compares two pieces of XML, which may have several roots.
+pub fn same_xml(got: str, want: str, loose: bool) -> bool needs { salt.Outside } { same_xml_how(got, want, loose, false) }
+
+fn same_xml_how(got: str, want: str, loose: bool, skip: bool) -> bool needs { salt.Outside } {
+    let w = salt.World.new()
+    let a = read_xml(mut w, wrapped(got)) ?? { return false }
+    let b = read_xml(mut w, wrapped(want)) ?? { return false }
+    same_tree(w, a, b, loose, skip)
+}
+
+/// Parses XML, as version 1.1 when it is not right in 1.0: some expected results take back namespaces.
+fn read_xml(mut w: salt.World, s: str) -> Option<u32> needs { salt.Outside } {
+    if (try w.parse_xml(s, salt.XmlOpts { drop_ignorable: false })).ok() is .Some(n) { return .Some(n) }
+    (try w.parse_xml("<?xml version=\"1.1\"?>$s", salt.XmlOpts { drop_ignorable: false })).ok()
+}
+
+/// Puts an element around XML, without its declaration and DTD.
+fn wrapped(s: str) -> str {
+    let s: str = if s.starts_with("\u{FEFF}") { s[3..].clone() } else { s.clone() }
+    if s.starts_with("<?xml ") && (try s.find("?>")).ok() is .Some(i) { s = s[i + 2..].clone() }
+    if (try s.find("<!DOCTYPE")).ok() is .Some(i) {
+        // Entities would be lost, so parse it as it is.
+        if s.contains("[") && s[i..].contains("<!ENTITY") { return s }
+        if (try s.find_from(">", i)).ok() is .Some(j) { s = "${s[..i]}${s[j + 1..]}" }
+    }
+    "<r>$s</r>"
+}

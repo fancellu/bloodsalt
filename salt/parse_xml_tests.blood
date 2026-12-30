@@ -1,0 +1,103 @@
+namespace salt
+
+/// A plain rendering of a tree, so a test can say what it expects.
+fn dump(w: World, n: u32) -> str {
+    let x = w.nodes[n]
+    let v: str = if x.kind is .Elem | .Doc { "" } else { w.view(x.at, x.n).to_owned() }
+    let kids: str = ""
+    let i = n + 1
+    let atts: str = ""
+    while i < x.end {
+        let y = w.nodes[i]
+        assert y.parent == n
+        if y.kind is .Attr { atts.push(" ${dump(w, i)}") } else { kids.push(dump(w, i)) }
+        i = y.end
+    }
+    match x.kind {
+        .Doc => kids,
+        .Elem => "<${w.eqname(x.name)}$atts>$kids</>",
+        .Attr => "${w.eqname(x.name)}='$v'",
+        .Text => v,
+        .Comment => "<!--$v-->",
+        .Pi => "<?${w.local(x.name)} $v?>",
+        .Ns => "",
+    }
+}
+
+fn parsed(src: str) -> str fails { Err } {
+    provide { Outside.Nothing } {
+        let w = World.new()
+        let d = w.parse_xml(src, XmlOpts {})?
+        dump(w, d)
+    }
+}
+
+fn refuses(src: str) -> bool {
+    try {
+        let _ = parsed(src)?
+        false
+    } catch {
+        Err { code, .. } => code == "FODC0002",
+    }
+}
+
+test "elements, attributes, text, comments and instructions" {
+    assert parsed("<a x='1' y=\"2\">t<b/>u<!-- c --><?p  q r?></a>")? == "<a x='1' y='2'>t<b></>u<!-- c --><?p q r?></>"
+}
+
+test "references and CDATA join the text around them" {
+    assert parsed("<a>1&lt;2&#65;&#x42;<![CDATA[<&]]>z</a>")? == "<a>1<2AB<&z</>"
+}
+
+test "namespaces reach down and can be changed" {
+    assert parsed("<a xmlns='u' xmlns:p='v' p:x='1' y='2'><p:b/><c xmlns=''/></a>")? == "<Q{u}a Q{v}x='1' y='2'><Q{v}b></><c></></>"
+}
+
+test "white space in attributes is normalized" {
+    assert parsed("<a x='1\n2&#10;3\t4'/>")? == "<a x='1 2\n3 4'></>"
+}
+
+test "internal entities, also with markup in them" {
+    let dtd = "<!DOCTYPE a [<!ENTITY e 'x<b>y</b>'><!ENTITY f '&e;&e;'><!ENTITY g '&#38;#60;'>]>"
+    assert parsed("$dtd<a>&f;&g;</a>")? == "<a>x<b>y</>x<b>y</><</>"
+}
+
+test "attribute defaults, types and element-only content" {
+    let dtd = "<!DOCTYPE a [<!ELEMENT a (b*)><!ATTLIST a t NMTOKENS ' p  q ' u CDATA #IMPLIED v (x|y) 'x'>]>"
+    assert parsed("$dtd<a> <b> </b> </a>")? == "<a t='p q' v='x'><b> </></>"
+}
+
+test "parameter entities" {
+    assert parsed("<!DOCTYPE a [<!ENTITY % d \"<!ENTITY e 'yes'>\"> %d;]><a>&e;</a>")? == "<a>yes</>"
+}
+
+test "what is not well-formed is refused" {
+    assert refuses("")
+    assert refuses("<a>")
+    assert refuses("<a></b>")
+    assert refuses("<a/><b/>")
+    assert refuses("<a x='1' x='2'/>")
+    assert refuses("<a xmlns:p='u' xmlns:q='u' p:x='1' q:x='2'/>")
+    assert refuses("<p:a/>")
+    assert refuses("<a>&nope;</a>")
+    assert refuses("<a><!-- -- --></a>")
+    assert refuses("<a>]]></a>")
+    assert refuses("<a x=1/>")
+    assert refuses("<a x='<'/>")
+    assert refuses("x<a/>")
+    assert refuses("<!DOCTYPE a [<!ENTITY e '&f;'><!ENTITY f '&e;'>]><a>&e;</a>")
+    assert refuses("<a>&#0;</a>")
+}
+
+test "sibling links and ends describe the tree" {
+    provide { Outside.Nothing } {
+        let w = World.new()
+        let d = w.parse_xml("<a q='1'><b><c/></b>t<d/></a>", XmlOpts {})?
+        // d, a, @q, b, c, t, d
+        assert w.nodes[d].end == d + 7
+        assert w.nodes[d + 3].end == d + 5
+        assert w.nodes[d + 3].prev == NONE
+        assert w.nodes[d + 5].prev == d + 3
+        assert w.nodes[d + 6].prev == d + 5
+    }
+}

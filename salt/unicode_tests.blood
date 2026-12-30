@@ -1,0 +1,32 @@
+namespace salt
+
+test "categories and digits" {
+    assert CATEGORIES[category('A')] == "Lu"
+    assert CATEGORIES[category(0x661)] == "Nd"
+    assert CATEGORIES[category(0x10FFFF)] == "Cn"
+    assert digit_value(0x663) is .Some(3)
+    assert digit_value(0x41) is .None
+}
+
+test "normalization forms" {
+    assert normalize("e\u{301}", "NFC") == "é"
+    assert normalize("é", "NFD") == "e\u{301}"
+    assert normalize("ﬁ①", "NFKC") == "fi1"
+    assert normalize("q\u{307}\u{323}", "NFC") == "q\u{323}\u{307}"
+    assert normalize("각", "NFD").len() == 9
+    assert normalize("\u{1100}\u{1161}\u{11A8}", "NFC") == "각"
+    assert normalize("ṩ", "NFD") == "s\u{323}\u{307}"
+    assert normalize("s\u{323}\u{307}", "NFC") == "ṩ"
+}
+
+test "case variants" {
+    let k = case_variants('k')
+    assert k.contains('K')
+    assert k.contains(0x212A)
+    assert case_variants('1').len() == 0
+}
+
+test "blocks" {
+    assert block("BasicLatin")[0].1 == 128
+    assert block("Nope").len() == 0
+}
