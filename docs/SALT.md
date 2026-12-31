@@ -35,7 +35,7 @@ layer Memory(move files: Vec<(salt.SourceUri, str)>): salt.Outside {
 | `fetch(uri)` | the bytes at a URI: stylesheets, documents, text, external entities |
 | `store(uri, bytes)` | nothing: it writes a result, or fails when that is no place to write to. Without it, nothing is written |
 | `collection(uri)` | the URIs in a collection; `salt.SourceUri.NOWHERE` is the default one |
-| `message(text)` | nothing: it shows a line to the user, from `xsl:message`, `fn:trace` or a warning. `w.messages()` has those of `xsl:message` after the run |
+| `message(text)` | nothing: it shows a line to the user, from `xsl:message`, `fn:trace` or a warning. `attempt` has those of `xsl:message` after the run |
 | `env(name)`, `env_names()` | environment variables |
 | `now()` | nanoseconds since 1970, for `fn:transform`; without it, 0 |
 
@@ -61,57 +61,63 @@ refuses it. `files.source(path)` and `files.destination(path)` in [files](FILES.
 
 ### A transformation
 
-With texts, it is one call:
+It begins with a `salt.Stylesheet`, which is compiled once and can be used as often as you like, also in several threads:
 
 ```
-let html = salt.World.new().transform_text(sheet, source)?
-```
-
-With places, and into files:
-
-```
-let html = salt.World.new().transform(SHEET, BOOKS)?
-let written = salt.World.new().transform_to(SHEET, BOOKS, PAGE)?
-```
-
-A stylesheet that is used more than once is compiled first, and then each run is quicker:
-
-```
-let books = salt.Stylesheet.load(SHEET)?
-let html = books.transform(BOOKS)?
+let books = salt.Stylesheet.load(SHEET)?                      // or parse(text)
+let html = books.transform(BOOKS)?                            // or transform_text(text)
 let csv = books.transform(BOOKS, mode: salt.Name.of("csv"))?
+let written = books.transform_to(BOOKS, PAGE)?                // with everything from xsl:result-document
 ```
 
-With parameters, the world needs a name:
+This goes inside `provide { Memory(move files) } { .. }`, or for texts that refer to nothing, `provide { salt.Outside.Nothing } { .. }`.
+
+Parameters are Blood values, and set for all runs after that:
 
 ```
-let w = salt.World.new()
-w.param("title", "My books")
-let html = w.transform(SHEET, BOOKS)?
+let mine = books.clone().param("title", "My books").param("orders", orders)
+let html = mine.transform(BOOKS)?
 ```
 
-This goes inside `provide { Memory(move files) } { .. }`, or for texts that refer to nothing, `provide { salt.Outside.Nothing } { .. }`. When you want something in
-between, these are the parts:
+A text becomes what the stylesheet declares: a string, a number, a date. Anything else goes by the rules of JSON: a `Vec` is an array, `.None` an empty sequence, and a struct with
+`@derive(salt.Value)` a map with its fields. `param` takes the stylesheet with it, so `clone()` it when you want it without the parameter too.
+
+For the way back, let the stylesheet write JSON, and `std.json.decode<Report>(json)?` makes structs with `@derive(std.Json)` of it. Going in, `salt.Value` is better than JSON: integers stay
+integers, where JSON has only doubles.
+
+Public functions of a stylesheet can be called. The arguments are a tuple, `(x,)` for a single one, by the same rules as parameters. A bare number needs its type, as in `3i64`:
 
 ```
-w.compile_sheet(uri)?                                         // or compile_text(text)
-let doc = w.load_doc(uri)?                                    // or parse_doc(text)
-let result = w.run_sheet(context: doc)?                // a value: a document, or a map, or what it is
+let sum = prices.call_function(salt.Name.of("total", "urn:example:prices"), ("9.95", 3i64, "NL"))?.to_text()?
+```
+
+`books.attempt(BOOKS)` never fails: it gives a `result`, which is the text or the error, and the `messages` of `xsl:message` until then.
+
+For a result as a value, get a world for one run:
+
+```
+let w = mine.to_world()
+let html = w.transform(BOOKS)?
+```
+
+`transform` is short for these:
+
+```
+let doc = w.load_doc(BOOKS)?                                  // or parse_doc(text)
+let result = w.run_sheet(context: doc)?                       // a value: a document, or a map, or what it is
 let html = w.write_result(result)?
 ```
 
-Compile before you read documents, as the stylesheet can say which whitespace in them counts. [Mistakes](#mistakes-before-it-runs) in texts can be found while
-your program is built.
+[Mistakes](#mistakes-before-it-runs) in texts can be found while your program is built.
 
-* **A `World` is one run.** It holds everything and frees it together. `transform` and its like take it with them, so that Blood refuses to use it again.
-  A second `run_sheet` with the same one is an error. For many runs there is
-  `salt.Stylesheet`: `start()` gives a world with the compiled stylesheet in it, also for parameters and functions. `w.stylesheet(SHEET)?` makes one of a world that
-  has been told something before, such as static parameters or packages.
+* **A `World` is one run.** It holds everything and frees it together. `transform` and its like take it with them, so that Blood refuses to use it again, and a second
+  `run_sheet` is an error.
+* **Settings for compiling**, such as static parameters, packages and those below, are told to a world without a stylesheet: `let w = salt.World.new()`, then `w.param(..)` and
+  so on, and `w.stylesheet(SHEET)?` makes the `Stylesheet`.
 * **`salt.Run`** says how to start, and all of it is optional. Its fields can be given by name, to `transform` and `run_sheet`, as in `transform(SHEET, BOOKS, mode: CSV)`: `template`, `mode`, `select`,
   `function` with `args`, `passed` for the initial template, `context`, and `base_out`, the URI that results are relative to. `raw` gives the items without a
   document around them.
-* **Parameters** are `w.param(name, text)`, for texts from outside, or `w.param_val(name, value)`. `w.val(x)` makes a value of what Blood has. Static ones have to be set
-  before compiling.
+* **Values in a world:** `w.val(x)` makes one of what Blood has, by the same rules, and `w.param_val(name, value)` sets a parameter to one.
 * **Files:** `transform_to(sheet, source, out)` stores the result and those of `xsl:result-document` with `Outside.store`, and says where they are. After a
   `run_sheet` of your own, `w.store_results()` does that for the latter.
 * **Names** of modes, templates and functions are a `salt.Name`: `Name.of("csv")`, `Name.of("total", uri)` with a namespace, and `Name.parse(text)?` for one from
@@ -153,8 +159,8 @@ let n = w.run_xpath(c, e, doc)?
 ### Errors
 
 Everything fails with `salt.Err`: `code` as in the specifications (`XPTY0004`), `msg` for people, and `line` and `module`
-when it comes from a stylesheet. `ns` is only set for a code outside the standard namespace. `e.show()` has all of it in one line. After `compile_sheet` has
-failed, `w.reported` has all static errors that were found, the first one first.
+when it comes from a stylesheet. `ns` is only set for a code outside the standard namespace. `e.show()` has all of it in one line. When a
+stylesheet does not compile, the error is the first mistake, and `salt.mistakes(text)` lists them all.
 
 ### Mistakes, before it runs
 
@@ -182,8 +188,7 @@ about 200 calls of a function in one another. For more, run it on a thread with 
 ```blood
 let t = std.sys.Thread.spawn(job, std.sys.Thread.Options { stack_bytes: .Some(1024 * 1024 * 1024) }, { move job => run(job) })
 
-let w = salt.World.new()       // in `run`
-w.on_stack(1024 * 1024 * 1024)
+let html = books.on_stack(1024 * 1024 * 1024).transform(BOOKS)?       // in `run`; for XPath, `w.on_stack(..)`
 ```
 
 That is address space, not memory: it is only used when it is needed. The command line program does this, and gets to about 25,000
@@ -201,7 +206,7 @@ optimizing, give a smaller number than the stack really has.
 | `types` | atomic, item and sequence types |
 | `num`, `arith`, `dates` | numbers of any size, arithmetic, dates and durations |
 | `chars` | characters of XML and encodings |
-| `uri`, `name` | the types for places and for names |
+| `uri`, `name`, `value` | the types for places and for names, and Blood values as parameters |
 | `ops`, `xsl_prog` | compiled code, and what a compiled stylesheet consists of |
 | **Reading** | |
 | `parse_xml`, `parse_dtd` | the XML parser, which writes straight into the tree |

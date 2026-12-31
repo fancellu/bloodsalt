@@ -6,20 +6,21 @@ import net.sf.saxon.s9api.*;
 
 /** What goes wrong while a stylesheet runs. The same as errors.blood, but the words are Saxon's. */
 class Errors {
-    static final String START = "<xsl:stylesheet version=\"3.0\" xmlns:xsl=\"http://www.w3.org/1999/XSL/Transform\" xmlns:my=\"urn:mine\">\n";
-    static final String END = "\n</xsl:stylesheet>";
-
     static final String FAILS = """
-        <xsl:template match="/">
-          <xsl:message>I am going to divide</xsl:message>
-          <xsl:value-of select="1 div 0"/>
-        </xsl:template>
+        <xsl:stylesheet version="3.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform">
+          <xsl:template name="xsl:initial-template">
+            <xsl:message>I am going to divide</xsl:message>
+            <xsl:value-of select="1 div 0"/>
+          </xsl:template>
+        </xsl:stylesheet>
         """;
 
     static final String REFUSES = """
-        <xsl:template match="/">
-          <xsl:sequence select="error(QName('urn:mine', 'my:empty'), 'There are no books in it')"/>
-        </xsl:template>
+        <xsl:stylesheet version="3.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform" xmlns:my="urn:mine">
+          <xsl:template name="xsl:initial-template">
+            <xsl:sequence select="error(QName('urn:mine', 'my:empty'), 'There are no books in it')"/>
+          </xsl:template>
+        </xsl:stylesheet>
         """;
 
     // An error in one line.
@@ -29,16 +30,16 @@ class Errors {
     }
 
     // The result of a stylesheet, or what is wrong with it.
-    static String attempt(String body) {
+    static String attempt(String sheet) {
         Processor saxon = new Processor(false);
         StringBuilder out = new StringBuilder();
         try {
-            Xslt30Transformer t = saxon.newXsltCompiler().compile(new StreamSource(new StringReader(START + body + END), "app:/my.xsl")).load30();
+            Xslt30Transformer t = saxon.newXsltCompiler().compile(new StreamSource(new StringReader(sheet), "app:/my.xsl")).load30();
             t.setMessageHandler(m -> out.append(m.getStringValue()).append("\n"));
             // Saxon also tells standard error, unless there is somebody else to tell.
             t.setErrorReporter(e -> {});
             StringWriter text = new StringWriter();
-            t.applyTemplates(saxon.newDocumentBuilder().build(new StreamSource(new StringReader("<books/>"))), t.newSerializer(text));
+            t.callTemplate(null, t.newSerializer(text));
             out.append(text);
         } catch (SaxonApiException e) {
             out.append(show(e.getErrorCode(), e.getMessage(), e.getLineNumber()));
@@ -47,6 +48,6 @@ class Errors {
     }
 
     public static void main(String[] args) {
-        for (String body : List.of(FAILS, REFUSES)) System.out.println(attempt(body));
+        for (String sheet : List.of(FAILS, REFUSES)) System.out.println(attempt(sheet));
     }
 }

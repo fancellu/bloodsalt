@@ -1,23 +1,24 @@
-/// CSV to JSON. There is no source document, and the result is not only text: Blood reads the map that the stylesheet made.
+/// CSV to JSON, and into structs. There is no source document: the stylesheet reads the CSV itself.
 namespace examples.sales
 
 const SHEET: salt.SourceUri = salt.SourceUri.of("app:/sheets/sales.xsl")
 
+/// What the stylesheet makes, as far as we want it: `customers` is left out.
+@derive(std.Json)
+struct Report { copies: i64, books: Vec<Book> }
+
+@derive(std.Json)
+struct Book { title: str, copies: i64, revenue: f64 }
+
+fn read_report(json: str) -> Report fails { salt.Err } {
+    std.json.decode<Report>(json) catch { _ => { fail salt.err("", "this is no report") } }
+}
+
 fn run() -> str needs { std.sys.Fs, std.sys.Stdio } fails { salt.Err } {
     provide { examples.Folder("examples") } {
-        let w = salt.World.new()
-        w.compile_sheet(SHEET)?
-        // Without a document, it starts with xsl:initial-template.
-        let result = w.run_sheet()?
-        let out = "${w.write_result(result)?}\n\n"
-
-        // It is still a map, and XPath knows its way around in it.
-        for book in w.each(w.xpath("?books?*", result)?)? {
-            let title = w.xpath("?title", book)?
-            // Money is a decimal. As a text it is exact, as an f64 it is not.
-            let revenue = w.xpath("?revenue", book)?
-            out.push("${w.to_text(revenue)?} from ${w.to_text(title)?}\n")
-        }
+        let json = salt.Stylesheet.load(SHEET)?.transform()?
+        let out = "$json\n\n"
+        for b in read_report(json)?.books { out.push("${b.copies} x ${b.title}\n") }
         out
     }
 }
@@ -27,8 +28,17 @@ pub fn main() -> u8 fails { std.sys.IoError } { provide { std.sys.Host } { examp
 test "13 of Dracula at 9.95, and a comma inside quotes" {
     provide { std.sys.Host } {
         let out = run()?
-        assert out.contains("129.35 from Dracula")
+        assert out.contains("13 x Dracula")
         assert out.contains("\"copies\": 17")
         assert out.contains("\"Harker, Jonathan\"") && out.contains("\"The \\\"Red\\\" Library\"")
+    }
+}
+
+test "the report, as structs" {
+    provide { std.sys.Host, examples.Folder("examples") } {
+        let report = read_report(salt.Stylesheet.load(SHEET)?.transform()?)?
+        assert report.copies == 17 && report.books.len() == 4
+        assert report.books[0].title == "Dracula" && report.books[0].copies == 13 && report.books[0].revenue == 129.35
+        assert (try read_report("[]")).is_err()
     }
 }

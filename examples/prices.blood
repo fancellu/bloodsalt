@@ -4,13 +4,8 @@ namespace examples.prices
 const SHEET: salt.SourceUri = salt.SourceUri.of("app:/sheets/prices.xsl")
 const TOTAL: salt.Name = salt.Name.of("total", "urn:example:prices")
 
-/// Calls `p:total`. Each call is a run of its own.
-fn total(rules: salt.Stylesheet, price: str, copies: i64, country: str) -> str needs { salt.Outside } fails { salt.Err } {
-    let w = rules.start()
-    // Untyped, so that the text becomes the decimal that the function wants. With an f64, 0.1 would not be 0.1 any more.
-    let v = w.call_function(TOTAL, [w.untyped(price), w.val(copies), w.val(country)])?
-    w.to_text(v)?
-}
+/// `p:total(price, copies, country)`. The price is a text, which becomes the decimal that the function wants. With an f64, 0.1 would not be 0.1 any more.
+fn total(rules: salt.Stylesheet, sale: (str, i64, str)) -> str needs { salt.Outside } fails { salt.Err } { rules.call_function(TOTAL, sale)?.to_text()? }
 
 fn run() -> str needs { std.sys.Fs, std.sys.Stdio } fails { salt.Err } {
     provide { examples.Folder("examples") } {
@@ -18,7 +13,7 @@ fn run() -> str needs { std.sys.Fs, std.sys.Stdio } fails { salt.Err } {
         let out: str = ""
         let questions: Vec<(str, i64, str)> = [("9.95", 1, "NL"), ("9.95", 10, "NL"), ("31.40", 2, "DE"), ("24.00", 1, "XX")]
         for q in questions {
-            let sum = total(rules, q.0, q.1, q.2) catch { e => "${e.msg} (${e.code})" }
+            let sum = total(rules, q) catch { e => "${e.msg} (${e.code})" }
             out.push("${q.1} x ${q.0} to ${q.2}: $sum\n")
         }
         out
@@ -42,16 +37,16 @@ test "each thread can have a copy" {
     }
 }
 
-fn in_thread(r: salt.Stylesheet, n: i64) -> str { provide { salt.Outside.Nothing } { total(r, "9.95", n, "NL") catch { e => e.msg } } }
+fn in_thread(r: salt.Stylesheet, n: i64) -> str { provide { salt.Outside.Nothing } { total(r, ("9.95", n, "NL")) catch { e => e.msg } } }
 
 test "prices, worked out by hand" {
     provide { std.sys.Host, examples.Folder("examples") } {
         let rules = salt.Stylesheet.load(SHEET)?
         // 99.50, less 10%, and 9% on top: 97.6095.
-        assert total(rules, "9.95", 10, "NL")? == "97.61"
+        assert total(rules, ("9.95", 10, "NL"))? == "97.61"
         // No discount below ten: 89.55 and 9%.
-        assert total(rules, "9.95", 9, "NL")? == "97.61"
-        assert total(rules, "10", 1, "IE")? == "10"
-        assert (try total(rules, "1", 1, "XX")) is .Err(salt.Err { code: "country", .. })
+        assert total(rules, ("9.95", 9, "NL"))? == "97.61"
+        assert total(rules, ("10", 1, "IE"))? == "10"
+        assert (try total(rules, ("1", 1, "XX"))) is .Err(salt.Err { code: "country", .. })
     }
 }

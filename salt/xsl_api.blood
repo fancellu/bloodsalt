@@ -98,7 +98,8 @@ fn World.start_at(w: World, k: CKey, code: str, what: str) -> u32 fails { Err } 
 
 /// Runs the stylesheet. The answer is the principal result: a document, or items when nothing builds a tree.
 pub fn World.run_sheet(mut w: World, r: Run = Run {}) -> Val needs { Outside } fails { Err } {
-    if w.pr.ran { fail err("", "a compiled stylesheet runs once: use a new World for the next transformation") }
+    if !w.is_xslt { fail err("", "there is no stylesheet in this World: begin with salt.Stylesheet") }
+    if w.pr.ran { fail err("", "a World runs once: get the next one from the Stylesheet") }
     w.pr.ran = true
     let p = w.pr.main
     w.pr.base_out = r.base_out.text()

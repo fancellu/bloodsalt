@@ -2,37 +2,29 @@ namespace salt
 
 // Shortcuts for programs that use the library: texts instead of files, and values that go into and come out of XPath.
 
-// ---- A whole transformation -----------------------------------------------------------------------------------------
+// ---- One run ---------------------------------------------------------------------------------------------------------
 //
-// These take the world with them, as it runs once: `salt.World.new().transform(SHEET, BOOKS)?`. When there are parameters to set, or something to
-// look at afterwards, give it a name first. For more than one run of a stylesheet there is [[Stylesheet]]. The rest of [[Run]] can be given by name: `w.transform(sheet, source, mode: Name.of("csv"))`.
+// For a world that [[Stylesheet.to_world]] gives. It runs once, so these take it with them, and the compiler refuses to use it again.
 
-/// Applies a stylesheet to a document. Without a document it starts with `xsl:initial-template`.
-pub fn World.transform(move w: World, sheet: SourceUri, source: SourceUri = SourceUri.NOWHERE, run: Run = Run {}) -> str needs { Outside } fails { Err } {
+/// Applies the stylesheet to a document: see [[Stylesheet.transform]].
+pub fn World.transform(move w: World, source: SourceUri = SourceUri.NOWHERE, run: Run = Run {}) -> str needs { Outside } fails { Err } {
     let w = w
-    w.compile_sheet(sheet)?
     let v = w.run_on(source, run)?
     w.write_result(v)?
 }
 
-/// The same with texts.
-pub fn World.transform_text(move w: World, sheet: str, source: str = "", run: Run = Run {}) -> str needs { Outside } fails { Err } {
+/// The same for a document in a text.
+pub fn World.transform_text(move w: World, source: str, run: Run = Run {}) -> str needs { Outside } fails { Err } {
     let w = w
-    w.compile_text(sheet)?
     let run = run.clone()
-    if !source.is_empty() { run.context = w.parse_doc(source)? }
+    run.context = w.parse_doc(source)?
     let v = w.run_sheet(run)?
     w.write_result(v)?
 }
 
-/// Applies a stylesheet to a document and stores the results, as [[Stylesheet.transform_to]] does.
-pub fn World.transform_to(move w: World, sheet: SourceUri, source: SourceUri, out: DestinationUri, run: Run = Run {}) -> Vec<DestinationUri> needs { Outside } fails { Err } {
+/// The same, but it stores the results: see [[Stylesheet.transform_to]].
+pub fn World.transform_to(move w: World, source: SourceUri, out: DestinationUri, run: Run = Run {}) -> Vec<DestinationUri> needs { Outside } fails { Err } {
     let w = w
-    w.compile_sheet(sheet)?
-    w.run_to(source, out, run)?
-}
-
-fn World.run_to(mut w: World, source: SourceUri, out: DestinationUri, run: Run) -> Vec<DestinationUri> needs { Outside } fails { Err } {
     let run = run.clone()
     run.base_out = out.clone()
     let v = w.run_on(source, run)?
@@ -70,37 +62,19 @@ pub fn World.messages(mut w: World) -> Vec<str> { [w.to_text(m) ?? "" for m in w
 /// Is it a document with nothing in it?
 fn World.is_blank(w: World, v: Val) -> bool { v.n == 0 || v.n == 1 && w.val_at(v, 0) is .Node(d) && w.nodes[d].kind is .Doc && w.first_child(d) == NONE }
 
-/// Sets a parameter of the stylesheet to a text from outside, as from a form. It becomes what the stylesheet declares, be it a string, a
-/// number or a date. The name can be `Q{uri}local`, for one in a namespace. Static parameters have to be set before compiling.
-pub fn World.param(mut w: World, name: str, text: str) {
-    w.param_val(name, w.untyped(text))
-}
+/// Sets a parameter of the stylesheet: see [[Stylesheet.param]]. Static parameters have to be set before compiling.
+pub fn World.param<T: Value>(mut w: World, name: str, x: T) { w.param_val(name, T.given(x, mut w)) }
 
-/// The same with a value as it is.
+/// The same with a value of this world.
 pub fn World.param_val(mut w: World, name: str, v: Val) {
     let n = w.number_of(Name.read(name))
     w.params.insert(n, v)
 }
 
-/// Calls a public function of a compiled stylesheet.
-pub fn World.call_function(mut w: World, name: Name, args: Vec<Val>) -> Val needs { Outside } fails { Err } {
-    w.run_sheet(function: name.clone(), args: args.clone(), raw: true)?
-}
-
 // ---- Values, in and out ---------------------------------------------------------------------------------------------
 
-/// What can become a value of XPath: see [[World.val]].
-pub trait Value { fn item(v: Self, mut w: World) -> Item }
-impl Value for str { fn item(v: str, mut w: World) -> Item { w.str(v) } }
-impl Value for i64 { fn item(v: i64, mut w: World) -> Item { let _ = w; int(v) } }
-impl Value for f64 { fn item(v: f64, mut w: World) -> Item { let _ = w; .Dbl(v) } }
-impl Value for bool { fn item(v: bool, mut w: World) -> Item { let _ = w; .Bool(v) } }
-
-/// A Blood value as one of XPath: a text, a number (`i64` or `f64`) or a truth value.
-pub fn World.val<T: Value>(mut w: World, x: T) -> Val {
-    let it = T.item(x, mut w)
-    w.keep_one(it)
-}
+/// A Blood value as one of XPath, for this world.
+pub fn World.val<T: Value>(mut w: World, x: T) -> Val { T.val(x, mut w) }
 
 /// A text that becomes what is wanted, as if it came from a document without a schema: "9.95" becomes a decimal where one is declared.
 pub fn World.untyped(mut w: World, text: str) -> Val {

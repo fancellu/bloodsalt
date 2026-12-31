@@ -1,0 +1,71 @@
+namespace salt
+
+// Blood values that a stylesheet can have, as parameters or as arguments.
+
+/// What can become a value of XPath, by the rules of JSON: a `str` becomes a string, integers and `f64` numbers, a `Vec` an array, `.None` an empty sequence, and
+/// a struct a map with its fields:
+///
+///     @derive(salt.Value)
+///     struct Order { id: i64, customer: str, books: Vec<str> }
+@deriver(salt.derive_value, uses: [salt.field_value, salt.map_value])
+pub trait Value {
+    fn val(v: Self, mut w: World) -> Val
+    /// The same for a parameter as a whole.
+    fn given(v: Self, mut w: World) -> Val { Self.val(v, mut w) }
+}
+
+impl Value for str {
+    fn val(v: str, mut w: World) -> Val { w.keep_one(w.str(v)) }
+    /// A text from outside, as from a form, becomes what the stylesheet declares: a string, a number, a date.
+    fn given(v: str, mut w: World) -> Val { w.untyped(v) }
+}
+impl Value for i64 { fn val(v: i64, mut w: World) -> Val { w.keep_one(int(v)) } }
+impl Value for i32 { fn val(v: i32, mut w: World) -> Val { w.keep_one(int(v.to_i64())) } }
+impl Value for u8 { fn val(v: u8, mut w: World) -> Val { w.keep_one(int(v.to_i64())) } }
+impl Value for u16 { fn val(v: u16, mut w: World) -> Val { w.keep_one(int(v.to_i64())) } }
+impl Value for u32 { fn val(v: u32, mut w: World) -> Val { w.keep_one(int(v.to_i64())) } }
+/// Integers of XPath have no limit, so the big ones fit too.
+impl Value for u64 { fn val(v: u64, mut w: World) -> Val { w.keep_one(w.cast(w.str("$v"), .Int, 0) ?? int(0)) } }
+impl Value for f64 { fn val(v: f64, mut w: World) -> Val { w.keep_one(.Dbl(v)) } }
+impl Value for bool { fn val(v: bool, mut w: World) -> Val { w.keep_one(.Bool(v)) } }
+impl<T: Value> Value for Vec<T> { fn val(v: Vec<T>, mut w: World) -> Val { w.array_of([T.val(x, mut w) for x in v]) } }
+impl<T: Value> Value for Option<T> { fn val(v: Option<T>, mut w: World) -> Val { match v { .Some(x) => T.val(x, mut w), .None => Val {} } } }
+
+/// The arguments of a function: a tuple with up to six, `(x,)` for one and `()` for none.
+pub trait Arguments { fn vals(v: Self, mut w: World) -> Vec<Val> }
+
+impl Arguments for () {
+    fn vals(v: (), mut w: World) -> Vec<Val> {
+        let _ = (v, w.depth)
+        []
+    }
+}
+impl<A: Value> Arguments for (A,) { fn vals(v: (A,), mut w: World) -> Vec<Val> { [A.given(v.0, mut w)] } }
+impl<A: Value, B: Value> Arguments for (A, B) { fn vals(v: (A, B), mut w: World) -> Vec<Val> { [A.given(v.0, mut w), B.given(v.1, mut w)] } }
+impl<A: Value, B: Value, C: Value> Arguments for (A, B, C) { fn vals(v: (A, B, C), mut w: World) -> Vec<Val> { [A.given(v.0, mut w), B.given(v.1, mut w), C.given(v.2, mut w)] } }
+impl<A: Value, B: Value, C: Value, D: Value> Arguments for (A, B, C, D) { fn vals(v: (A, B, C, D), mut w: World) -> Vec<Val> { [A.given(v.0, mut w), B.given(v.1, mut w), C.given(v.2, mut w), D.given(v.3, mut w)] } }
+impl<A: Value, B: Value, C: Value, D: Value, E: Value> Arguments for (A, B, C, D, E) { fn vals(v: (A, B, C, D, E), mut w: World) -> Vec<Val> { [A.given(v.0, mut w), B.given(v.1, mut w), C.given(v.2, mut w), D.given(v.3, mut w), E.given(v.4, mut w)] } }
+impl<A: Value, B: Value, C: Value, D: Value, E: Value, F: Value> Arguments for (A, B, C, D, E, F) { fn vals(v: (A, B, C, D, E, F), mut w: World) -> Vec<Val> { [A.given(v.0, mut w), B.given(v.1, mut w), C.given(v.2, mut w), D.given(v.3, mut w), E.given(v.4, mut w), F.given(v.5, mut w)] } }
+
+/// For `@derive(salt.Value)`: an entry of the map.
+pub fn field_value<T: Value>(mut w: World, name: str, x: T) -> (str, Val) { (name.clone(), T.val(x, mut w)) }
+
+/// For `@derive(salt.Value)`: the map.
+pub fn map_value(mut w: World, list: Vec<(str, Val)>) -> Val { w.map_of(list) }
+
+@budget(max_steps: 5000000)
+pub fn derive_value(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Refused } {
+    let .Struct { fields, .. } = std.meta.def_info(s, s.target).shape else { fail std.meta.Refused { field: "", reason: "salt.Value is for structs" } }
+    let entry = std.meta.declared_use(s, "salt.field_value")?
+    let map = std.meta.declared_use(s, "salt.map_value")?
+    let b = std.meta.builder(s)
+    let v = std.meta.param(mut b, 0u32)
+    let w = std.meta.param(mut b, 1u32)
+    let list: Vec<std.meta.Expr> = []
+    for f in fields {
+        let name = f.name.clone()
+        list.push(quote { $entry::<$(f.ty)>(mut $w, $name, $v.$(f.name)) })
+    }
+    let body = quote { $map(mut $w, [..$list]) }
+    std.meta.emit(b, [std.meta.ImplFn { name: "val", overflow: std.meta.OverflowMode.Default, body }])
+}

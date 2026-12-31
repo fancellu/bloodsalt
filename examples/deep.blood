@@ -19,10 +19,8 @@ struct Texts {
 /// Runs it with what the engine may use of the stack.
 fn sum(n: i64, stack: u64) -> str {
     provide { salt.Outside.Nothing } {
-        let w = salt.World.new()
-        w.on_stack(stack)
-        w.param_val("n", w.val(n))
-        match try w.transform_text(Texts {}.sum) { .Ok(s) => s, .Err(e) => e.show() }
+        let result = try { salt.Stylesheet.parse(Texts {}.sum)?.on_stack(stack).param("n", n).transform()? }
+        match result { .Ok(s) => s, .Err(e) => e.show() }
     }
 }
 

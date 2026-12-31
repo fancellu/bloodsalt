@@ -13,7 +13,7 @@ fn output(name: str) -> str needs { std.sys.Fs, std.sys.Stdio, std.sys.Threads }
         "orders" => examples.orders.run()?,
         "site" => examples.site.run()?,
         "prices" => examples.prices.run()?,
-        "errors" => examples.errors.run(),
+        "errors" => examples.errors.run()?,
         "mistakes" => examples.mistakes.run(),
         "swap" => examples.swap.run()?,
         "deep" => examples.deep.run(),

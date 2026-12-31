@@ -1,45 +1,45 @@
 /// What goes wrong while a stylesheet runs, and what it says with `xsl:message`. For mistakes in the stylesheet itself see `mistakes`.
 namespace examples.errors
 
-const START: str = "<xsl:stylesheet version=\"3.0\" xmlns:xsl=\"http://www.w3.org/1999/XSL/Transform\" xmlns:my=\"urn:mine\">\n"
-const END: str = "\n</xsl:stylesheet>"
+/// Where the texts below would be. Errors name it, so with files it is that of the file.
+const HERE: salt.SourceUri = salt.SourceUri.of("app:/my.xsl")
 
-/// Nothing wrong with this one, until it runs.
-const FAILS: str = """
-<xsl:template match="/">
-  <xsl:message>I am going to divide</xsl:message>
-  <xsl:value-of select="1 div 0"/>
-</xsl:template>
-"""
+@derive(salt.Xml)
+struct Texts {
+    /// Nothing wrong with this one, until it runs.
+    fails: str = """
+    <xsl:stylesheet version="3.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform">
+      <xsl:template name="xsl:initial-template">
+        <xsl:message>I am going to divide</xsl:message>
+        <xsl:value-of select="1 div 0"/>
+      </xsl:template>
+    </xsl:stylesheet>
+    """
+    /// The stylesheet itself says that something is wrong.
+    refuses: str = """
+    <xsl:stylesheet version="3.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform" xmlns:my="urn:mine">
+      <xsl:template name="xsl:initial-template">
+        <xsl:sequence select="error(QName('urn:mine', 'my:empty'), 'There are no books in it')"/>
+      </xsl:template>
+    </xsl:stylesheet>
+    """
+}
 
-/// The stylesheet itself says that something is wrong.
-const REFUSES: str = """
-<xsl:template match="/">
-  <xsl:sequence select="error(QName('urn:mine', 'my:empty'), 'There are no books in it')"/>
-</xsl:template>
-"""
-
-/// The result of a stylesheet, or what is wrong with it.
-fn attempt(body: str) -> str needs { salt.Outside } {
-    let w = salt.World.new()
-    let result = try {
-        // The URI is made up. Errors name it, so with files it is that of the file.
-        w.compile_text("$START$body$END", salt.SourceUri.of("app:/my.xsl"))?
-        w.write_result(w.run_sheet(context: w.parse_doc("<books/>")?)?)?
-    }
-    // The messages are there after an error too.
-    let lines = w.messages()
-    lines.push(match result { .Ok(s) => s.clone(), .Err(e) => e.show() })
+/// What a stylesheet says, and then its result, or what went wrong.
+fn attempt(sheet: str) -> str needs { salt.Outside } fails { salt.Err } {
+    let a = salt.Stylesheet.parse(sheet, HERE)?.attempt()
+    let lines = a.messages.clone()
+    lines.push(match a.result { .Ok(s) => s.clone(), .Err(e) => e.show() })
     std.text.join(lines, "\n")
 }
 
-fn run() -> str {
-    provide { salt.Outside.Nothing } { "${attempt(FAILS)}\n\n${attempt(REFUSES)}\n" }
+fn run() -> str fails { salt.Err } {
+    provide { salt.Outside.Nothing } { "${attempt(Texts {}.fails)?}\n\n${attempt(Texts {}.refuses)?}\n" }
 }
 
-pub fn main() -> u8 fails { std.sys.IoError } { provide { std.sys.Host } { examples.show(.Ok(run()))? } }
+pub fn main() -> u8 fails { std.sys.IoError } { provide { std.sys.Host } { examples.show(try run())? } }
 
 test "codes and lines" {
-    let out = run()
+    let out = run()?
     for want in ["I am going to divide\nFOAR0001: ", " at line 4 of app:/my.xsl\n", "Q{urn:mine}empty: There are no books in it"] { assert out.contains(want) }
 }

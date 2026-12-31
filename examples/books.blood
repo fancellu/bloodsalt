@@ -6,11 +6,11 @@ const BOOKS: salt.SourceUri = salt.SourceUri.of("app:/data/books.xml")
 
 fn run() -> str needs { std.sys.Fs, std.sys.Stdio } fails { salt.Err } {
     provide { examples.Folder("examples") } {
-        let w = salt.World.new()
-        w.param("title", "Old & red")
-        // Several texts as one value.
-        w.param_val("genres", w.seq_of([w.val("horror"), w.val("science")]))
-        w.transform(SHEET, BOOKS)?
+        let genres: Vec<str> = ["horror", "science"]
+        salt.Stylesheet.load(SHEET)?
+            .param("title", "Old & red")
+            .param("genres", genres)
+            .transform(BOOKS)?
     }
 }
 

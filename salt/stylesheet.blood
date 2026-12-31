@@ -1,6 +1,6 @@
 namespace salt
 
-/// A stylesheet that is compiled, for as many runs as you like, also in several threads: each has a world of its own, and a copy of the compiled
+/// A stylesheet that is compiled: this is where to begin. It is for as many runs as you like, also in several threads: each has a world of its own, and a copy of the compiled
 /// stylesheet, which is quick to make.
 ///
 ///     let books = salt.Stylesheet.load(SHEET)?
@@ -25,19 +25,76 @@ pub fn World.stylesheet(move w: World, uri: SourceUri) -> Stylesheet needs { Out
     Stylesheet { ready: w }
 }
 
-/// A world for one run, with the stylesheet in it: for parameters, functions, or a look at the result as a value.
-pub fn Stylesheet.start(s: Stylesheet) -> World { s.ready.clone() }
+/// A world for one run, with the stylesheet in it, for a look at the result as a value.
+pub fn Stylesheet.to_world(s: Stylesheet) -> World { s.ready.clone() }
+
+/// Sets a parameter, for all runs from here on: `books.param("title", "Old & red").transform(BOOKS)?`. A text becomes what the stylesheet declares, be it a
+/// string, a number or a date. Anything else goes by the rules of [[Value]]. The name can be `Q{uri}local`, for one in a namespace. This takes the stylesheet
+/// with it, so when you want it without the parameter as well, `clone()` it first.
+pub fn Stylesheet.param<T: Value>(move s: Stylesheet, name: str, x: T) -> Stylesheet {
+    let s = s
+    s.ready.param(name, x)
+    s
+}
+
+/// How much of the stack a run may use, in bytes: more for deep recursion. It has to be there, so this goes with a thread of that size. See [[World.on_stack]].
+pub fn Stylesheet.on_stack(move s: Stylesheet, bytes: u64) -> Stylesheet {
+    let s = s
+    s.ready.on_stack(bytes)
+    s
+}
 
 /// Applies it to a document. Without one it starts with `xsl:initial-template`. The rest of [[Run]] can be given by name.
-pub fn Stylesheet.transform(s: Stylesheet, source: SourceUri = SourceUri.NOWHERE, run: Run = Run {}) -> str needs { Outside } fails { Err } {
-    let w = s.start()
-    let v = w.run_on(source, run)?
-    w.write_result(v)?
+pub fn Stylesheet.transform(s: Stylesheet, source: SourceUri = SourceUri.NOWHERE, run: Run = Run {}) -> str needs { Outside } fails { Err } { s.to_world().transform(source, run)? }
+
+/// The same for a document in a text.
+pub fn Stylesheet.transform_text(s: Stylesheet, source: str, run: Run = Run {}) -> str needs { Outside } fails { Err } { s.to_world().transform_text(source, run)? }
+
+/// The same when you want to know what it said on the way, whether it went well or not.
+pub fn Stylesheet.attempt(s: Stylesheet, source: SourceUri = SourceUri.NOWHERE, run: Run = Run {}) -> Attempt needs { Outside } {
+    let w = s.to_world()
+    let result = try {
+        let v = w.run_on(source, run)?
+        w.write_result(v)?
+    }
+    Attempt { result, messages: w.messages() }
 }
+
+/// What came of a run: the text or the error, and what `xsl:message` said until then.
+pub struct Attempt { pub result: Result<str, Err>, pub messages: Vec<str> }
 
 /// Applies it to a document and stores the results: that of the stylesheet itself at `out`, and those of `xsl:result-document` next to it.
 /// `Outside.store` does the writing. The answer is where everything is.
-pub fn Stylesheet.transform_to(s: Stylesheet, source: SourceUri, out: DestinationUri, run: Run = Run {}) -> Vec<DestinationUri> needs { Outside } fails { Err } {
-    let w = s.start()
-    w.run_to(source, out, run)?
+pub fn Stylesheet.transform_to(s: Stylesheet, source: SourceUri, out: DestinationUri, run: Run = Run {}) -> Vec<DestinationUri> needs { Outside } fails { Err } { s.to_world().transform_to(source, out, run)? }
+
+/// Calls a public function: `prices.call_function(TOTAL, ("9.95", 3i64, "NL"))?.to_text()?`. The arguments go by the same rules as parameters: a text becomes what
+/// the function declares.
+pub fn Stylesheet.call_function<T: Arguments>(s: Stylesheet, name: Name, args: T) -> Answer needs { Outside } fails { Err } {
+    let w = s.to_world()
+    let v = w.run_sheet(function: name.clone(), args: T.vals(args, mut w), raw: true)?
+    Answer { w, v }
+}
+
+/// What a function gave. Each of these takes it as something of Blood.
+pub struct Answer { priv w: World, priv v: Val }
+
+/// The first item as text; empty when there is none.
+pub fn Answer.to_text(move a: Answer) -> str fails { Err } {
+    let a = a
+    a.w.to_text(a.v)?
+}
+
+/// The first item as a number: NaN when it is none.
+pub fn Answer.to_number(move a: Answer) -> f64 fails { Err } {
+    let a = a
+    a.w.to_number(a.v)?
+}
+
+/// The first item, when it is an integer that an `i64` can hold.
+pub fn Answer.to_integer(a: Answer) -> Option<i64> { a.w.to_integer(a.v) }
+
+/// A map or an array as JSON, for `std.json.decode`.
+pub fn Answer.to_json(move a: Answer) -> str fails { Err } {
+    let a = a
+    a.w.write(a.v, OutProps { method: "json" })?
 }

@@ -14,7 +14,7 @@ class Sales {
         XdmMap map = (XdmMap) result.itemAt(0);
         for (XdmValue member : ((XdmArray) map.get("books")).asList()) {
             XdmMap book = (XdmMap) member;
-            System.out.println(book.get("revenue") + " from " + book.get("title"));
+            System.out.println(book.get("copies") + " x " + book.get("title"));
         }
     }
 }

@@ -3,26 +3,18 @@ namespace examples.orders
 
 const SHEET: salt.SourceUri = salt.SourceUri.of("app:/sheets/orders.xsl")
 
+@derive(salt.Value)
 struct Line { book: str, copies: i64 }
+
+@derive(salt.Value)
 struct Order { id: i64, customer: str, express: bool, lines: Vec<Line> }
 
-/// An order as the map that `json-doc` would make of it.
-fn order_map(mut w: salt.World, o: Order) -> salt.Val {
-    let lines = [w.map_of([("book", w.val(l.book)), ("copies", w.val(l.copies))]) for l in o.lines]
-    w.map_of([("id", w.val(o.id)), ("customer", w.val(o.customer)), ("express", w.val(o.express)), ("lines", w.array_of(lines))])
-}
-
 fn run() -> str needs { std.sys.Fs, std.sys.Stdio } fails { salt.Err } {
-    let orders = [
+    let orders: Vec<Order> = [
         Order { id: 7, customer: "Lucy Westenra", express: false, lines: [Line { book: "b2", copies: 1 }] },
         Order { id: 8, customer: "Quincey Morris", express: true, lines: [Line { book: "b1", copies: 3 }, Line { book: "b5", copies: 1 }] },
     ]
-    provide { examples.Folder("examples") } {
-        let w = salt.World.new()
-        let maps = [order_map(mut w, o) for o in orders]
-        w.param_val("orders", w.array_of(maps))
-        w.transform(SHEET)?
-    }
+    provide { examples.Folder("examples") } { salt.Stylesheet.load(SHEET)?.param("orders", orders).transform()? }
 }
 
 pub fn main() -> u8 fails { std.sys.IoError } { provide { std.sys.Host } { examples.show(try run())? } }

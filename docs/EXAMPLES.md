@@ -56,29 +56,31 @@ stylesheets and print the same.
 
 | Saxon | Bloodsalt |
 | --- | --- |
-| `Processor`, `XsltCompiler`, `Xslt30Transformer` | `World`, for all of it |
-| `compile` | `compile_sheet` for a URI, `compile_text` for a text |
-| `XsltExecutable`, used many times | `Stylesheet`, and `start()` where Saxon has `load30()` |
+| `Processor`, `XsltCompiler` | nothing: `Stylesheet.load` does it |
+| `XsltExecutable` | `Stylesheet` |
+| `load30()`, `Xslt30Transformer` | `to_world()`, `World` |
 | `XdmItem`, `XdmValue` | `Val`, for both |
 | `applyTemplates`, `callTemplate` | `transform`, `transform_text`, `transform_to`, or `run_sheet` for the value |
 | `callFunction` | `call_function` |
 | `QName`, `setInitialMode` | `Name`, `mode:` |
-| `setStylesheetParameters` | `param`, `param_val` |
+| `setStylesheetParameters` | `param` |
 | `Serializer` | `write_result`; `main_props` and `write` for bytes |
 | `ResourceResolver`, `UnparsedTextURIResolver` | `Outside.fetch` |
 | `setResultDocumentHandler` | `Outside.store` |
-| `setErrorList`, `setMessageHandler` | `salt.mistakes` or `w.reported`, `w.messages()` or `Outside.message` |
+| `setErrorList`, `setMessageHandler` | `salt.mistakes` or `w.reported`, `attempt` or `Outside.message` |
 
 ## The words
 
-* **`World`** holds everything of one run: documents, stylesheet, results. What you get from it means nothing in another one. The functions that do a whole
-  transformation take it with them, so the compiler sees to it that none is used twice.
-* **`Stylesheet`** is one that is compiled, for as many runs as you like: `salt.Stylesheet.load(SHEET)?`. Each run has a world of its own.
+* **`Stylesheet`** is where to begin: `salt.Stylesheet.load(SHEET)?` reads and compiles one, `parse(text)` does it with a text. It is for as many runs as you like: `param`
+  sets a parameter, `transform` gives the result, `transform_to` writes it, and `call_function` calls a function in it.
+* **`World`** holds everything of one run. You only need one for XPath without a stylesheet: `salt.World.new()`. What you get
+  from it means nothing in another one, and as it runs once, the compiler refuses to transform with it twice.
 * **`SourceUri`** is where something is to be read, and **`DestinationUri`** where a result is to be written: `salt.SourceUri.of("app:/books.xsl")`, best as a
   constant, as the compiler then checks it. A text with XML in it is a `str`. None of the three can be taken for another, so a mistake does not compile.
   `salt.read_text(uri)?` gives the text at a source.
 * **`Name`** is what a mode, a template or a function is called: `salt.Name.of("csv")`, or with a namespace `salt.Name.of("total", "urn:example:prices")`.
-* **`Val`** is a value of XPath: any number of items, also none. Whatever goes in as a parameter or comes out as a result is one.
+* **`Val`** is a value of XPath: any number of items, also none. Results are one, when you do not want text. Parameters are plain Blood values: a text, a
+  number, a `Vec`, or a struct with `@derive(salt.Value)`.
 
 | In XPath | Blood makes it with | Blood reads it with |
 | --- | --- | --- |
@@ -97,22 +99,7 @@ The least that you need. `Outside.Nothing` says that the stylesheet can read not
 <!-- code examples/hello.blood: fn run -->
 ```blood
 fn run() -> str fails { salt.Err } {
-    provide { salt.Outside.Nothing } { salt.World.new().transform_text(Texts {}.sheet, Texts {}.books)? }
-}
-```
-
-`transform_text` is a shortcut in the library, and this is all of it. The other examples use these parts when they need something in between:
-
-<!-- code salt/embed.blood: pub fn World.transform_text -->
-```blood
-/// The same with texts.
-pub fn World.transform_text(move w: World, sheet: str, source: str = "", run: Run = Run {}) -> str needs { Outside } fails { Err } {
-    let w = w
-    w.compile_text(sheet)?
-    let run = run.clone()
-    if !source.is_empty() { run.context = w.parse_doc(source)? }
-    let v = w.run_sheet(run)?
-    w.write_result(v)?
+    provide { salt.Outside.Nothing } { salt.Stylesheet.parse(Texts {}.sheet)?.transform_text(Texts {}.books)? }
 }
 ```
 
@@ -311,18 +298,18 @@ pub fn inside<T: salt.Location>(uri: T) -> Option<str> {
 }
 ```
 
-`SHEET` and `BOOKS` are constants, `salt.SourceUri.of("app:/sheets/books.xsl")` and `salt.SourceUri.of("app:/data/books.xml")`. The first is a file now, and what it imports is found too. `w.param` takes a text
-from outside, as from a form, which becomes what the stylesheet declares. `w.param_val` takes any value:
+`SHEET` and `BOOKS` are constants, `salt.SourceUri.of("app:/sheets/books.xsl")` and `salt.SourceUri.of("app:/data/books.xml")`. The first is a file now, and what it imports is found too. A parameter that is a text
+becomes what the stylesheet declares, be it a string, a number or a date. A `Vec` becomes an array, which will do where several strings are wanted:
 
 <!-- code examples/books.blood: fn run -->
 ```blood
 fn run() -> str needs { std.sys.Fs, std.sys.Stdio } fails { salt.Err } {
     provide { examples.Folder("examples") } {
-        let w = salt.World.new()
-        w.param("title", "Old & red")
-        // Several texts as one value.
-        w.param_val("genres", w.seq_of([w.val("horror"), w.val("science")]))
-        w.transform(SHEET, BOOKS)?
+        let genres: Vec<str> = ["horror", "science"]
+        salt.Stylesheet.load(SHEET)?
+            .param("title", "Old & red")
+            .param("genres", genres)
+            .transform(BOOKS)?
     }
 }
 ```
@@ -415,29 +402,41 @@ There is no source document. The stylesheet starts with `xsl:initial-template` a
 </xsl:function>
 ```
 
-With `<xsl:output method="json"/>` the result is a map. It can be written, and it can also be read, with XPath:
+With `<xsl:output method="json"/>` the result is JSON, and Blood's own `std.json` makes structs of that. What the struct does not have is left out:
+
+<!-- code examples/sales.blood: struct Report -->
+```blood
+/// What the stylesheet makes, as far as we want it: `customers` is left out.
+@derive(std.Json)
+struct Report { copies: i64, books: Vec<Book> }
+```
+
+<!-- code examples/sales.blood: struct Book -->
+```blood
+@derive(std.Json)
+struct Book { title: str, copies: i64, revenue: f64 }
+```
+
+<!-- code examples/sales.blood: fn read_report -->
+```blood
+fn read_report(json: str) -> Report fails { salt.Err } {
+    std.json.decode<Report>(json) catch { _ => { fail salt.err("", "this is no report") } }
+}
+```
 
 <!-- code examples/sales.blood: fn run -->
 ```blood
 fn run() -> str needs { std.sys.Fs, std.sys.Stdio } fails { salt.Err } {
     provide { examples.Folder("examples") } {
-        let w = salt.World.new()
-        w.compile_sheet(SHEET)?
-        // Without a document, it starts with xsl:initial-template.
-        let result = w.run_sheet()?
-        let out = "${w.write_result(result)?}\n\n"
-
-        // It is still a map, and XPath knows its way around in it.
-        for book in w.each(w.xpath("?books?*", result)?)? {
-            let title = w.xpath("?title", book)?
-            // Money is a decimal. As a text it is exact, as an f64 it is not.
-            let revenue = w.xpath("?revenue", book)?
-            out.push("${w.to_text(revenue)?} from ${w.to_text(title)?}\n")
-        }
+        let json = salt.Stylesheet.load(SHEET)?.transform()?
+        let out = "$json\n\n"
+        for b in read_report(json)?.books { out.push("${b.copies} x ${b.title}\n") }
         out
     }
 }
 ```
+
+The other way, structs as parameters, is [orders](#orders-structs-into-a-stylesheet).
 
 <!-- output sales -->
 ```
@@ -472,10 +471,10 @@ fn run() -> str needs { std.sys.Fs, std.sys.Stdio } fails { salt.Err } {
   ]
 }
 
-129.35 from Dracula
-48 from On the Motion of the Heart and Blood
-31.4 from Salt & Smoke
-7.5 from Carmilla
+13 x Dracula
+2 x On the Motion of the Heart and Blood
+1 x Salt & Smoke
+1 x Carmilla
 ```
 
 <details><summary>The same in Java, with Saxon</summary>
@@ -493,7 +492,7 @@ public static void main(String[] args) throws SaxonApiException {
     XdmMap map = (XdmMap) result.itemAt(0);
     for (XdmValue member : ((XdmArray) map.get("books")).asList()) {
         XdmMap book = (XdmMap) member;
-        System.out.println(book.get("revenue") + " from " + book.get("title"));
+        System.out.println(book.get("copies") + " x " + book.get("title"));
     }
 }
 ```
@@ -502,31 +501,29 @@ public static void main(String[] args) throws SaxonApiException {
 
 ## orders: structs into a stylesheet
 
-Maps and arrays can also be made in Blood. For the stylesheet they look as if they came from `json-doc`, and that is what
-[orders.xsl](../examples/sheets/orders.xsl) reads when nobody gives it the parameter.
+With `@derive(salt.Value)`, a struct can be a parameter. It becomes what `json-doc` would make of the same thing in JSON: a map with the fields, and an array for a `Vec`. So
+[orders.xsl](../examples/sheets/orders.xsl) does not notice the difference, and reads a JSON file when nobody gives it the parameter.
 
-<!-- code examples/orders.blood: fn order_map -->
+<!-- code examples/orders.blood: struct Line -->
 ```blood
-/// An order as the map that `json-doc` would make of it.
-fn order_map(mut w: salt.World, o: Order) -> salt.Val {
-    let lines = [w.map_of([("book", w.val(l.book)), ("copies", w.val(l.copies))]) for l in o.lines]
-    w.map_of([("id", w.val(o.id)), ("customer", w.val(o.customer)), ("express", w.val(o.express)), ("lines", w.array_of(lines))])
-}
+@derive(salt.Value)
+struct Line { book: str, copies: i64 }
+```
+
+<!-- code examples/orders.blood: struct Order -->
+```blood
+@derive(salt.Value)
+struct Order { id: i64, customer: str, express: bool, lines: Vec<Line> }
 ```
 
 <!-- code examples/orders.blood: fn run -->
 ```blood
 fn run() -> str needs { std.sys.Fs, std.sys.Stdio } fails { salt.Err } {
-    let orders = [
+    let orders: Vec<Order> = [
         Order { id: 7, customer: "Lucy Westenra", express: false, lines: [Line { book: "b2", copies: 1 }] },
         Order { id: 8, customer: "Quincey Morris", express: true, lines: [Line { book: "b1", copies: 3 }, Line { book: "b5", copies: 1 }] },
     ]
-    provide { examples.Folder("examples") } {
-        let w = salt.World.new()
-        let maps = [order_map(mut w, o) for o in orders]
-        w.param_val("orders", w.array_of(maps))
-        w.transform(SHEET)?
-    }
+    provide { examples.Folder("examples") } { salt.Stylesheet.load(SHEET)?.param("orders", orders).transform()? }
 }
 ```
 
@@ -589,14 +586,13 @@ public static void main(String[] args) throws SaxonApiException {
 
 ## site: several files
 
-`transform_to` takes two sources and a destination, and does the whole job: read, transform, and write the result and everything from `xsl:result-document`. It says
-where it all is:
+`transform_to` takes a source and a destination. It writes the result, and next to it everything from `xsl:result-document`, and says where it all is:
 
 <!-- code examples/site.blood: fn run -->
 ```blood
 fn run() -> str needs { std.sys.Fs, std.sys.Stdio } fails { salt.Err } {
     provide { examples.Folder("examples") } {
-        let files = salt.World.new().transform_to(SHEET, BOOKS, INDEX)?
+        let files = salt.Stylesheet.load(SHEET)?.transform_to(BOOKS, INDEX)?
         "In ${examples.OUT}:\n${std.text.join([f.text() for f in files], "\n")}\n"
     }
 }
@@ -609,8 +605,9 @@ The library cannot write files itself. It asks `Outside.store`, as it asks `fetc
 ```blood
 test "a stylesheet cannot write elsewhere" {
     provide { std.sys.Host, examples.Folder("examples") } {
+        let site = salt.Stylesheet.load(SHEET)?
         for uri in ["app:/../elsewhere.html", "file:///C:/elsewhere.html"] {
-            assert (try salt.World.new().transform_to(SHEET, BOOKS, salt.DestinationUri.of(uri))) is .Err(salt.Err { code: "XTDE1460", .. })
+            assert (try site.transform_to(BOOKS, salt.DestinationUri.of(uri))) is .Err(salt.Err { code: "XTDE1460", .. })
         }
     }
 }
@@ -676,21 +673,15 @@ public static void main(String[] args) throws SaxonApiException {
 </xsl:function>
 ```
 
-`salt.Stylesheet.load(SHEET)?` compiles it once. `start` gives a world for one run, with the compiled stylesheet in it, which takes far less time than compiling. It can also
-go to another thread:
+`call_function` calls one, with a tuple of arguments. The stylesheet is compiled once, however often it is used, and can go to another thread:
 
 <!-- code examples/prices.blood: fn total -->
 ```blood
-/// Calls `p:total`. Each call is a run of its own.
-fn total(rules: salt.Stylesheet, price: str, copies: i64, country: str) -> str needs { salt.Outside } fails { salt.Err } {
-    let w = rules.start()
-    // Untyped, so that the text becomes the decimal that the function wants. With an f64, 0.1 would not be 0.1 any more.
-    let v = w.call_function(TOTAL, [w.untyped(price), w.val(copies), w.val(country)])?
-    w.to_text(v)?
-}
+/// `p:total(price, copies, country)`. The price is a text, which becomes the decimal that the function wants. With an f64, 0.1 would not be 0.1 any more.
+fn total(rules: salt.Stylesheet, sale: (str, i64, str)) -> str needs { salt.Outside } fails { salt.Err } { rules.call_function(TOTAL, sale)?.to_text()? }
 ```
 
-When a run is a whole transformation, `transform` and `transform_to` of the stylesheet do it without `start`, as in [swap](#swap-fpml-514).
+`to_text`, `to_number` and `to_integer` give the answer as something of Blood, and `to_json` gives a map, for `std.json.decode`.
 
 <!-- output prices -->
 ```
@@ -718,21 +709,16 @@ static String total(XsltExecutable rules, String price, long copies, String coun
 
 ## errors: what went wrong
 
-`e.show()` is the whole error in one line: its code, what is wrong, and where. What `xsl:message` said is there too, also after an error:
+`e.show()` is the whole error in one line: its code, what is wrong, and where. `attempt` is a `transform` that also gives what `xsl:message`
+said, whether it went well or not:
 
 <!-- code examples/errors.blood: fn attempt -->
 ```blood
-/// The result of a stylesheet, or what is wrong with it.
-fn attempt(body: str) -> str needs { salt.Outside } {
-    let w = salt.World.new()
-    let result = try {
-        // The URI is made up. Errors name it, so with files it is that of the file.
-        w.compile_text("$START$body$END", salt.SourceUri.of("app:/my.xsl"))?
-        w.write_result(w.run_sheet(context: w.parse_doc("<books/>")?)?)?
-    }
-    // The messages are there after an error too.
-    let lines = w.messages()
-    lines.push(match result { .Ok(s) => s.clone(), .Err(e) => e.show() })
+/// What a stylesheet says, and then its result, or what went wrong.
+fn attempt(sheet: str) -> str needs { salt.Outside } fails { salt.Err } {
+    let a = salt.Stylesheet.parse(sheet, HERE)?.attempt()
+    let lines = a.messages.clone()
+    lines.push(match a.result { .Ok(s) => s.clone(), .Err(e) => e.show() })
     std.text.join(lines, "\n")
 }
 ```
@@ -752,16 +738,16 @@ Q{urn:mine}empty: There are no books in it at line 3 of app:/my.xsl
 <!-- code examples/java/Errors.java: static String attempt -->
 ```java
 // The result of a stylesheet, or what is wrong with it.
-static String attempt(String body) {
+static String attempt(String sheet) {
     Processor saxon = new Processor(false);
     StringBuilder out = new StringBuilder();
     try {
-        Xslt30Transformer t = saxon.newXsltCompiler().compile(new StreamSource(new StringReader(START + body + END), "app:/my.xsl")).load30();
+        Xslt30Transformer t = saxon.newXsltCompiler().compile(new StreamSource(new StringReader(sheet), "app:/my.xsl")).load30();
         t.setMessageHandler(m -> out.append(m.getStringValue()).append("\n"));
         // Saxon also tells standard error, unless there is somebody else to tell.
         t.setErrorReporter(e -> {});
         StringWriter text = new StringWriter();
-        t.applyTemplates(saxon.newDocumentBuilder().build(new StreamSource(new StringReader("<books/>"))), t.newSerializer(text));
+        t.callTemplate(null, t.newSerializer(text));
         out.append(text);
     } catch (SaxonApiException e) {
         out.append(show(e.getErrorCode(), e.getMessage(), e.getLineNumber()));
@@ -957,10 +943,8 @@ The engine counts how deep a stylesheet is in itself, and stops before the stack
 /// Runs it with what the engine may use of the stack.
 fn sum(n: i64, stack: u64) -> str {
     provide { salt.Outside.Nothing } {
-        let w = salt.World.new()
-        w.on_stack(stack)
-        w.param_val("n", w.val(n))
-        match try w.transform_text(Texts {}.sum) { .Ok(s) => s, .Err(e) => e.show() }
+        let result = try { salt.Stylesheet.parse(Texts {}.sum)?.on_stack(stack).param("n", n).transform()? }
+        match result { .Ok(s) => s, .Err(e) => e.show() }
     }
 }
 ```

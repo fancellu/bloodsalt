@@ -21,7 +21,7 @@ pub fn main() -> u8 fails { std.sys.IoError } { provide { std.sys.Host } { examp
 
 test "payments, worked out without the stylesheet" {
     provide { std.sys.Host, examples.Folder("examples") } {
-        let csv = salt.World.new().transform(SHEET, TRADE, mode: CSV)?
+        let csv = salt.Stylesheet.load(SHEET)?.transform(TRADE, mode: CSV)?
         // 10 million at 2.85% for 360 of 360 days, and for the 362 days until Monday 28 May 2029.
         assert csv.contains("2026-05-26,2027-05-26,365,,EUR,285000\n")
         assert csv.contains("2028-05-26,2029-05-28,367,,EUR,286583.33\n")
