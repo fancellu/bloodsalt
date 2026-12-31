@@ -20,7 +20,7 @@ fn World.sort_hows(mut w: World, at: u32, n: u32) -> Vec<SortHow> needs { Outsid
         let cased = own(trim_ws(w.avt_str(s.case_order, "")?))
         if s.case_order != NONE && cased != "upper-first" && cased != "lower-first" { fail err("XTDE0030", "case-order must be upper-first or lower-first") }
         let lang = own(trim_ws(w.avt_str(s.lang, "")?))
-        if lang != "" && !is_language(lang) { fail err("XTDE0030", "${show_short(lang)} is not a language") }
+        if !lang.is_empty() && !is_language(lang) { fail err("XTDE0030", "${show_short(lang)} is not a language") }
         let stable = own(trim_ws(w.avt_str(s.stable, "yes")?))
         if !in_list(stable, ["yes", "no", "true", "false", "1", "0"]) { fail err("XTDE0030", "stable must be yes or no") }
         let coll = w.scs[s.sc].coll
@@ -28,7 +28,7 @@ fn World.sort_hows(mut w: World, at: u32, n: u32) -> Vec<SortHow> needs { Outsid
             let u = own(trim_ws(w.avt_str(s.coll, "")?))
             let base = own(w.symv(w.scs[s.sc].base))
             coll = w.coll_id(u, base) catch { Err { .. } => { fail err("XTDE1035", "unknown collation ${show_short(u)}") } }
-        } else if lang != "" || cased != "" {
+        } else if !lang.is_empty() || !cased.is_empty() {
             coll = w.coll_id(if cased == "upper-first" { "$UCA?caseFirst=upper" } else { "$UCA?caseFirst=lower" }, "")?
         }
         out.push(SortHow { down: order == "descending", coll, number: dtype == "number", text: dtype == "text", lang: w.sym(lang) })
@@ -532,7 +532,7 @@ fn World.try_run(mut w: World, at: u32, x: u32) needs { Outside } fails { Err } 
     }
     let .Err(e) = r else { return }
     let e = e.clone()
-    if e.fatal || e.code == "XTDE0640" && e.ns == "" { fail e }
+    if e.fatal || e.code == "XTDE0640" && e.ns.is_empty() { fail e }
     if x == 0 && w.st.len() > b { fail err("XTDE3530", "the output of xsl:try cannot be taken back: ${e.code} ${e.msg}") }
     // What was being worked out when it happened can be tried again.
     w.restore(m)
@@ -548,13 +548,13 @@ fn World.try_run(mut w: World, at: u32, x: u32) needs { Outside } fails { Err } 
         for j in c.errors..c.errors + c.nerrors { if w.name_matches(w.err_tests[w.kids[j]], code) { hit = true } }
         if !hit { continue }
         let mark = w.vs.len()
-        let pfx = if e.ns == "" { "err" } else { e.pfx }
+        let pfx = if e.ns.is_empty() { "err" } else { e.pfx }
         let ps = w.sym(pfx)
         let six: Vec<Option<Item>> = [
             .Some(.QName { t: .QName, name: code, pfx: ps }),
-            if e.msg == "" { .None } else { .Some(w.str(e.msg)) },
+            if e.msg.is_empty() { .None } else { .Some(w.str(e.msg)) },
             .None,
-            if e.module == "" { .None } else { .Some(w.str(e.module)) },
+            if e.module.is_empty() { .None } else { .Some(w.str(e.module)) },
             if e.line == 0 { .None } else { .Some(int(e.line.to_i64())) },
             .None,
         ]
@@ -587,5 +587,5 @@ fn World.calm(mut w: World) {
 
 /// The code of an error as a name.
 pub fn World.err_name(mut w: World, e: Err) -> u32 {
-    w.name_of(if e.ns == "" { NS_ERR } else if e.ns == "-" { "" } else { e.ns }, e.code)
+    w.name_in(if e.ns.is_empty() { NS_ERR } else if e.ns == "-" { "" } else { e.ns }, e.code)
 }

@@ -4,7 +4,7 @@ namespace salt
 
 /// The base URI of a node, with `xml:base` attributes on the way up; empty when there is none.
 pub fn World.base_uri(mut w: World, n: u32) -> str {
-    let xml = w.name_of(NS_XML, "base")
+    let xml = w.name_in(NS_XML, "base")
     let rel: Vec<str> = []
     let i = n
     let out: str = ""
@@ -41,7 +41,7 @@ pub fn World.name_and_prefix(mut w: World, x: Item) -> Option<(u32, u32)> {
     match x {
         .Node(n) => {
             let y = w.nodes[n]
-            if y.name == NONE || y.kind is .Ns && w.local(y.name) == "" { .None } else { .Some((y.name, y.pfx)) }
+            if y.name == NONE || y.kind is .Ns && w.local(y.name).is_empty() { .None } else { .Some((y.name, y.pfx)) }
         },
         .Ns { pfx, .. } => if pfx == 0 { .None } else { .Some((w.name(0, pfx), 0)) },
         _ => .None,
@@ -125,7 +125,7 @@ fn World.fn_node(mut w: World, g: Builtin, sc: u32, a: Args) fails { Err } {
             }
             let n: u32 = match x { .Node(n) => n, .Ns { el, .. } => el, _ => { fail err("XPTY0004", "lang() needs a node") } }
             let want = std.text.lower(w.arg_str(a, 0))
-            let name = w.name_of(NS_XML, "lang")
+            let name = w.name_in(NS_XML, "lang")
             let i = n
             let r = false
             while i != NONE {
@@ -150,9 +150,9 @@ fn World.fn_node(mut w: World, g: Builtin, sc: u32, a: Args) fails { Err } {
             let q = w.arg_str(a, 1)
             if !is_qname(q) { fail err("FOCA0002", "${show_short(q)} is not a QName") }
             let (p, l) = split_qname(q)
-            if p != "" && u == "" { fail err("FOCA0002", "a prefix without a namespace") }
+            if !p.is_empty() && u.is_empty() { fail err("FOCA0002", "a prefix without a namespace") }
             let ps = w.sym(p)
-            w.push(.QName { t: .QName, name: w.name_of(u, l), pfx: ps })
+            w.push(.QName { t: .QName, name: w.name_in(u, l), pfx: ps })
         },
         .ResolveQName => {
             if a.len(0) == 0 { return }
@@ -253,7 +253,7 @@ fn World.fn_node(mut w: World, g: Builtin, sc: u32, a: Args) fails { Err } {
                 .BaseUri => {
                     if x is .Node(n) && !(w.nodes[n].kind is .Ns) {
                         let u = w.base_uri(n)
-                        if u != "" {
+                        if !u.is_empty() {
                             let e = w.str_t(.Uri, u)
                             w.push(e)
                         }
@@ -262,7 +262,7 @@ fn World.fn_node(mut w: World, g: Builtin, sc: u32, a: Args) fails { Err } {
                 .DocumentUri => {
                     if x is .Node(n) && w.nodes[n].kind is .Doc {
                         let i = w.nodes[n].nsm
-                        if i != NONE && w.docs[i].uri != "" {
+                        if i != NONE && !w.docs[i].uri.is_empty() {
                             let e = w.str_t(.Uri, w.docs[i].uri.clone())
                             w.push(e)
                         }
@@ -304,7 +304,7 @@ fn World.path_step(w: World, n: u32) -> str {
     let y = w.nodes[n]
     if y.kind is .Attr {
         let u = w.uri(y.name)
-        return if u == "" { "/@${w.local(y.name)}" } else { "/@Q{$u}${w.local(y.name)}" }
+        return if u.is_empty() { "/@${w.local(y.name)}" } else { "/@Q{$u}${w.local(y.name)}" }
     }
     let count: u64 = 1
     let p = y.prev

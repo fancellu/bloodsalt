@@ -228,7 +228,7 @@ pub fn Grouping.apply(g: Grouping, s: str) -> str {
         let right = n - i
         if i > 0 {
             if g.regular {
-                if right % g.at[0] == 0 { if g.text != "" { out.push(g.text) } else { out.push_scalar(g.marks[0]) } }
+                if right % g.at[0] == 0 { if !g.text.is_empty() { out.push(g.text) } else { out.push_scalar(g.marks[0]) } }
             } else {
                 for j in 0..g.at.len() {
                     if g.at[j] == right { out.push_scalar(g.marks[j]) }
@@ -242,7 +242,7 @@ pub fn Grouping.apply(g: Grouping, s: str) -> str {
 
 /// Formats a whole number that is not negative with one format token: `1`, `001`, `a`, `I`, `Ww` and so on.
 pub fn format_token(n: i64, token: str, ordinal: bool, alphabetic: bool, grouping: Option<Grouping>) -> str {
-    if token == "" { return "$n" }
+    if token.is_empty() { return "$n" }
     let first: u32 = std.text.decode_char(token, 0).c
     let len = char_count(token)
     match first {
@@ -307,7 +307,7 @@ pub fn format_token(n: i64, token: str, ordinal: bool, alphabetic: bool, groupin
 
 /// `fn:format-integer`.
 pub fn World.format_integer(w: World, x: Item, pic: str) -> str fails { Err } {
-    if pic == "" { fail pic_err("it is empty") }
+    if pic.is_empty() { fail pic_err("it is empty") }
     let token: str = pic.clone()
     let modifier: str = ""
     let semi: Option<u64> = .None
@@ -318,7 +318,7 @@ pub fn World.format_integer(w: World, x: Item, pic: str) -> str fails { Err } {
     if semi is .Some(i) {
         token = pic[..i].clone()
         modifier = pic[i + 1..].clone()
-        if token == "" { fail pic_err("nothing before the ;") }
+        if token.is_empty() { fail pic_err("nothing before the ;") }
         let m: str = modifier.clone()
         if m.starts_with("c") || m.starts_with("o") {
             m = m[1..].clone()
@@ -327,7 +327,7 @@ pub fn World.format_integer(w: World, x: Item, pic: str) -> str fails { Err } {
                 m = m[e + 1..].clone()
             }
         }
-        if m != "" && m != "a" && m != "t" { fail pic_err("an unknown modifier") }
+        if !m.is_empty() && m != "a" && m != "t" { fail pic_err("an unknown modifier") }
     }
     let has_digit = false
     for c in token.chars() {
@@ -506,7 +506,7 @@ fn short_dec(d: f64) -> BigDec {
 
 /// `fn:format-number`.
 pub fn World.format_number(w: World, x: Item, pic: str, f: DecFormat) -> str fails { Err } {
-    if pic == "" { fail pic_err("it is empty") }
+    if pic.is_empty() { fail pic_err("it is empty") }
     let parts: Vec<Vec<u32>> = [[]]
     for c in pic.chars() {
         let u: u32 = c
@@ -576,7 +576,7 @@ pub fn World.format_number(w: World, x: Item, pic: str, f: DecFormat) -> str fai
         }
         out.push_scalar(f.zero + (b[i] - '0').to_u32())
     }
-    if frac != "" {
+    if !frac.is_empty() {
         out.push_scalar(f.point)
         let c: [u8] = frac
         for i in 0..c.len() {
@@ -598,7 +598,7 @@ fn plain_flt(x: f32) -> str {
     let s: str = ""
     s.push_f32_shortest(x)
     let (d, e) = shortest(s)
-    if d == "" { return "0" }
+    if d.is_empty() { return "0" }
     sci_or_plain(false, d, e, true)
 }
 
@@ -615,14 +615,14 @@ fn date_err(msg: str) -> Err { err("FOFD1340", "the date picture is wrong: $msg"
 
 /// `,min-max` as two numbers; `*` or nothing means no limit.
 fn widths(s: str) -> (i64, i64) fails { Err } {
-    if s == "" { return (-1, -1) }
+    if s.is_empty() { return (-1, -1) }
     let body: str = s[1..].clone()
     let lo: str = body.clone()
     let hi: str = "*"
     if (try body.find("-")).ok() is .Some(i) {
         lo = body[..i].clone()
         hi = body[i + 1..].clone()
-        if hi == "" { fail date_err("a width is missing") }
+        if hi.is_empty() { fail date_err("a width is missing") }
     }
     let a: i64 = if lo == "*" { 1 } else { std.num.parse_i64(lo) ?? { fail date_err("the width $lo") } }
     let b: i64 = if hi == "*" { std.i32.MAX.to_i64() } else { std.num.parse_i64(hi) ?? { fail date_err("the width $hi") } }
@@ -672,9 +672,9 @@ fn date_number(comp: u8, value: i64, f: str, defaulted: bool) -> str fails { Err
     } else if primary.len() > 1 && primary.ends_with("t") {
         primary = primary[..primary.len() - 1].clone()
     }
-    let all_digits = primary != ""
+    let all_digits = !primary.is_empty()
     let some_digits = false
-    let hashes_or_digits = primary != ""
+    let hashes_or_digits = !primary.is_empty()
     let count: i64 = 0
     for c in primary.chars() {
         count += 1
@@ -693,7 +693,7 @@ fn date_number(comp: u8, value: i64, f: str, defaulted: bool) -> str fails { Err
     if comp == 'Y' {
         min = 0
         max = 0
-        if wide != "" { max = widths(wide)?.1 } else if some_digits {
+        if !wide.is_empty() { max = widths(wide)?.1 } else if some_digits {
             for c in primary.chars() {
                 if c == '#' { max += 1 } else if digit_value(c) is .Some(_) {
                     min += 1
@@ -708,7 +708,7 @@ fn date_number(comp: u8, value: i64, f: str, defaulted: bool) -> str fails { Err
         let lo = widths(wide)?.0
         return padded(format_token(value, primary, ordinal, false, .None), lo)
     }
-    if wide != "" {
+    if !wide.is_empty() {
         let r = widths(wide)?
         min = std.num.max(min, r.0)
         max = if max == no_max { r.1 } else { std.num.max(max, r.1) }
@@ -741,7 +741,7 @@ fn date_number(comp: u8, value: i64, f: str, defaulted: bool) -> str fails { Err
         let first_hash = (try primary.find("#")).ok()
         if first_hash is .Some(i) {
             let rest: str = primary[i..].clone()
-            if i == 0 || rest.replace("#", "") != "" { fail date_err("fractional seconds $primary") }
+            if i == 0 || !rest.replace("#", "").is_empty() { fail date_err("fractional seconds $primary") }
         }
         let s: str = if value == 0 { "0" } else { cut(pad(value, 6), max) }
         while s.len().to_i64() < min { s.push("0") }
@@ -802,11 +802,11 @@ fn zone_text(tz: i16, comp: u8, f: str) -> str fails { Err } {
         f = f[..i].clone()
     }
     if tz == NO_TZ { return if f == "Z" { "J" } else { "" } }
-    if f == "" && wide != "" {
+    if f.is_empty() && !wide.is_empty() {
         let (min, max) = widths(wide)?
         f = if min <= 1 { if max >= 4 { "0:00" } else { "0" } } else if min <= 4 { if max >= 5 { "00:00" } else { "00" } } else { "00:00" }
     }
-    if f == "" { f = "00:00" }
+    if f.is_empty() { f = "00:00" }
     if f.ends_with("t") {
         if tz == 0 { return "Z" }
         f = f[..f.len() - 1].clone()
@@ -876,7 +876,7 @@ fn week_in_month(s: i64) -> i64 {
 /// `fn:format-dateTime` and the other two. `part` is 0 for date and time, 1 for a date, 2 for a time.
 pub fn format_dt(s: i64, ns: u32, tz: i16, part: u32, pic: str, lang: str, calendar: str, abbr: str) -> str fails { Err } {
     let out: str = ""
-    if calendar != "" {
+    if !calendar.is_empty() {
         let c = trim_ws(calendar)
         let name: str = c.to_owned()
         if name.starts_with("Q{}") { name = name[3..].clone() }
@@ -893,7 +893,7 @@ pub fn format_dt(s: i64, ns: u32, tz: i16, part: u32, pic: str, lang: str, calen
             out.push("[Calendar: AD]")
         }
     }
-    if lang != "" && !lang.starts_with("en") { out.push("[Language: en]") }
+    if !lang.is_empty() && !lang.starts_with("en") { out.push("[Language: en]") }
     let c = civil(s, ns)
     let b: [u8] = pic
     let i: u64 = 0
@@ -921,12 +921,12 @@ pub fn format_dt(s: i64, ns: u32, tz: i16, part: u32, pic: str, lang: str, calen
             if !(x == 32 || x == 9 || x == 10 || x == 13) { spec.push_scalar(x) }
         }
         i = close + 1
-        if spec == "" { fail date_err("an empty component") }
+        if spec.is_empty() { fail date_err("an empty component") }
         let sb: [u8] = spec
         let comp = sb[0]
         if comp >= 128 { fail date_err("an unknown component $spec") }
         let f: str = spec[1..].clone()
-        let defaulted = f == "" || f.starts_with(",")
+        let defaulted = f.is_empty() || f.starts_with(",")
         if defaulted {
             let d: str = match comp { 'F' => "Nn", 'P' => "n", 'C' | 'E' => "N", 'm' | 's' => "01", 'z' | 'Z' => "", _ => "1" }
             f = "$d$f"
@@ -948,7 +948,7 @@ pub fn format_dt(s: i64, ns: u32, tz: i16, part: u32, pic: str, lang: str, calen
             's' => out.push(date_number(comp, c.s, f, defaulted)?),
             'f' => out.push(date_number(comp, (c.ns / 1000).to_i64(), f, defaulted)?),
             'P' => out.push(date_number(comp, c.h * 60 + c.mi, f, defaulted)?),
-            'z' | 'Z' => out.push(if abbr != "" && comp == 'Z' && in_list(f, ["N", "n", "Nn"]) { if f == "n" { std.text.ascii_lower_str(abbr) } else { abbr.clone() } } else { zone_text(tz, comp, f)? }),
+            'z' | 'Z' => out.push(if !abbr.is_empty() && comp == 'Z' && in_list(f, ["N", "n", "Nn"]) { if f == "n" { std.text.ascii_lower_str(abbr) } else { abbr.clone() } } else { zone_text(tz, comp, f)? }),
             'C' => out.push("Gregorian"),
             'E' => out.push(if c.y > 0 { "AD" } else { "BC" }),
             _ => { fail date_err("an unknown component $spec") },

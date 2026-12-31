@@ -19,17 +19,14 @@ struct Texts {
 /// Runs it with what the engine may use of the stack.
 fn sum(n: i64, stack: u64) -> str {
     provide { salt.Outside.Nothing } {
-        let result: Result<str, salt.Err> = try {
-            let w = salt.World.new()
-            w.on_stack(stack)
-            let x = salt.Xc { c: salt.Comp {} }
-            let top = w.parse_sheet(Texts {}.sum, "")?
-            w.compile_sheet(mut x, "", top)?
-            let v = w.run_sheet(salt.Run { params: [(w.name_of("", "n"), w.keep_one(salt.int(n)))] })?
-            let how = w.main_props()
-            w.write(v, how)?
+        let w = salt.World.new()
+        w.on_stack(stack)
+        w.param_val("n", w.val(n))
+        let result = try {
+            w.compile_text(Texts {}.sum)?
+            w.to_text(w.run_sheet()?)?
         }
-        match result { .Ok(s) => s, .Err(e) => "${e.msg} (${e.code})" }
+        match result { .Ok(s) => s, .Err(e) => e.show() }
     }
 }
 
@@ -44,11 +41,9 @@ fn run() -> str needs { std.sys.Threads } {
     out
 }
 
-pub fn main() needs { std.sys.Threads } fails { std.sys.IoError } {
-    provide { std.sys.Host } { std.sys.Stdio.write_out(run())? }
-}
+pub fn main() -> u8 needs { std.sys.Threads } fails { std.sys.IoError } { provide { std.sys.Host } { examples.show(.Ok(run()))? } }
 
 test "a sum, and one that is too deep" {
     assert sum(10, 3 * MB) == "55"
-    assert sum(1_000_000, 3 * MB).ends_with("(XPDY0130)")
+    assert sum(1_000_000, 3 * MB).starts_with("XPDY0130")
 }

@@ -1,0 +1,25 @@
+/// Builds all examples, each as a program of its own, and one that has them all: `blood run examples.build.main`.
+/// They go to `build/examples`, and the files that some of them write to `build/examples/out`.
+namespace examples.build
+
+const OUT: str = "build/examples"
+
+pub fn main() -> u8 fails { std.sys.IoError } {
+    provide { std.sys.Host } {
+        std.sys.Fs.make_dir_all(examples.at(OUT))?
+        if !build("examples.main", "examples")? { return 1 }
+        for name in examples.NAMES { if !build("examples.$name.main", name)? { return 1 } }
+        0
+    }
+}
+
+/// Builds one and says so. One after the other, as Blood would make them wait for each other anyway.
+fn build(entry: str, name: str) -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
+    let file = "${examples.at(OUT)}/$name${if std.os.target() is .Windows { ".exe" } else { "" }}"
+    let command = std.sys.command("blood")
+    for a in ["build", entry.clone(), "-o", file.clone()] { std.sys.arg(mut command, a.clone()) }
+    let done = std.sys.run_batch([command], 1)?
+    let good = done[0].status is .Code(0)
+    if good { std.sys.Stdio.write_out("$file\n")? } else { std.sys.Stdio.eprintln("$file failed:\n${done[0].stdout}${done[0].stderr}") }
+    good
+}

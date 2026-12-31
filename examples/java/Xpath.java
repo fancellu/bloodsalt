@@ -19,6 +19,23 @@ class Xpath {
         return list;
     }
 
+    // The titles of the books that cost less. The price is a variable, never a part of the text.
+    static XdmValue cheaper(Processor saxon, XdmNode doc, double max) throws SaxonApiException {
+        XPathCompiler xpath = saxon.newXPathCompiler();
+        xpath.declareVariable(new QName("max"));
+        XPathSelector s = xpath.compile("//book[price < $max]/string(title)").load();
+        s.setContextItem(doc);
+        s.setVariable(new QName("max"), new XdmAtomicValue(max));
+        return s.evaluate();
+    }
+
+    // Any value as text, whatever it is.
+    static String show(Processor saxon, XdmValue v) throws SaxonApiException {
+        Serializer adaptive = saxon.newSerializer();
+        adaptive.setOutputProperty(Serializer.Property.METHOD, "adaptive");
+        return adaptive.serializeToString(v);
+    }
+
     public static void main(String[] args) throws SaxonApiException {
         Processor saxon = new Processor(false);
         XPathCompiler xpath = saxon.newXPathCompiler();
@@ -27,35 +44,13 @@ class Xpath {
         System.out.println("sum: " + xpath.evaluateSingle("sum(1 to 10)", null));
 
         XdmNode doc = saxon.newDocumentBuilder().build(new File("examples/data/books.xml"));
-        System.out.println("oldest: " + xpath.evaluateSingle("//book[year = min(//year)]/title", doc).getStringValue());
-
         double total = 0;
         for (Book b : readBooks(xpath, doc)) {
-            System.out.println("  " + b.year() + "  " + b.title());
+            System.out.println(b.year() + "  " + b.title());
             total += b.price();
         }
         System.out.println("all together: " + total);
-
-        xpath.declareNamespace("my", "urn:mine");
-        XPathSelector letters = xpath.compile("string-length(.) || ' letters'").load();
-        for (String word : List.of("blood", "salt")) {
-            letters.setContextItem(new XdmAtomicValue(word));
-            System.out.println(word + ": " + letters.evaluateSingle());
-        }
-
-        // Values of your own are variables. They need a compiler of their own, as all its expressions want the value.
-        XPathCompiler withMax = saxon.newXPathCompiler();
-        withMax.declareVariable(new QName("max"));
-        XPathSelector cheap = withMax.compile("//book[price < $max]/title").load();
-        cheap.setContextItem(doc);
-        cheap.setVariable(new QName("max"), new XdmAtomicValue(9.0));
-        for (XdmItem t : cheap) System.out.println("cheap: " + t.getStringValue());
-
-        xpath.declareNamespace("map", "http://www.w3.org/2005/xpath-functions/map");
-        XdmValue any = xpath.evaluate("map { 'genres': array { distinct-values(//@genre) }, 'n': count(//book) }", doc);
-        Serializer adaptive = saxon.newSerializer(System.out);
-        adaptive.setOutputProperty(Serializer.Property.METHOD, "adaptive");
-        adaptive.serializeXdmValue(any);
-        System.out.println();
+        System.out.println("cheap: " + show(saxon, cheaper(saxon, doc, 9.0)));
+        System.out.println("genres: " + show(saxon, xpath.evaluate("array { distinct-values(//@genre) }", doc)));
     }
 }

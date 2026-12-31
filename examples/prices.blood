@@ -1,15 +1,14 @@
 /// A stylesheet as a library: Blood calls its functions. It is compiled once, and used many times.
 namespace examples.prices
 
+const SHEET: salt.Uri = salt.Uri.of("app:/sheets/prices.xsl")
+
 /// A stylesheet that is compiled and has not run.
 struct Rules { ready: salt.World }
 
 fn load() -> Rules needs { salt.Outside } fails { salt.Err } {
     let w = salt.World.new()
-    let x = salt.Xc { c: salt.Comp {} }
-    let sheet = "app:/sheets/prices.xsl"
-    let top = w.open_sheet(sheet)?
-    w.compile_sheet(mut x, sheet, top)?
+    w.compile_sheet(SHEET)?
     Rules { ready: w }
 }
 
@@ -17,16 +16,9 @@ fn load() -> Rules needs { salt.Outside } fails { salt.Err } {
 fn Rules.total(r: Rules, price: str, copies: i64, country: str) -> str needs { salt.Outside } fails { salt.Err } {
     let w = r.ready.clone()
     // Untyped, so that the text becomes the decimal that the function wants. With an f64, 0.1 would not be 0.1 any more.
-    let a = w.str_t(.Untyped, price)
-    let c = w.str(country)
-    let result = w.run_sheet(salt.Run {
-        function: w.name_of("urn:example:prices", "total")
-        args: [w.keep_one(a), w.keep_one(salt.int(copies)), w.keep_one(c)]
-        // The value itself, and not a document with its text.
-        raw: true
-    })?
-    // `as="xs:decimal"` says that there is one.
-    w.atom_str(w.val_at(result, 0))
+    let args = [w.untyped(price), w.val(copies), w.val(country)]
+    let total = w.call_function(w.name_in("urn:example:prices", "total"), args.to_vec())?
+    w.to_text(total)?
 }
 
 fn run() -> str needs { std.sys.Fs, std.sys.Stdio } fails { salt.Err } {
@@ -42,9 +34,7 @@ fn run() -> str needs { std.sys.Fs, std.sys.Stdio } fails { salt.Err } {
     }
 }
 
-pub fn main() fails { salt.Err, std.sys.IoError } {
-    provide { std.sys.Host } { std.sys.Stdio.write_out(run()?)? }
-}
+pub fn main() -> u8 fails { std.sys.IoError } { provide { std.sys.Host } { examples.show(try run())? } }
 
 test "each thread can have a copy" {
     provide { std.sys.Host, std.sys.Threads.Live, examples.Folder("examples") } {

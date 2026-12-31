@@ -44,11 +44,11 @@ fn World.number_op(mut w: World, x: u32) needs { Outside } fails { Err } {
     let gsep = w.avt_str(s.gsep, "")?
     let gsize_text = own(trim_ws(w.avt_str(s.gsize, "")?))
     let gsize: u64 = 0
-    if gsize_text != "" { gsize = std.num.parse_u64(gsize_text) ?? { fail err("XTDE0030", "grouping-size must be a number") } }
+    if !gsize_text.is_empty() { gsize = std.num.parse_u64(gsize_text) ?? { fail err("XTDE0030", "grouping-size must be a number") } }
     let starts_: Vec<i64> = []
     for t in words(w.avt_str(s.start, "1")?) { starts_.push(std.num.parse_i64(t) ?? { fail err("XTDE0030", "start-at must be whole numbers") }) }
     let lang = own(trim_ws(w.avt_str(s.lang, "")?))
-    if lang != "" && !is_language(lang) { fail err("XTDE0030", "${show_short(lang)} is not a language") }
+    if !lang.is_empty() && !is_language(lang) { fail err("XTDE0030", "${show_short(lang)} is not a language") }
     let nums: Vec<Result<i64, str>> = []
     if s.value != NONE {
         let b = w.st.len()
@@ -117,7 +117,7 @@ fn World.number_op(mut w: World, x: u32) needs { Outside } fails { Err } {
                 let zero: u32 = match digit_value(c) { .Some(d) => c - d, .None => '0' }
                 let b: [u8] = q
                 for i in 0..b.len() {
-                    if gsep != "" && gsize > 0 && i > 0 && (b.len() - i) % gsize == 0 { out.push(gsep) }
+                    if !gsep.is_empty() && gsize > 0 && i > 0 && (b.len() - i) % gsize == 0 { out.push(gsep) }
                     if std.text.is_ascii_digit(b[i]) { out.push_scalar(zero + (b[i] - '0').to_u32()) } else { out.push(q[i..i + 1]) }
                 }
             },
@@ -128,11 +128,11 @@ fn World.number_op(mut w: World, x: u32) needs { Outside } fails { Err } {
                 }
                 let grouping: Option<Grouping> = .None
                 let c: u32 = std.text.decode_char(t, 0).c
-                if gsep != "" && gsize > 0 && digit_value(c) is .Some(d) {
+                if !gsep.is_empty() && gsize > 0 && digit_value(c) is .Some(d) {
                     let mark: u32 = std.text.decode_char(gsep, 0).c
                     grouping = .Some(Grouping { plain: t.clone(), at: [gsize], marks: [mark], regular: true, text: gsep.clone(), zero: c - d, min: char_count(t) })
                 }
-                out.push(format_token(v, t, ordinal != "" && ordinal != "no", letter == "alphabetic", grouping))
+                out.push(format_token(v, t, !ordinal.is_empty() && ordinal != "no", letter == "alphabetic", grouping))
             },
         }
     }

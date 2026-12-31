@@ -37,7 +37,7 @@ pub fn zone_at(name: str, t: i64) -> Option<ZoneTime> {
         } else { v = v * 36 + (if c <= '9' { c - '0' } else { c - 'a' + 10 }).to_i64() }
     }
     // After the last change that is known, the rule goes on.
-    if !past && parts[3] != "" && by_rule(parts[3], t) is .Some(z) { return .Some(z) }
+    if !past && !parts[3].is_empty() && by_rule(parts[3], t) is .Some(z) { return .Some(z) }
     .Some(ZoneTime { min: kinds[kind].min, abbr: kinds[kind].abbr.clone() })
 }
 
@@ -51,7 +51,7 @@ fn zone_line(name: str) -> Option<str> {
             if z.byte(want.len()) == '|' { return .Some(own(z)) }
             if z.byte(want.len()) == '>' { next = own(z[want.len() + 1..]) }
         }
-        if next == "" { return .None }
+        if next.is_empty() { return .None }
         want = next
     }
     .None

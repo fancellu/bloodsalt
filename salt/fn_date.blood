@@ -107,7 +107,7 @@ fn parse_ietf(s: str) -> Option<Item> {
     let ns: u32 = 0
     let tz: i16 = 0
     let first = c.letters()
-    if first != "" {
+    if !first.is_empty() {
         let day = false
         for d in days { if d == first { day = true } }
         if day {
@@ -117,7 +117,7 @@ fn parse_ietf(s: str) -> Option<Item> {
         }
     }
     let month = 0i64
-    if first != "" {
+    if !first.is_empty() {
         // asctime: Jun 6 07:29:35 1994
         for i in 0..months.len() { if months[i] == first { month = i.to_i64() + 1 } }
         if month == 0 { return .None }

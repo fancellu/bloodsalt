@@ -242,7 +242,7 @@ fn World.value_of(mut w: World, mut x: Xc, n: u32, code: str) -> u32 needs { Out
 fn World.empty_but(mut w: World, x: Xc, n: u32, name: str) -> bool {
     let c = w.first_child(n)
     while c != NONE {
-        if w.nodes[c].kind is .Elem && !x.gone.contains(c) && !(name != "" && w.is_xsl(c, name)) { return false }
+        if w.nodes[c].kind is .Elem && !x.gone.contains(c) && !(!name.is_empty() && w.is_xsl(c, name)) { return false }
         if w.nodes[c].kind is .Text && w.text_counts(c) { return false }
         c = w.next_sibling(c)
     }
@@ -1358,7 +1358,7 @@ fn World.compile_accumulator(mut w: World, mut x: Xc, t: Todo) needs { Outside }
     w.pr.accs[a].ty = ty
     let c = w.first_child(n)
     let some = false
-    let value = w.name_of("", "value")
+    let value = w.name_of("value")
     while c != NONE {
         if w.is_xsl(c, "accumulator-rule") && !x.gone.contains(c) {
             some = true

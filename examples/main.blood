@@ -1,0 +1,66 @@
+/// All examples in one program: `blood run examples.build.main`, and then `build/examples/examples hello`.
+namespace examples
+
+const NAMES: [str; 11] = ["hello", "xpath", "books", "sales", "orders", "site", "prices", "errors", "mistakes", "swap", "deep"]
+
+/// What an example prints.
+fn output(name: str) -> str needs { std.sys.Fs, std.sys.Stdio, std.sys.Threads } fails { salt.Err } {
+    match name {
+        "hello" => examples.hello.run()?,
+        "xpath" => examples.xpath.run()?,
+        "books" => examples.books.run()?,
+        "sales" => examples.sales.run()?,
+        "orders" => examples.orders.run()?,
+        "site" => examples.site.run()?,
+        "prices" => examples.prices.run()?,
+        "errors" => examples.errors.run(),
+        "mistakes" => examples.mistakes.run(),
+        "swap" => examples.swap.run()?,
+        "deep" => examples.deep.run(),
+        _ => { fail salt.err("", "there is no example $name") },
+    }
+}
+
+/// Prints what an example gives, or what went wrong. The answer is the exit status.
+fn show(r: Result<str, salt.Err>) -> u8 needs { std.sys.Stdio } fails { std.sys.IoError } {
+    match r {
+        .Ok(text) => {
+            std.sys.Stdio.write_out(text)?
+            0
+        },
+        .Err(e) => {
+            std.sys.Stdio.eprintln(e.show())
+            1
+        },
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Threads } fails { std.sys.IoError } {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        if args.len() == 0 {
+            std.sys.Stdio.write_out("Say which: all, ${std.text.join(NAMES.to_vec(), ", ")}\n")?
+            return 2
+        }
+        for name in if args[0] == "all" { NAMES.to_vec() } else { args } {
+            if args[0] == "all" { std.sys.Stdio.write_out("\n==== $name\n")? }
+            let status = show(try output(name))?
+            if status != 0 { return status }
+        }
+        0
+    }
+}
+
+test "every example has its name here" {
+    provide { std.sys.Host, std.sys.Threads.Live } {
+        for name in NAMES { assert output(name)?.len() > 0 }
+        // These are no examples, but help them.
+        let others: Vec<str> = ["main", "folder", "package"]
+        for f in std.sys.Fs.list(at("examples"))? {
+            if !f.name.ends_with(".blood") { continue }
+            let name = f.name[..f.name.len() - 6]
+            assert NAMES.to_vec().contains(name) || others.contains(name)
+        }
+        assert (try output("nothing")).is_err()
+    }
+}

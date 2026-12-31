@@ -45,7 +45,7 @@ fn run_here(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.C
     if args[0] == "xpath" { return show_xpath(args[1]) }
     try {
         let wanted: Set<str> = Set.new()
-        for x in std.sys.Stdio.read_all_bytes(std.u64.MAX)?.to_str()?.lines() { if x != "" { let _ = wanted.insert(x.clone()) } }
+        for x in std.sys.Stdio.read_all_bytes(std.u64.MAX)?.to_str()?.lines() { if !x.is_empty() { let _ = wanted.insert(x.clone()) } }
         if args[1] == "qt3" { run_qt3(args[2], args[3], wanted)? } else { run_xslt(args[2], args[3], wanted)? }
         0
     } catch {

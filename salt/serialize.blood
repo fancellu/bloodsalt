@@ -119,7 +119,7 @@ fn Ser.escaped(mut o: Ser, s: str, att: bool) fails { Err } {
     let i: u64 = 0
     let from: u64 = 0
     let maps = o.p.chars.len() > 0 && !o.no_maps
-    if maps && o.p.form != "" {
+    if maps && !o.p.form.is_empty() {
         // What a map replaces is not normalized, and what is normalized is not looked up again.
         let form: str = o.p.form.clone()
         o.no_maps = true
@@ -216,7 +216,7 @@ fn Ser.xml_indent(mut o: Ser) fails { Err } {
 }
 
 fn Ser.flush_white(mut o: Ser) fails { Err } {
-    if o.pending != "" {
+    if !o.pending.is_empty() {
         o.close_tag()
         let s = std.mem.take(mut o.pending)
         o.escaped(s, false)?
@@ -230,7 +230,7 @@ fn Ser.html_indent(mut o: Ser) {
 
 /// Text, with `raw` when it must not be escaped.
 fn Ser.text(mut o: Ser, s: str, raw: bool, cdata: bool) fails { Err } {
-    if s == "" { return }
+    if s.is_empty() { return }
     if o.indent && (o.html || o.xhtml) {
         let calm = o.kinds.len() > 0 && o.kinds[o.kinds.len() - 1] & 4 != 0
         if o.formatted || calm || raw || cdata {
@@ -320,9 +320,9 @@ fn Ser.declaration(mut o: Ser) fails { Err } {
     if o.html { return }
     let omit = o.p.omit == "yes"
     if !omit {
-        let v: str = if o.p.version == "" || o.xhtml && o.five { "1.0" } else { o.p.version.clone() }
+        let v: str = if o.p.version.is_empty() || o.xhtml && o.five { "1.0" } else { o.p.version.clone() }
         o.out.push_str("<?xml version=\"$v\" encoding=\"${o.p.encoding}\"")
-        if o.p.standalone != "" && o.p.standalone != "omit" { o.out.push_str(" standalone=\"${o.p.standalone}\"") }
+        if !o.p.standalone.is_empty() && o.p.standalone != "omit" { o.out.push_str(" standalone=\"${o.p.standalone}\"") }
         o.out.push_str("?>")
     }
 }
@@ -379,7 +379,7 @@ fn World.serialize_leaf(mut w: World, mut o: Ser, n: u32) fails { Err } {
             let cdata = false
             if o.p.cdata.len() > 0 && x.parent != NONE && !o.html { cdata = o.p.cdata.contains(w.nodes[x.parent].name) }
             // With a character map it is done between what the map replaces, but no map applies in a CDATA section.
-            if o.p.form != "" && (o.p.chars.len() == 0 || cdata) { s = normalize(s, o.p.form) }
+            if !o.p.form.is_empty() && (o.p.chars.len() == 0 || cdata) { s = normalize(s, o.p.form) }
             o.text(s, x.flags & RAW != 0, cdata)?
         },
         .Comment => {
@@ -395,7 +395,7 @@ fn World.serialize_leaf(mut w: World, mut o: Ser, n: u32) fails { Err } {
             if o.html && s.contains(">") { fail sere("SERE0015", "a > in a processing instruction in HTML") }
             o.before_misc()?
             o.close_tag()
-            o.out.push_str("<?${w.local(x.name)}${if s == "" && !o.html { "" } else { " " }}$s${if o.html { ">" } else { "?>" }}")
+            o.out.push_str("<?${w.local(x.name)}${if s.is_empty() && !o.html { "" } else { " " }}$s${if o.html { ">" } else { "?>" }}")
             if o.html || o.xhtml { o.after_end = false }
         },
         .Attr | .Ns => { fail sere("SENR0001", "an attribute or namespace node cannot be serialized on its own") },
@@ -424,7 +424,7 @@ fn World.serialize_start(mut w: World, mut o: Ser, n: u32, up: u32) -> Opened fa
     let uri: str = w.uri(x.name).to_owned()
     let low = std.text.ascii_lower_str(local)
     // Is this an HTML element, as the method sees it?
-    let is_html = o.html && (uri == "" || uri == NS_XHTML && o.five) || o.xhtml && uri == NS_XHTML
+    let is_html = o.html && (uri.is_empty() || uri == NS_XHTML && o.five) || o.xhtml && uri == NS_XHTML
     let pfx = x.pfx
     let nsm = x.nsm
     if (o.html || o.xhtml) && o.five && (uri == NS_XHTML || uri == "http://www.w3.org/2000/svg" || uri == "http://www.w3.org/1998/Math/MathML") && pfx != 0 {
@@ -454,7 +454,7 @@ fn World.serialize_start(mut w: World, mut o: Ser, n: u32, up: u32) -> Opened fa
     o.level += 1
     if o.indent && !(o.html || o.xhtml) {
         if o.quiet < 0 {
-            let sp = w.name_of(NS_XML, "space")
+            let sp = w.name_in(NS_XML, "space")
             if w.attr_of(n, sp) is .Some(a) && trim_ws(w.view(w.nodes[a].at, w.nodes[a].n)) == "preserve" { o.quiet = o.level }
         }
         o.same_line = true
@@ -478,7 +478,7 @@ fn World.serialize_start(mut w: World, mut o: Ser, n: u32, up: u32) -> Opened fa
     }
     if o.five {
         // HTML 5 has no prefixes for these: they are declared only where an attribute has one.
-        decls.retain { d => d.0 == "" || !in_list(d.1, [NS_XHTML, NS_SVG, NS_MATHML]) }
+        decls.retain { d => d.0.is_empty() || !in_list(d.1, [NS_XHTML, NS_SVG, NS_MATHML]) }
         let i = n + 1
         while i < x.end && w.nodes[i].kind is .Attr {
             let a = w.nodes[i]
@@ -507,7 +507,7 @@ fn World.serialize_start(mut w: World, mut o: Ser, n: u32, up: u32) -> Opened fa
     for d in decls {
         o.att_gap(wrap, first, tag)
         first = false
-        o.out.push_str(if d.0 == "" { "xmlns" } else { "xmlns:${d.0}" })
+        o.out.push_str(if d.0.is_empty() { "xmlns" } else { "xmlns:${d.0}" })
         o.out.push_str("=\"")
         o.escaped(d.1, true)?
         o.out.push_str("\"")
@@ -528,7 +528,7 @@ fn World.serialize_start(mut w: World, mut o: Ser, n: u32, up: u32) -> Opened fa
         if (is_html || o.html) && o.p.escape_uris && w.names[a.name].ns == 0 && (in_list("$low+$an", URI_ATTS) || in_list("$low+$an", URI_ATTS2) || low == "a" && an == "name") {
             v = escape_html_uri(normalize(v, "NFC"))
             o.no_maps = true
-        } else if o.p.form != "" && o.p.chars.len() == 0 {
+        } else if !o.p.form.is_empty() && o.p.chars.len() == 0 {
             v = normalize(v, o.p.form)
         }
         o.out.push_str("$name=\"")
@@ -550,7 +550,7 @@ fn World.serialize_start(mut w: World, mut o: Ser, n: u32, up: u32) -> Opened fa
     if in_script { o.script += 1 }
     if is_html && low == "head" && o.p.meta {
         // Say what the encoding is.
-        let media: str = if o.p.media == "" { "text/html" } else { o.p.media.clone() }
+        let media: str = if o.p.media.is_empty() { "text/html" } else { o.p.media.clone() }
         if o.indent {
             o.kinds.push(0)
             o.html_indent()
@@ -568,7 +568,7 @@ fn World.serialize_start(mut w: World, mut o: Ser, n: u32, up: u32) -> Opened fa
         o.out.push_str(if o.html { ">" } else if o.five { "/>" } else { " />" })
     }
     let meta = is_html && low == "head" && o.p.meta
-    Opened { end: x.end, from: i, nsm, tag, local, low, is_html, in_script, meta, plain: o.five && uri == "" }
+    Opened { end: x.end, from: i, nsm, tag, local, low, is_html, in_script, meta, plain: o.five && uri.is_empty() }
 }
 
 fn World.serialize_end(mut w: World, mut o: Ser, q: Opened) fails { Err } {
@@ -660,7 +660,7 @@ pub fn escape_html_uri(s: str) -> str {
 fn World.doctype_out(w: World, mut o: Ser, tag: str, low: str, uri: str) {
     let _ = w
     if (o.html || o.xhtml) && o.five && !o.p.has_system {
-        if o.html && !o.p.has_public || o.xhtml && low == "html" && (uri == NS_XHTML || uri == "") {
+        if o.html && !o.p.has_public || o.xhtml && low == "html" && (uri == NS_XHTML || uri.is_empty()) {
             if low == "html" {
                 o.out.push_str(if o.html { "<!DOCTYPE HTML>" } else { "<!DOCTYPE $tag>" })
                 if o.html && o.indent { o.out.push_str("\n") }
@@ -804,7 +804,7 @@ fn World.copy_inside(mut w: World, n: u32, extra: u32) {
 pub fn World.serialize(mut w: World, base: u64, p: OutProps) -> str fails { Err } {
     w.expand(base)?
     let limit = encoding_limit(p.encoding) ?? { fail sere("SESU0007", "the encoding ${p.encoding} is not supported") }
-    if p.form != "" && !in_list(p.form, ["NFC", "NFD", "NFKC", "NFKD"]) { fail sere("SESU0011", "the normalization form ${p.form} is not supported") }
+    if !p.form.is_empty() && !in_list(p.form, ["NFC", "NFD", "NFKC", "NFKD"]) { fail sere("SESU0011", "the normalization form ${p.form} is not supported") }
     if p.method == "json" { return w.json_out(base, p)? }
     if p.method == "adaptive" { return w.adaptive_out(base, p)? }
     let sole: u32 = if w.st.len() == base + 1 && w.st[base] is .Node(n) && w.nodes[n].kind is .Doc { n } else { NONE }
@@ -827,17 +827,17 @@ pub fn World.serialize(mut w: World, base: u64, p: OutProps) -> str fails { Err 
         }
         i = w.next_sibling(i)
     }
-    if method == "" {
+    if method.is_empty() {
         method = "xml"
         if first != NONE && !early && is_html_name(w.local(w.nodes[first].name).to_owned()) {
             let u: str = w.uri(w.nodes[first].name).to_owned()
-            if u == "" { method = "html" } else if u == NS_XHTML && w.local(w.nodes[first].name) == "html" && !p.v1 { method = "xhtml" }
+            if u.is_empty() { method = "html" } else if u == NS_XHTML && w.local(w.nodes[first].name) == "html" && !p.v1 { method = "xhtml" }
         }
     }
     if method == "text" {
         let (at, n) = w.node_text(doc)
         let s: str = w.view(at, n).to_owned()
-        if p.form != "" || p.chars.len() > 0 {
+        if !p.form.is_empty() || p.chars.len() > 0 {
             let t: str = ""
             for q in mapped_parts(s, p) { t.push(q.0) }
             s = t
@@ -850,17 +850,17 @@ pub fn World.serialize(mut w: World, base: u64, p: OutProps) -> str fails { Err 
     let html = method == "html"
     let xhtml = method == "xhtml"
     if !html && !xhtml && method != "xml" { fail sere("SEPM0016", "unknown output method $method") }
-    let v: str = if html || xhtml { if p.html_version != "" { p.html_version.clone() } else if html { p.version.clone() } else { "" } } else { p.version.clone() }
-    if html && v != "" && !in_list(v, ["4.0", "4.01", "5", "5.0"]) { fail sere("SESU0013", "HTML version $v is not supported") }
-    if !html && p.version != "" && p.version != "1.0" && p.version != "1.1" { fail sere("SESU0013", "XML version ${p.version} is not supported") }
+    let v: str = if html || xhtml { if !p.html_version.is_empty() { p.html_version.clone() } else if html { p.version.clone() } else { "" } } else { p.version.clone() }
+    if html && !v.is_empty() && !in_list(v, ["4.0", "4.01", "5", "5.0"]) { fail sere("SESU0013", "HTML version $v is not supported") }
+    if !html && !p.version.is_empty() && p.version != "1.0" && p.version != "1.1" { fail sere("SESU0013", "XML version ${p.version} is not supported") }
     let five = html && !v.starts_with("4") || xhtml && v.starts_with("5")
     if method == "xml" {
-        let alone = p.standalone != "" && p.standalone != "omit"
+        let alone = !p.standalone.is_empty() && p.standalone != "omit"
         if p.omit == "yes" && (alone || p.has_system && p.version == "1.1") { fail sere("SEPM0009", "no XML declaration, but standalone or a DTD needs one") }
         if (alone || p.has_system) && (roots != 1 || texts) { fail sere("SEPM0004", "standalone or a DTD needs one root element and no text beside it") }
         if p.undeclare && p.version != "1.1" { fail sere("SEPM0010", "undeclare-prefixes needs XML 1.1") }
     }
-    let indent = p.indent == "yes" || p.indent == "" && (html || xhtml)
+    let indent = p.indent == "yes" || p.indent.is_empty() && (html || xhtml)
     let o = Ser { out: std.bytes.Bytes.new(), p: p.clone(), html, xhtml, five, charset_only: v.starts_with("5"), indent, limit }
     if p.bom { o.ascii("\u{FEFF}") }
     if html { o.p.cdata = [] }
@@ -881,12 +881,12 @@ fn mapped_parts(s: str, p: OutProps) -> Vec<(str, bool)> {
         let rep: Option<str> = .None
         for m in p.chars { if m.0 == u { rep = .Some(m.1.clone()) } }
         if rep is .Some(r) {
-            if seg != "" { out.push((if p.form == "" { seg } else { normalize(seg, p.form) }, false)) }
+            if !seg.is_empty() { out.push((if p.form.is_empty() { seg } else { normalize(seg, p.form) }, false)) }
             seg = ""
             out.push((r, true))
         } else { seg.push_scalar(c) }
     }
-    if seg != "" { out.push((if p.form == "" { seg } else { normalize(seg, p.form) }, false)) }
+    if !seg.is_empty() { out.push((if p.form.is_empty() { seg } else { normalize(seg, p.form) }, false)) }
     out
 }
 
@@ -923,7 +923,7 @@ fn World.json_str(w: World, s: str, p: OutProps) -> str fails { Err } {
         for q in mapped_parts(s, p) { all.push(if q.1 { q.0 } else { w.json_str(q.0, plain)? }) }
         return all
     }
-    let s = if p.form != "" { normalize(s, p.form) } else { s.clone() }
+    let s = if !p.form.is_empty() { normalize(s, p.form) } else { s.clone() }
     let limit = encoding_limit(p.encoding) ?? 0x10_FFFF
     if limit == 0x10_FFFF { return json_escape(s, false, true)? }
     let out = std.bytes.Bytes.new()
@@ -1182,27 +1182,27 @@ pub fn World.set_param(mut w: World, mut p: OutProps, name: str, value: str, nsm
             p.encoding = v
         },
         "indent" => {
-            if flag == "" { fail need }
+            if flag.is_empty() { fail need }
             p.indent = flag
         },
         "omit-xml-declaration" => {
-            if flag == "" { fail need }
+            if flag.is_empty() { fail need }
             p.omit = flag
         },
         "standalone" => {
-            if flag == "" && v != "omit" { fail need }
-            p.standalone = if flag == "" { v } else { flag }
+            if flag.is_empty() && v != "omit" { fail need }
+            p.standalone = if flag.is_empty() { v } else { flag }
         },
         "doctype-public" => {
             let b: [u8] = v
             for c in b { if !(std.text.is_ascii_alnum(c) || c == ' ' || c == '\r' || c == '\n' || is_pubid(c)) { fail need } }
             p.public_id = v.clone()
-            p.has_public = v != ""
+            p.has_public = !v.is_empty()
         },
         "doctype-system" => {
             if v.contains("'") && v.contains("\"") { fail err("SEPM0016", "a system identifier cannot have both kinds of quotes in it: $v") }
             p.system_id = v.clone()
-            p.has_system = v != ""
+            p.has_system = !v.is_empty()
         },
         "cdata-section-elements" | "suppress-indentation" => {
             for q in words(v) {
@@ -1211,21 +1211,21 @@ pub fn World.set_param(mut w: World, mut p: OutProps, name: str, value: str, nsm
             }
         },
         "undeclare-prefixes" => {
-            if flag == "" { fail need }
+            if flag.is_empty() { fail need }
             p.undeclare = flag == "yes"
         },
         "media-type" => { p.media = v },
         "normalization-form" => { p.form = if std.text.ascii_lower_str(v) == "none" { "" } else { std.text.ascii_upper_str(v) } },
         "include-content-type" => {
-            if flag == "" { fail need }
+            if flag.is_empty() { fail need }
             p.meta = flag == "yes"
         },
         "escape-uri-attributes" => {
-            if flag == "" { fail need }
+            if flag.is_empty() { fail need }
             p.escape_uris = flag == "yes"
         },
         "byte-order-mark" => {
-            if flag == "" { fail need }
+            if flag.is_empty() { fail need }
             p.bom = flag == "yes"
         },
         "json-node-output-method" => {
@@ -1233,12 +1233,12 @@ pub fn World.set_param(mut w: World, mut p: OutProps, name: str, value: str, nsm
             p.json_nodes = v
         },
         "allow-duplicate-names" => {
-            if flag == "" { fail need }
+            if flag.is_empty() { fail need }
             p.json_dups = flag == "yes"
         },
         "item-separator" => { p.separator = if value == "#absent" { .None } else { .Some(value.clone()) } },
         "build-tree" => {
-            if flag == "" { fail need }
+            if flag.is_empty() { fail need }
             p.build_tree = flag
         },
         _ => { fail err("SEPM0017", "unknown output parameter $name") },
@@ -1252,7 +1252,7 @@ pub fn World.eq_or_qname(mut w: World, s: str, nsm: u32, use_default: bool) -> u
         let u: str = s[2..e].clone()
         let l: str = s[e + 1..].clone()
         if !is_ncname(l) { fail err("XPST0003", "${show_short(s)} is not a name") }
-        return w.name_of(u, l)
+        return w.name_in(u, l)
     }
     match w.read_qname(s, nsm, use_default)? { .QName { name, .. } => name, _ => NONE }
 }
@@ -1348,7 +1348,7 @@ pub fn World.params_from(mut w: World, mut p: OutProps, n: u32) fails { Err } {
     if n == NONE || !(w.nodes[n].kind is .Elem) || w.uri(w.nodes[n].name) != NS_OUT || w.local(w.nodes[n].name) != "serialization-parameters" {
         fail err("XPTY0004", "output parameters are an output:serialization-parameters element")
     }
-    let val = w.name_of("", "value")
+    let val = w.name_of("value")
     w.only_atts(n, [])?
     let seen: Vec<u32> = []
     let i = w.first_child(n)
@@ -1361,8 +1361,8 @@ pub fn World.params_from(mut w: World, mut p: OutProps, n: u32) fails { Err } {
             if w.uri(x.name) == NS_OUT {
                 if l == "use-character-maps" {
                     w.only_atts(i, [])?
-                    let k = w.name_of("", "character")
-                    let ms = w.name_of("", "map-string")
+                    let k = w.name_of("character")
+                    let ms = w.name_of("map-string")
                     let c = w.first_child(i)
                     while c != NONE {
                         if w.nodes[c].kind is .Elem {
@@ -1384,7 +1384,7 @@ pub fn World.params_from(mut w: World, mut p: OutProps, n: u32) fails { Err } {
                     let s: str = w.view(w.nodes[a].at, w.nodes[a].n).to_owned()
                     w.set_param(mut p, l, s, x.nsm, true, "SEPM0017")?
                 }
-            } else if w.uri(x.name) == "" {
+            } else if w.uri(x.name).is_empty() {
                 fail err("SEPM0017", "unknown output parameter $l")
             }
         }

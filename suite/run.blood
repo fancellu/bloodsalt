@@ -37,7 +37,7 @@ struct Batch { name: str, tests: Vec<(str, str)> = [] }
 
 fn Batch.bad(b: Batch) -> u64 {
     let n: u64 = 0
-    for t in b.tests { if t.1 != "" { n += 1 } }
+    for t in b.tests { if !t.1.is_empty() { n += 1 } }
     n
 }
 
@@ -93,10 +93,10 @@ fn run_suite(p: Plan) -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Clock, 
     let r = tally(done, floor)
     std.sys.Fs.make_dir_all("suite/out")?
     std.sys.write_text("suite/out/$kind-fails.tsv", r.fails)?
-    if p.fails || p.only != "" {
-        for b in done { for t in b.tests { if t.1 != "" { std.sys.Stdio.write_out("${b.name} ${t.0}: ${shortened(t.1, 400)}\n")? } } }
+    if p.fails || !p.only.is_empty() {
+        for b in done { for t in b.tests { if !t.1.is_empty() { std.sys.Stdio.write_out("${b.name} ${t.0}: ${shortened(t.1, 400)}\n")? } } }
     }
-    if p.only == "" { std.sys.Stdio.write_out("most failures: ${worst(done)}\n")? }
+    if p.only.is_empty() { std.sys.Stdio.write_out("most failures: ${worst(done)}\n")? }
     let share = 100.0 * r.passed.to_f64() / std.num.max(r.total, 1).to_f64()
     std.sys.Stdio.write_out("$kind: ${r.passed} of ${r.total} pass (${fixed(share, 2)}%) in ${fixed(seconds, 1)} s\n")?
     if r.lost.len() > 0 {
@@ -118,7 +118,7 @@ fn wanted(golden: str, p: Plan) -> Vec<Batch> {
         let c = line.split("\t")
         if c.len() != 3 || c[2] != "pass" { continue }
         if p.sets.len() > 0 && !(p.sets.any { g => salt.glob_fits(c[0], g) }) { continue }
-        if p.only != "" && !salt.glob_fits(c[1], p.only) { continue }
+        if !p.only.is_empty() && !salt.glob_fits(c[1], p.only) { continue }
         if !at.contains(c[0]) {
             at.insert(c[0].clone(), out.len())
             out.push(Batch { name: c[0].clone() })
@@ -140,7 +140,7 @@ fn tally(done: Vec<Batch>, old: Vec<str>) -> Tally {
         for t in b.tests {
             let name = "${b.name}\t${t.0}"
             r.total += 1
-            if t.1 == "" {
+            if t.1.is_empty() {
                 r.passed += 1
                 let _ = floor.insert(name)
             } else {
@@ -150,7 +150,7 @@ fn tally(done: Vec<Batch>, old: Vec<str>) -> Tally {
         }
     }
     for x in old {
-        if x == "" { continue }
+        if x.is_empty() { continue }
         if failed.contains(x) { r.lost.push(x.clone()) } else { let _ = floor.insert(x.clone()) }
     }
     r.lost.sort()
@@ -176,7 +176,7 @@ fn Heard.take(mut h: Heard, b: [u8]) {
             continue
         }
         let s = std.sys.decode_utf8_lossy(std.bytes.Bytes.into_vec(std.mem.replace(mut h.line, std.bytes.Bytes.new())))
-        if s.starts_with("> ") { h.now = salt.own(s[2..]) } else if h.now != "" && (s.starts_with("+") || s.starts_with("- ")) {
+        if s.starts_with("> ") { h.now = salt.own(s[2..]) } else if !h.now.is_empty() && (s.starts_with("+") || s.starts_with("- ")) {
             h.tests.push((std.mem.replace(mut h.now, ""), if s.starts_with("+") { "" } else { salt.own(s[2..]) }))
         }
     }
@@ -196,12 +196,12 @@ fn run_set(kind: str, root: str, b: Batch, limit: u64) -> Batch needs { std.sys.
         let why: str = match end { .Ok(.Hung) => "HANG", .Ok(.Exit(s)) => s.clone(), .Err(e) => "$e" }
         let seen: Set<str> = Set.new()
         for t in out.tests { let _ = seen.insert(t.0.clone()) }
-        if h.now != "" {
+        if !h.now.is_empty() {
             let _ = seen.insert(h.now.clone())
             out.tests.push((h.now.clone(), if why == "HANG" { why.clone() } else { "CRASH $why" }))
         }
         left = [t.clone() for t in left if !seen.contains(t)]
-        if h.now == "" {
+        if h.now.is_empty() {
             // It came to the end. What it did not mention is not there, or it never started.
             for t in left { out.tests.push((t.clone(), "did not run: ${if why == "exit 0" { "not in the catalog" } else { why }}")) }
             break
@@ -231,7 +231,7 @@ fn one_process(kind: str, root: str, set: str, tests: Vec<str>, limit: u64, mut 
         fail e
     }
     let o = c.close()?
-    for line in o.stderr.lines() { if salt.trim_ws(line) != "" { return .Exit(salt.own(line)) } }
+    for line in o.stderr.lines() { if !salt.trim_ws(line).is_empty() { return .Exit(salt.own(line)) } }
     .Exit(match o.status { .Code { code } => "exit $code", x => "$x" })
 }
 

@@ -2,8 +2,8 @@ namespace salt
 
 // Functions that read resources, parse text, or say something about the environment.
 
-/// Loads the document at an absolute URI, once. Without its fragment.
-pub fn World.load_doc(mut w: World, uri: str) -> u32 needs { Outside } fails { Err } {
+/// Loads the document at a URI, once. Without its fragment.
+fn World.doc_at(mut w: World, uri: str) -> u32 needs { Outside } fails { Err } {
     let key: str = uri.clone()
     if (try key.find("#")).ok() is .Some(i) { key = key[..i].clone() }
     let plain = key.clone()
@@ -12,7 +12,7 @@ pub fn World.load_doc(mut w: World, uri: str) -> u32 needs { Outside } fails { E
         if n == NONE { fail err("FODC0002", "cannot read $key") }
         return n
     }
-    let bytes = Outside.fetch(plain)?
+    let bytes = fetch_at(plain)?
     let text = decode_xml(bytes) catch { Err { msg, .. } => { fail err("FODC0002", "$plain: $msg") } }
     let n = w.parse_xml(text, XmlOpts { base: plain.clone(), doc_uri: plain.clone(), external: w.external })?
     if w.xinclude { n = w.xincluded(n, [plain.clone()])? }
@@ -23,10 +23,10 @@ pub fn World.load_doc(mut w: World, uri: str) -> u32 needs { Outside } fails { E
 
 /// Loads a document as a package sees it: each has its own rules for whitespace.
 pub fn World.load_for(mut w: World, uri: str, pkg: u32) -> u32 needs { Outside } fails { Err } {
-    if pkg == w.pr.main || pkg.to_u64() >= w.pr.pkgs.len() || w.pr.pkgs[pkg].strips.len() == 0 && w.pr.pkgs[w.pr.main].strips.len() == 0 { return w.load_doc(uri)? }
+    if pkg == w.pr.main || pkg.to_u64() >= w.pr.pkgs.len() || w.pr.pkgs[pkg].strips.len() == 0 && w.pr.pkgs[w.pr.main].strips.len() == 0 { return w.doc_at(uri)? }
     let old = w.strip_pkg
     w.strip_pkg = pkg
-    let r = try w.load_doc(uri)
+    let r = try w.doc_at(uri)
     w.strip_pkg = old
     match r { .Ok(n) => n, .Err(e) => { fail e.clone() } }
 }
@@ -36,7 +36,7 @@ pub fn World.doc_part(mut w: World, uri: str, pkg: u32) -> u32 needs { Outside }
     let d = w.load_for(uri, pkg)?
     let k = (try uri.find("#")).ok() ?? { return d }
     let id = own(uri[k + 1..])
-    if id == "" { return d }
+    if id.is_empty() { return d }
     let m = w.ids(d)
     if w.id_maps[m].get_view_str(id) is .Some(n) { return n }
     fail err("FODC0002", "there is no element ${show_short(id)} in ${uri[..k]}")
@@ -47,17 +47,17 @@ fn World.arg_uri(mut w: World, a: Args, i: u64, sc: u32, code: str) -> str fails
     let s = w.arg_str(a, i)
     if !good_uri(s) { fail err(code, "${show_short(s)} is not a URI") }
     let base = w.symv(w.scs[sc].base)
-    if Uri.split(s).scheme == "" && base == "" { fail err(if code == "FODC0005" { "FODC0002" } else { code }, "the relative URI $s has no base") }
+    if UriParts.split(s).scheme.is_empty() && base.is_empty() { fail err(if code == "FODC0005" { "FODC0002" } else { code }, "the relative URI $s has no base") }
     resolve_uri(base, s)
 }
 
 fn World.read_text(mut w: World, a: Args, sc: u32) -> str needs { Outside } fails { Err } {
     let uri = w.arg_uri(a, 0, sc, "FOUT1170")?
     if uri.contains("#") { fail err("FOUT1170", "the URI of a text cannot have a fragment") }
-    let bytes = Outside.fetch(uri) catch { Err { msg, .. } => { fail err("FOUT1170", msg) } }
+    let bytes = fetch_at(uri) catch { Err { msg, .. } => { fail err("FOUT1170", msg) } }
     let enc = w.arg_str(a, 1)
     // XML may say what it is written in, but it is still read as text: its line ends stay.
-    if enc == "" { enc = declared_encoding(bytes) }
+    if enc.is_empty() { enc = declared_encoding(bytes) }
     let s = decode(bytes, enc)?
     for c in s.chars() {
         if !is_xml_char(c) { fail err("FOUT1190", "$uri has a character that XML does not allow") }
@@ -82,7 +82,7 @@ fn World.fn_outside(mut w: World, g: Builtin, sc: u32, a: Args) needs { Outside 
             let m = w.save()
             let ok = try {
                 let uri = w.arg_uri(a, 0, sc, "FODC0005")?
-                let _ = w.load_doc(uri)?
+                let _ = w.doc_at(uri)?
                 true
             } catch { Err { .. } => false }
             w.restore(m)
@@ -90,8 +90,9 @@ fn World.fn_outside(mut w: World, g: Builtin, sc: u32, a: Args) needs { Outside 
         },
         .Collection | .UriCollection => {
             let uri: str = if a.n == 0 || a.len(0) == 0 { "" } else { w.arg_uri(a, 0, sc, "FODC0004")? }
-            let list = Outside.collection(uri)?
-            for u in list {
+            let list = Outside.collection(Uri { text: uri })?
+            for at in list {
+                let u = at.text()
                 if g.f == .UriCollection {
                     let x = w.str_t(.Uri, u)
                     w.push(x)
@@ -122,7 +123,7 @@ fn World.fn_outside(mut w: World, g: Builtin, sc: u32, a: Args) needs { Outside 
         .UnparsedTextLines => {
             if a.len(0) == 0 { return }
             let s = line_ends(w.read_text(a, sc)?)
-            if s == "" { return }
+            if s.is_empty() { return }
             let lines = s.split("\n")
             let n = if s.ends_with("\n") { lines.len() - 1 } else { lines.len() }
             for i in 0..n { w.push_str(lines[i]) }
@@ -184,7 +185,7 @@ fn World.fn_outside(mut w: World, g: Builtin, sc: u32, a: Args) needs { Outside 
         .DefaultLanguage => { let l = w.language.clone(); let x = w.str_t(.Language, l); w.push(x) },
         .StaticBaseUri => {
             let s: str = w.symv(w.scs[sc].base).to_owned()
-            if s != "" {
+            if !s.is_empty() {
                 let x = w.str_t(.Uri, s)
                 w.push(x)
             }

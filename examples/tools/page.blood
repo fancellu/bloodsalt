@@ -8,26 +8,8 @@ namespace examples.page
 
 const PAGE: str = "docs/EXAMPLES.md"
 
-/// What an example prints.
-pub fn output(name: str) -> str needs { std.sys.Fs, std.sys.Stdio, std.sys.Threads } fails { salt.Err } {
-    match name {
-        "hello" => examples.hello.run()?,
-        "xpath" => examples.xpath.run()?,
-        "books" => examples.books.run()?,
-        "sales" => examples.sales.run()?,
-        "orders" => examples.orders.run()?,
-        "site" => examples.site.run()?,
-        "prices" => examples.prices.run()?,
-        "errors" => examples.errors.run(),
-        "mistakes" => examples.mistakes.run(),
-        "swap" => examples.swap.run()?,
-        "deep" => examples.deep.run(),
-        _ => { fail salt.err("", "there is no example $name") },
-    }
-}
-
 fn read(path: str) -> str needs { std.sys.Fs } fails { salt.Err } {
-    let text = std.sys.Fs.read_text(path) catch { _ => { fail salt.err("", "cannot read $path: start this in the root of the repository") } }
+    let text = std.sys.Fs.read_text(examples.at(path)) catch { _ => { fail salt.err("", "cannot read $path: start this somewhere in the repository") } }
     text.replace("\r\n", "\n")
 }
 
@@ -75,7 +57,7 @@ pub fn filled(page: str) -> str needs { std.sys.Fs, std.sys.Stdio, std.sys.Threa
         let what: str = line[5..line.len() - 4].clone()
         let text: str = ""
         let kind: str = ""
-        if what.starts_with("output ") { text = output(what[7..])? } else if what.starts_with("code ") {
+        if what.starts_with("output ") { text = examples.output(what[7..])? } else if what.starts_with("code ") {
             let rest: str = what[5..].clone()
             let path: str = rest.clone()
             if (try rest.find(": ")).ok() is .Some(k) {
@@ -98,7 +80,7 @@ pub fn filled(page: str) -> str needs { std.sys.Fs, std.sys.Stdio, std.sys.Threa
 
 pub fn main() needs { std.sys.Threads } fails { salt.Err, std.sys.IoError } {
     provide { std.sys.Host } {
-        std.sys.write_text(PAGE, filled(read(PAGE)?)?)?
+        std.sys.write_text(examples.at(PAGE), filled(read(PAGE)?)?)?
         std.sys.Stdio.write_out("$PAGE is up to date\n")?
     }
 }
@@ -108,9 +90,8 @@ test "the page shows what the examples do" {
         let page = read(PAGE)?
         assert filled(page)? == page
         // And all of them are there.
-        for f in std.sys.Fs.list("examples")? {
-            if !f.name.ends_with(".blood") || f.name == "package.blood" || f.name == "page.blood" || f.name == "folder.blood" { continue }
-            assert page.contains("<!-- output ${f.name[..f.name.len() - 6]} -->")
+        for name in examples.NAMES {
+            assert page.contains("<!-- output $name -->")
         }
     }
 }

@@ -5,18 +5,18 @@ namespace files
 /// More than this is not read.
 const MAX_BYTES: u64 = 200_000_000
 
-pub fn is_web(uri: str) -> bool {
-    let s = std.text.ascii_lower_str(uri)
+pub fn is_web(uri: salt.Uri) -> bool {
+    let s = std.text.ascii_lower_str(uri.text())
     s.starts_with("http://") || s.starts_with("https://")
 }
 
 /// What a web server gives for a URI, after redirects. When the server says which encoding text is in, that counts more
 /// than anything in the text: it comes back as UTF-8 with a byte order mark, which no one can take for something else.
-pub fn web_get(uri: str) -> Vec<u8> needs { std.sys.Process } fails { salt.Err } {
+pub fn web_get(uri: salt.Uri) -> Vec<u8> needs { std.sys.Process } fails { salt.Err } {
     let cmd = std.sys.command("curl")
     // `-q` comes first, so that a .curlrc changes nothing. It stays with http and https, whatever a server says, and `--url` keeps the URI from being read as an option.
     for a in ["-q", "--silent", "--show-error", "--fail", "--location", "--max-redirs", "10", "--max-time", "60", "--proto", "=http,https",
-        "--proto-redir", "=http,https", "--globoff", "--compressed", "--write-out", "%{stderr}%{content_type}", "--url", uri.clone()] { std.sys.arg(mut cmd, a.clone()) }
+        "--proto-redir", "=http,https", "--globoff", "--compressed", "--write-out", "%{stderr}%{content_type}", "--url", uri.text()] { std.sys.arg(mut cmd, a.clone()) }
     let r = std.sys.run_bytes(cmd, MAX_BYTES) catch { std.sys.IoError { .. } => { fail salt.err("FODC0002", "cannot read $uri: curl cannot be started") } }
     if r.truncated { fail salt.err("FODC0002", "$uri is too big") }
     let said = std.text.from_utf8(r.stderr.clone()) ?? ""
@@ -24,7 +24,7 @@ pub fn web_get(uri: str) -> Vec<u8> needs { std.sys.Process } fails { salt.Err }
     let lines = said.lines()
     let charset = charset_of(if lines.len() == 0 { "" } else { lines[lines.len() - 1] })
     // An encoding that we do not know leaves it to the text itself. Bytes that do not fit one that we know are an error.
-    if charset == "" || (try salt.decode([], charset)).is_err() { return r.stdout }
+    if charset.is_empty() || (try salt.decode([], charset)).is_err() { return r.stdout }
     let text = salt.decode(r.stdout, charset)?
     let out: Vec<u8> = [0xEF, 0xBB, 0xBF]
     let b: [u8] = text
@@ -42,8 +42,8 @@ fn charset_of(media: str) -> str {
 }
 
 test "web addresses" {
-    assert is_web("HTTPS://example.com/")
-    assert !is_web("file:///http://")
+    assert is_web(salt.Uri.of("HTTPS://example.com/"))
+    assert !is_web(salt.Uri.of("file:///http://"))
 }
 
 test "the encoding in a media type" {

@@ -70,7 +70,7 @@ priv fn bad(x: Reader, s: str, at: u64, msg: str) -> Err {
     let from = stop
     while from > 0 && b[from - 1] != '\n' { from -= 1 }
     let column = char_count(s[from..stop]) + 1
-    let place = if x.opts.base == "" { "" } else { " of ${x.opts.base}" }
+    let place = if x.opts.base.is_empty() { "" } else { " of ${x.opts.base}" }
     Err { code: "FODC0002", msg: "$msg at line $line, column $column$place", line, module: x.opts.base.clone() }
 }
 
@@ -255,14 +255,14 @@ priv fn pi(mut w: World, mut x: Reader, s: str, i: u64) -> u64 fails { Err } {
     let b: [u8] = s
     let e = name_end(s, i + 2)
     let target: str = s[i + 2..e].clone()
-    if target == "" || target.contains(":") { fail bad(x, s, i, "a processing instruction needs a name") }
+    if target.is_empty() || target.contains(":") { fail bad(x, s, i, "a processing instruction needs a name") }
     if std.text.ascii_lower_str(target) == "xml" { fail bad(x, s, i, "an XML declaration in the wrong place") }
     let stop = (try s.find_from("?>", e)).ok() ?? { fail bad(x, s, i, "a processing instruction has no end") }
     let from = skip_ws(b, e)
     if from == e && stop != e { fail bad(x, s, i, "a processing instruction needs a space after its name") }
     check_chars(x, s, e, stop)?
     if x.opts.sheet { return stop + 2 }
-    let name = w.name_of("", target)
+    let name = w.name_of(target)
     let at = w.text.len()
     if from < stop {
         w.text.push(s[from..stop])
@@ -394,9 +394,9 @@ priv fn start_tag(mut w: World, mut x: Reader, s: str, i: u64) -> u64 needs { Ou
         } else if a.name.starts_with("xmlns:") {
             let p: str = a.name[6..].clone()
             let uri: str = w.view(a.at, a.n).to_owned()
-            if p == "" || p.contains(":") { fail bad(x, s, i, "a malformed namespace declaration") }
+            if p.is_empty() || p.contains(":") { fail bad(x, s, i, "a malformed namespace declaration") }
             if p == "xmlns" || (p == "xml") != (uri == NS_XML) { fail bad(x, s, i, "the prefix $p cannot be bound to $uri") }
-            if uri == "" && !x.v11 { fail bad(x, s, i, "the prefix $p has an empty namespace") }
+            if uri.is_empty() && !x.v11 { fail bad(x, s, i, "the prefix $p has an empty namespace") }
             let u = w.sym(uri)
             let ps = w.sym(p)
             nsm = w.ns_with(nsm, ps, u)
@@ -450,7 +450,7 @@ priv fn resolve(mut w: World, x: Reader, s: str, i: u64, nsm: u32, q: str, elem:
         },
         .Some(c) => {
             let l: str = q[c + 1..].clone()
-            if c == 0 || l == "" || l.contains(":") || name_end(l, 0) == 0 { fail bad(x, s, i, "$q is not a name with a prefix") }
+            if c == 0 || l.is_empty() || l.contains(":") || name_end(l, 0) == 0 { fail bad(x, s, i, "$q is not a name with a prefix") }
             let p = w.sym(q[..c].clone())
             let ns: u32 = w.ns_get(nsm, p) ?? 0
             if ns == 0 { fail bad(x, s, i, "the prefix ${q[..c]} is not declared") }
@@ -511,10 +511,10 @@ priv fn reference(mut w: World, mut x: Reader, s: str, i: u64) -> u64 needs { Ou
     }
     let (text, uri) = entity(mut x, s, i, name)?
     let old = x.ent_base
-    if uri != "" { x.ent_base = w.sym(uri) }
+    if !uri.is_empty() { x.ent_base = w.sym(uri) }
     x.depth += 1
     if x.depth > 200 { fail bad(x, s, i, "entities are nested too deeply") }
-    let start: u64 = if uri != "" { text_decl(mut w, mut x, text)? } else { 0 }
+    let start: u64 = if !uri.is_empty() { text_decl(mut w, mut x, text)? } else { 0 }
     content(mut w, mut x, text, start)?
     x.depth -= 1
     x.ent_base = old
@@ -531,8 +531,8 @@ priv fn entity(mut x: Reader, s: str, i: u64, name: str) -> (str, str) needs { O
     if en.unparsed { fail bad(x, s, i, "the entity $name is not text") }
     if en.busy { fail bad(x, s, i, "the entity $name contains itself") }
     if en.external && !x.opts.external { fail bad(x, s, i, "the external entity $name is not read") }
-    if en.external && en.text == "" {
-        en.text = decode_xml(Outside.fetch(en.uri)?)?
+    if en.external && en.text.is_empty() {
+        en.text = text_at(en.uri)?
     }
     x.grown += en.text.len()
     if x.grown > 100_000_000 { fail bad(x, s, i, "entities grow too big") }

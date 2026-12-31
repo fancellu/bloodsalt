@@ -11,17 +11,33 @@ pub struct Run {
     pub select: Option<Val> = .None
     pub function: u32 = NONE
     pub args: Vec<Val> = []
-    /// Stylesheet parameters, and parameters for the initial template or mode.
+    /// Stylesheet parameters besides those of [[World.param]], and parameters for the initial template or mode.
     pub params: Vec<(u32, Val)> = []
     pub passed: Vec<Passed> = []
-    pub context: Option<Item> = .None
-    pub base_out: str = ""
+    /// The document, or whatever `.` is to be at the start: the first item counts.
+    pub context: Val = Val {}
+    /// Where the result goes: what `xsl:result-document` starts from.
+    pub base_out: Uri = Uri.NOWHERE
     /// Give the items as they are, without a document around them.
     pub raw: bool = false
 }
 
+/// Reads the stylesheet at a URI and compiles it, with the packages in `library` and the static parameters in `params`.
+pub fn World.compile_sheet(mut w: World, uri: Uri) needs { Outside } fails { Err } {
+    let top = w.open_sheet(uri.text)?
+    let x = Xc { c: Comp {}, library: w.library.clone(), statics: w.params.clone() }
+    w.compile_top(mut x, uri.text, top)?
+}
+
+/// The same for a stylesheet in a text. `uri` is what `xsl:import` and the like start from.
+pub fn World.compile_text(mut w: World, text: str, uri: Uri = Uri.NOWHERE) needs { Outside } fails { Err } {
+    let top = w.parse_sheet(text, uri.text)?
+    let x = Xc { c: Comp {}, library: w.library.clone(), statics: w.params.clone() }
+    w.compile_top(mut x, uri.text, top)?
+}
+
 /// Compiles the stylesheet with its top element in `top`. It becomes the one that runs.
-pub fn World.compile_sheet(mut w: World, mut x: Xc, uri: str, top: u32) needs { Outside } fails { Err } {
+fn World.compile_top(mut w: World, mut x: Xc, uri: str, top: u32) needs { Outside } fails { Err } {
     w.pr = Prog {}
     // fn:transform looks for packages there.
     w.library = x.library.clone()
@@ -47,8 +63,14 @@ pub fn World.compile_sheet(mut w: World, mut x: Xc, uri: str, top: u32) needs { 
     w.is_xslt = true
 }
 
+/// Makes the package at a URI known, for `xsl:use-package`: by the name and version that it says it has. Before compiling.
+pub fn World.add_package(mut w: World, uri: Uri) needs { Outside } fails { Err } {
+    let (name, version) = w.package_id(w.open_sheet(uri.text)?)
+    w.library.push(PkgSource { name, version, uri: uri.clone() })
+}
+
 /// The top element of a stylesheet at a URI.
-pub fn World.open_sheet(mut w: World, uri: str) -> u32 needs { Outside } fails { Err } {
+fn World.open_sheet(mut w: World, uri: str) -> u32 needs { Outside } fails { Err } {
     let d = w.load_sheet(uri) catch { Err { code, msg, .. } => { fail err(if code == "FODC0002" { "XTSE0165" } else { code }, msg) } }
     let n = w.sheet_root(d, uri)?
     if n == NONE { fail err("XTSE0150", "there is no stylesheet in $uri") }
@@ -75,14 +97,15 @@ fn World.start_at(w: World, k: CKey, code: str, what: str) -> u32 fails { Err } 
 }
 
 /// Runs the stylesheet. The answer is the principal result: a document, or items when nothing builds a tree.
-pub fn World.run_sheet(mut w: World, r: Run) -> Val needs { Outside } fails { Err } {
+pub fn World.run_sheet(mut w: World, r: Run = Run {}) -> Val needs { Outside } fails { Err } {
     if w.pr.ran { fail err("", "a compiled stylesheet runs once: use a new World for the next transformation") }
     w.pr.ran = true
     let p = w.pr.main
-    w.pr.base_out = r.base_out.clone()
+    w.pr.base_out = r.base_out.text()
     // The global context item.
     w.gcx = Focus {}
-    if r.context is .Some(it) { w.gcx = Focus { it, has: true } }
+    let start_on = w.first(r.context)
+    if start_on is .Some(it) { w.gcx = Focus { it, has: true } }
     let use_ = w.pr.pkgs[p].gci_use.clone()
     if use_ == "required" && !w.gcx.has { fail err("XTDE3086", "the stylesheet needs a global context item") }
     if use_ == "absent" { w.gcx = Focus {} }
@@ -91,7 +114,9 @@ pub fn World.run_sheet(mut w: World, r: Run) -> Val needs { Outside } fails { Er
         if !w.item_is(w.gcx.it, w.stys[t].it) { fail err("XTTE0590", "the global context item must be ${w.show_sty(t)}, not ${w.show_kind(w.gcx.it)}") }
     }
     for i in 0..w.pr.pkgs.len() { if i.to_u32() != p && w.pr.pkgs[i].gci_use == "required" { fail err("XTTE0590", "the package ${w.pr.pkgs[i].name} needs a global context item, but only the package at the top has one") } }
-    for q in r.params {
+    let given: Vec<(u32, Val)> = [(k, w.params.get_cloned(k) ?? Val {}) for k in w.params.keys_view()]
+    given.append_copy(r.params)
+    for q in given {
         let c = w.pr.pkgs[p].comps.get_cloned(CKey { kind: .Variable, name: q.0 }) ?? continue
         if !w.globals[c.at].param { continue }
         if w.globals[c.at].state == .Done { continue }
@@ -107,7 +132,7 @@ pub fn World.run_sheet(mut w: World, r: Run) -> Val needs { Outside } fails { Er
     for c in w.pr.pkgs[p].comps.values() {
         if c.key.kind == .Variable && w.globals[c.at].required { fail err("XTDE0050", "the parameter $$${w.eqname(c.key.name)} has no value") }
     }
-    w.xc = XCx { out: w.sym(r.base_out) + 1 }
+    w.xc = XCx { out: w.sym(r.base_out.text) + 1 }
     w.cx = Focus {}
     let b = w.st.len()
     let passed: Vec<Passed> = [q for q in r.passed if !q.tunnel]
@@ -117,7 +142,7 @@ pub fn World.run_sheet(mut w: World, r: Run) -> Val needs { Outside } fails { Er
         w.xc.tun = (w.tunnels.len() - 1).to_u32()
     }
     let props: OutProps = w.pr.pkgs[p].outputs.get_cloned(NONE) ?? OutProps {}
-    let plain = r.raw || props.build_tree == "no" || props.build_tree == "" && (props.method == "json" || props.method == "adaptive")
+    let plain = r.raw || props.build_tree == "no" || props.build_tree.is_empty() && (props.method == "json" || props.method == "adaptive")
     if r.function != NONE {
         let f = w.start_at(CKey { kind: .Function, name: r.function, n: r.args.len().to_u32() }, "XTDE0041", "function")?
         let g = w.fns[f]
@@ -127,14 +152,14 @@ pub fn World.run_sheet(mut w: World, r: Run) -> Val needs { Outside } fails { Er
         return w.finish_run(b, props, plain)?
     }
     let start = r.template
-    let initial = w.name_of(NS_XSL, "initial-template")
-    if start == NONE && r.mode is .None && r.select is .None && r.context is .None {
+    let initial = w.name_in(NS_XSL, "initial-template")
+    if start == NONE && r.mode is .None && r.select is .None && start_on is .None {
         // Without anything to work on, xsl:initial-template is where to begin.
         if !w.pr.pkgs[p].comps.contains(CKey { kind: .Template, name: initial }) { fail err("XTDE0040", "there is no source document, and no template to start with") }
         start = initial
     }
     if !plain && props.separator is .None {
-        w.begin(w.sym(r.base_out))
+        w.begin(w.sym(r.base_out.text))
         w.start_doc(NONE)
         w.tree = true
     }
@@ -163,7 +188,7 @@ pub fn World.run_sheet(mut w: World, r: Run) -> Val needs { Outside } fails { Er
         match r.select {
             .Some(v) => w.load(v),
             .None => {
-                if r.context is .Some(it) { w.st.push(it) } else { fail err("XTDE0044", "there is nothing to apply templates to") }
+                if start_on is .Some(it) { w.st.push(it) } else { fail err("XTDE0044", "there is nothing to apply templates to") }
             },
         }
         w.expand(b)?
@@ -215,8 +240,8 @@ fn World.finish_run(mut w: World, b: u64, p: OutProps, plain: bool) -> Val fails
 
 /// Settles which result is the principal one: xsl:result-document can write it too.
 fn World.principal(mut w: World, b: u64) -> Val fails { Err } {
-    let empty = w.st.len() == b || w.st.len() == b + 1 && w.st[b] is .Node(d) && w.nodes[d].kind is .Doc && w.first_child(d) == NONE
     let v = w.keep(b)
+    let empty = w.is_blank(v)
     for i in 0..w.pr.results.len() {
         if w.pr.results[i].uri == w.pr.base_out {
             if !empty { fail err("XTDE1490", "the principal result is written twice") }
@@ -235,9 +260,18 @@ pub fn World.main_props(w: World) -> OutProps {
     let p: OutProps = w.pr.pkgs[w.pr.main].outputs.get_cloned(NONE) ?? OutProps {}
     p.v1 = w.pr.pkgs[w.pr.main].v1
     // Nodes in adaptive output have an XML declaration, unless the stylesheet says that they do not.
-    if p.method == "adaptive" && p.omit == "" { p.omit = "no" }
+    if p.method == "adaptive" && p.omit.is_empty() { p.omit = "no" }
     p
 }
+
+/// The result of `run_sheet` as text, in the way that the stylesheet asks for.
+pub fn World.write_result(mut w: World, v: Val) -> str fails { Err } {
+    let how = w.main_props()
+    w.write(v, how)?
+}
+
+/// The same as bytes, in the encoding that `how` says: for files.
+pub fn World.write_bytes(mut w: World, v: Val, how: OutProps) -> Vec<u8> fails { Err } { encode(w.write(v, how)?, how.encoding) }
 
 /// Serializes a value.
 pub fn World.write(mut w: World, v: Val, p: OutProps) -> str fails { Err } {
@@ -315,6 +349,7 @@ fn World.fn_transform(mut w: World, sc: u32, a: Args) needs { Outside } fails { 
     let loaded = std.mem.replace(mut w.loaded, Map.new())
     let formats = std.mem.replace(mut w.formats, [])
     let reported = std.mem.replace(mut w.reported, [])
+    let params = std.mem.replace(mut w.params, Map.new())
     // Each transformation has its own time.
     let clock = w.now
     let ns = Outside.now()
@@ -329,6 +364,7 @@ fn World.fn_transform(mut w: World, sc: u32, a: Args) needs { Outside } fails { 
     w.loaded = loaded
     w.formats = formats
     w.reported = reported
+    w.params = params
     w.now = clock
     let list: Vec<(str, Val)> = match r { .Ok(l) => l, .Err(e) => { fail e } }
     // The function that looks at each result belongs to the stylesheet that called, so it runs when that is back.
@@ -367,8 +403,8 @@ fn World.transform_with(mut w: World, m: u32, base: str) -> Vec<(str, Val)> need
     }
     if w.opt_str(m, "package-name")? is .Some(n) {
         let range = w.opt_str(m, "package-version")? ?? "*"
-        for k in x.library { if k.name == n && version_fits(k.version, range) { uri = k.uri.clone() } }
-        if uri == "" { fail err("FOXT0002", "there is no package $n") }
+        for k in x.library { if k.name == n && version_fits(k.version, range) { uri = k.uri.text() } }
+        if uri.is_empty() { fail err("FOXT0002", "there is no package $n") }
         top = w.open_sheet(uri)?
     }
     for o in ["stylesheet-node", "package-node"] {
@@ -390,7 +426,7 @@ fn World.transform_with(mut w: World, m: u32, base: str) -> Vec<(str, Val)> need
             top = w.sheet_root(d, "")?
         }
     }
-    w.compile_sheet(mut x, uri, top)?
+    w.compile_top(mut x, uri, top)?
     let r = Run {}
     r.params = w.opt_params(m, "stylesheet-params")?
     for q in w.opt_params(m, "template-params")? { r.passed.push(Passed { name: q.0, val: q.1, tunnel: false }) }
@@ -407,28 +443,28 @@ fn World.transform_with(mut w: World, m: u32, base: str) -> Vec<(str, Val)> need
         if v.n != 1 || !(w.val_at(v, 0) is .Node(_)) { fail err("FOXT0002", "source-node must be one node") }
         if w.val_at(v, 0) is .Node(n) {
             r.select = .Some(v)
-            r.context = .Some(.Node(w.root_of(n)))
+            r.context = w.keep_one(.Node(w.root_of(n)))
         }
     }
     if w.opt_str(m, "source-location")? is .Some(u) {
-        let d = w.load_doc(resolve_uri(base, u))?
-        r.context = .Some(.Node(d))
+        let d = w.doc_at(resolve_uri(base, u))?
+        r.context = w.keep_one(.Node(d))
     }
     if w.option(m, "initial-match-selection") is .Some(v) {
         if r.select is .Some(_) { fail err("FOXT0002", "both source-node and initial-match-selection") }
         r.select = .Some(v)
     }
-    if w.option(m, "global-context-item") is .Some(v) && v.n == 1 { r.context = .Some(w.val_at(v, 0)) }
+    if w.option(m, "global-context-item") is .Some(v) && v.n == 1 { r.context = v }
     let out_uri = w.opt_str(m, "base-output-uri")?
-    r.base_out = match out_uri { .Some(u) => resolve_uri(base, u), .None => "" }
+    r.base_out = Uri { text: match out_uri { .Some(u) => resolve_uri(base, u), .None => "" } }
     let format = w.opt_str(m, "delivery-format")? ?? "document"
     r.raw = format == "raw"
     let v = w.run_sheet(r) catch { e => { fail e } }
     let extra: Option<Val> = w.option(m, "serialization-params")
     let done: Vec<(str, Val)> = []
-    let list: Vec<(str, Val, OutProps)> = [(match out_uri { .Some(_) => r.base_out.clone(), .None => "output" }, v, w.main_props())]
+    let list: Vec<(str, Val, OutProps)> = [(match out_uri { .Some(_) => r.base_out.text(), .None => "output" }, v, w.main_props())]
     // An empty principal result does not count when there are others.
-    if w.pr.results.len() > 0 && v.n == 1 && w.val_at(v, 0) is .Node(d) && w.nodes[d].kind is .Doc && w.first_child(d) == NONE { list = [] }
+    if w.pr.results.len() > 0 && v.n > 0 && w.is_blank(v) { list = [] }
     for z in w.pr.results { list.push((z.uri.clone(), z.val, z.props.clone())) }
     for z in list {
         let val = z.1
@@ -450,7 +486,7 @@ pub fn World.package_id(mut w: World, top: u32) -> (str, str) {
     let get: [str; 2] = ["name", "package-version"]
     let out: Vec<str> = []
     for g in get {
-        let k = w.name_of("", g)
+        let k = w.name_of(g)
         out.push(match w.attr_of(top, k) { .Some(a) => own(trim_ws(w.view(w.nodes[a].at, w.nodes[a].n))), .None => if g == "name" { "" } else { "1" } })
     }
     (out[0].clone(), out[1].clone())

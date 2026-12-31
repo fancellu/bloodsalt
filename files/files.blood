@@ -3,7 +3,7 @@ namespace files
 // Files and URIs, for the programs that give the engine its view of the world outside.
 
 /// The `file:` URI of an absolute path.
-pub fn to_uri(path: str) -> str {
+pub fn to_uri(path: str) -> salt.Uri {
     let p = path.replace("\\", "/")
     let out: str = if p.starts_with("/") { "file://" } else { "file:///" }
     let b: [u8] = p
@@ -16,11 +16,12 @@ pub fn to_uri(path: str) -> str {
             out.push(std.text.from_utf8_slice(x) ?? "")
         } else { out.push(p[i..i + 1]) }
     }
-    out
+    salt.Uri.of(out)
 }
 
 /// The path of a `file:` URI.
-pub fn from_uri(uri: str) -> Option<str> {
+pub fn from_uri(at: salt.Uri) -> Option<str> {
+    let uri = at.text()
     if !std.text.ascii_lower_str(uri).starts_with("file:/") { return .None }
     let rest: str = salt.own(uri[5..])
     if rest.starts_with("///") { rest = salt.own(rest[2..]) } else if rest.starts_with("//") { return .None }
@@ -34,24 +35,25 @@ pub fn from_uri(uri: str) -> Option<str> {
 }
 
 /// Is a `file:` URI on another computer? Windows connects to it, and says who the user is, as soon as such a file is opened.
-pub fn is_remote(uri: str) -> bool {
+pub fn is_remote(uri: salt.Uri) -> bool {
     let .Some(path) = from_uri(uri) else { return false }
     let b: [u8] = path
     b.len() > 1 && (b[0] == '/' || b[0] == '\\') && (b[1] == '/' || b[1] == '\\')
 }
 
 test "files on other computers" {
-    assert is_remote("file:////host/share/a.xml")
-    assert is_remote("file:///%2Fhost/share/a.xml")
-    assert is_remote("file:///%5Chost%5Cshare")
-    assert !is_remote("file:///C:/a.xml")
-    assert !is_remote("file:/a/b.xml")
-    assert from_uri("FILE:///C:/a%20b.xml") == .Some("C:/a b.xml")
+    assert is_remote(salt.Uri.of("file:////host/share/a.xml"))
+    assert is_remote(salt.Uri.of("file:///%2Fhost/share/a.xml"))
+    assert is_remote(salt.Uri.of("file:///%5Chost%5Cshare"))
+    assert !is_remote(salt.Uri.of("file:///C:/a.xml"))
+    assert !is_remote(salt.Uri.of("file:/a/b.xml"))
+    assert from_uri(salt.Uri.of("FILE:///C:/a%20b.xml")) == .Some("C:/a b.xml")
 }
 
 /// The files in a directory whose names fit a pattern, as URIs: `dir?select=*.xml`.
-pub fn collection(uri: str) -> Vec<str> needs { std.sys.Fs } fails { salt.Err } {
-    let .Some(path) = from_uri(uri) else { fail salt.err("FODC0002", "there is no collection $uri") }
+pub fn collection(at: salt.Uri) -> Vec<salt.Uri> needs { std.sys.Fs } fails { salt.Err } {
+    let uri = at.text()
+    let .Some(path) = from_uri(at) else { fail salt.err("FODC0002", "there is no collection $uri") }
     let glob: str = "*"
     if (try uri.find("?")).ok() is .Some(i) {
         for q in salt.own(uri[i + 1..]).split(";") { if q.starts_with("select=") { glob = salt.own(q[7..]) } }
@@ -62,8 +64,15 @@ pub fn collection(uri: str) -> Vec<str> needs { std.sys.Fs } fails { salt.Err } 
     [to_uri(std.path.join(path, n)) for n in names]
 }
 
+/// Writes a file, and makes the folders that are missing.
+pub fn write(uri: salt.Uri, bytes: Vec<u8>) needs { std.sys.Fs } fails { salt.Err } {
+    let .Some(path) = from_uri(uri) else { fail salt.err("XTDE1460", "cannot write to $uri: only files can be written") }
+    if (try std.path.parent(path)).ok() is .Some(dir) && !dir.is_empty() { let _ = try std.sys.Fs.make_dir_all(dir) }
+    std.sys.Fs.write(path, bytes) catch { std.sys.IoError { .. } => { fail salt.err("SENR0001", "cannot write $path") } }
+}
+
 /// What is in a file.
-pub fn read(uri: str) -> Vec<u8> needs { std.sys.Fs } fails { salt.Err } {
+pub fn read(uri: salt.Uri) -> Vec<u8> needs { std.sys.Fs } fails { salt.Err } {
     let .Some(path) = from_uri(uri) else { fail salt.err("FODC0002", "cannot read $uri: only files can be read") }
     std.sys.Fs.read(path) catch { std.sys.IoError { .. } => { fail salt.err("FODC0002", "cannot read $path") } }
 }

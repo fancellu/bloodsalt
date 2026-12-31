@@ -1,25 +1,15 @@
 /// Structs of your own into a stylesheet, as maps and arrays: no XML and no JSON on the way. The result is TSV.
 namespace examples.orders
 
+const SHEET: salt.Uri = salt.Uri.of("app:/sheets/orders.xsl")
+
 struct Line { book: str, copies: i64 }
 struct Order { id: i64, customer: str, express: bool, lines: Vec<Line> }
 
-/// An order as the map that `json-doc` would make of it. A `Val` is a value of any length, and `keep_one` makes one of an item.
-fn order_item(mut w: salt.World, o: Order) -> salt.Item {
-    let lines: Vec<salt.Val> = []
-    for l in o.lines {
-        let book = w.str(l.book)
-        let line = w.mk_map([("book", w.keep_one(book)), ("copies", w.keep_one(salt.int(l.copies)))])
-        lines.push(w.keep_one(line))
-    }
-    let customer = w.str(o.customer)
-    let list = w.mk_arr(lines)
-    w.mk_map([
-        ("id", w.keep_one(salt.int(o.id))),
-        ("customer", w.keep_one(customer)),
-        ("express", w.keep_one(.Bool(o.express))),
-        ("lines", w.keep_one(list)),
-    ])
+/// An order as the map that `json-doc` would make of it.
+fn order_map(mut w: salt.World, o: Order) -> salt.Val {
+    let lines = [w.map_of([("book", w.val(l.book)), ("copies", w.val(l.copies))]) for l in o.lines]
+    w.map_of([("id", w.val(o.id)), ("customer", w.val(o.customer)), ("express", w.val(o.express)), ("lines", w.array_of(lines))])
 }
 
 fn run() -> str needs { std.sys.Fs, std.sys.Stdio } fails { salt.Err } {
@@ -29,27 +19,13 @@ fn run() -> str needs { std.sys.Fs, std.sys.Stdio } fails { salt.Err } {
     ]
     provide { examples.Folder("examples") } {
         let w = salt.World.new()
-        let x = salt.Xc { c: salt.Comp {} }
-        let sheet = "app:/sheets/orders.xsl"
-        let top = w.open_sheet(sheet)?
-        w.compile_sheet(mut x, sheet, top)?
-
-        let members: Vec<salt.Val> = []
-        for o in orders {
-            let item = order_item(mut w, o)
-            members.push(w.keep_one(item))
-        }
-        let all = w.mk_arr(members)
-        let run = salt.Run { params: [(w.name_of("", "orders"), w.keep_one(all))] }
-        let result = w.run_sheet(run)?
-        let how = w.main_props()
-        w.write(result, how)?
+        let maps = [order_map(mut w, o) for o in orders]
+        w.param_val("orders", w.array_of(maps))
+        w.transform(SHEET)?
     }
 }
 
-pub fn main() fails { salt.Err, std.sys.IoError } {
-    provide { std.sys.Host } { std.sys.Stdio.write_out(run()?)? }
-}
+pub fn main() -> u8 fails { std.sys.IoError } { provide { std.sys.Host } { examples.show(try run())? } }
 
 test "express orders come first" {
     provide { std.sys.Host } {

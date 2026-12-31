@@ -470,7 +470,7 @@ fn World.assert_op(mut w: World, at: u32, x: u32) needs { Outside } fails { Err 
         let v = w.keep(b)
         let c = w.avt_str(w.kids[at + 2], "")?
         let s = std.text.join(parts, " ")
-        fail w.user_error(c, "XTMM9001", if s == "" { "an assertion does not hold" } else { s }, v, x)
+        fail w.user_error(c, "XTMM9001", if s.is_empty() { "an assertion does not hold" } else { s }, v, x)
     }
 }
 
@@ -526,10 +526,10 @@ fn World.eval_do_more(mut w: World, k: I, at: u32, n: u32, x: u32) needs { Outsi
         .Ns => {
             let p = own(trim_ws(w.avt_str(w.kids[at], "")?))
             let u = w.avt_str(w.kids[at + 1], "")?
-            if p != "" && !is_ncname(p) { fail err("XTDE0920", "${show_short(p)} is not a prefix") }
+            if !p.is_empty() && !is_ncname(p) { fail err("XTDE0920", "${show_short(p)} is not a prefix") }
             if p == "xmlns" { fail err("XTDE0920", "xmlns is not a prefix") }
             if (p == "xml") != (u == NS_XML) { fail err("XTDE0925", "the prefix ${show_short(p)} cannot stand for ${show_short(u)}") }
-            if u == "" { fail err("XTDE0930", "a namespace node with an empty URI") }
+            if u.is_empty() { fail err("XTDE0930", "a namespace node with an empty URI") }
             if u == "http://www.w3.org/2000/xmlns/" || w.xsd10 && !good_uri(u) { fail err("XTDE0905", "${show_short(u)} is not a namespace") }
             let ps = w.sym(p)
             let us = w.sym(u)
@@ -570,7 +570,7 @@ fn World.eval_do_more(mut w: World, k: I, at: u32, n: u32, x: u32) needs { Outsi
             let i: u64 = 0
             while i < b.len() && is_ws(b[i]) { i += 1 }
             v = own(v[i..])
-            let name = w.name_of("", t)
+            let name = w.name_of(t)
             let p = w.text.len()
             w.text.push(v)
             if w.tree { w.add_leaf(.Pi, name, p, v.len().to_u32()) } else { w.lone(.Pi, name, 0, p, v.len().to_u32(), 0) }
@@ -728,11 +728,11 @@ fn World.populated(w: World, x: Item, strict: bool) -> bool {
 fn World.user_error(mut w: World, code: str, default: str, msg: str, v: Val, nsm: u32) -> Err {
     let e = Err { code: own(default), msg: own(msg), at: v.at, n: v.n, has_val: true }
     let c = own(trim_ws(code))
-    if c != "" {
+    if !c.is_empty() {
         if (try w.eq_or_qname(c, nsm, false)).ok() is .Some(name) {
             e.code = own(w.local(name))
             let u = own(w.uri(name))
-            if u != NS_ERR { e.ns = if u == "" { "-" } else { u } }
+            if u != NS_ERR { e.ns = if u.is_empty() { "-" } else { u } }
             let (p, _) = split_qname(c)
             if !c.starts_with("Q{") { e.pfx = p }
         }
@@ -758,7 +758,7 @@ fn World.dyn_name(mut w: World, raw: str, ns: u32, s: ElemSpec, elem: bool) -> (
         let u = collapse_ws(raw[2..e])
         let l = own(raw[e + 1..])
         if !is_ncname(l) { fail err(what, "${show_short(raw)} is not the name of $kind") }
-        return (w.name_of(u, l), 0)
+        return (w.name_in(u, l), 0)
     }
     if !is_qname(raw) { fail err(what, "${show_short(raw)} is not the name of $kind") }
     let (p, l) = split_qname(raw)
@@ -766,15 +766,15 @@ fn World.dyn_name(mut w: World, raw: str, ns: u32, s: ElemSpec, elem: bool) -> (
     if ns != NONE {
         let u = w.avt_str(ns, "")?
         let bad = if elem { "XTDE0835" } else { "XTDE0865" }
-        if u != "" && !good_uri(u) || u == "http://www.w3.org/2000/xmlns/" { fail err(bad, "${show_short(u)} is not a namespace") }
+        if !u.is_empty() && !good_uri(u) || u == "http://www.w3.org/2000/xmlns/" { fail err(bad, "${show_short(u)} is not a namespace") }
         if (u == NS_XML) != (p == "xml") && p == "xml" { fail err(bad, "the prefix xml has a namespace of its own") }
         if u == NS_XML { ps = 1 }
         if p == "xmlns" { ps = 0 }
-        if u == "" { ps = 0 }
-        return (w.name_of(u, l), ps)
+        if u.is_empty() { ps = 0 }
+        return (w.name_in(u, l), ps)
     }
     if !elem && raw == "xmlns" { fail err("XTDE0855", "an attribute cannot be called xmlns") }
-    let u: u32 = if p == "" { if elem { s.elem_ns } else { 0 } } else {
+    let u: u32 = if p.is_empty() { if elem { s.elem_ns } else { 0 } } else {
         w.ns_get(s.nsm, ps) ?? { fail err(if elem { "XTDE0830" } else { "XTDE0860" }, "the prefix $p is not declared") }
     }
     let ls = w.sym(l)
@@ -887,7 +887,7 @@ fn World.copy_items(mut w: World, base: u64, ns: bool) fails { Err } {
                     let b = w.base_uri(n)
                     let bs = w.sym(b)
                     // An xml:base that is copied counts from where the copy is made.
-                    let xb = w.name_of(NS_XML, "base")
+                    let xb = w.name_in(NS_XML, "base")
                     if w.copy_base != NONE && y.kind is .Elem && w.attr_of(n, xb) is .Some(_) { bs = w.copy_base }
                     w.begin(bs)
                     if y.kind is .Doc { w.start_doc(NONE) }
@@ -986,7 +986,7 @@ pub fn World.run_template(mut w: World, t: u32, passed: Vec<Passed>) needs { Out
         for _ in 0..w.pr.tpls[t].slots { w.loc.push(Val {}) }
         w.fp = lb
         let use_ = w.pr.tpls[t].cx_use
-        if use_ != "" {
+        if !use_.is_empty() {
             let ty = w.pr.tpls[t].cx_type
             if w.pr.tpls[t].cx_use == "absent" {
                 w.cx = Focus {}
@@ -1101,7 +1101,7 @@ pub fn World.apply_all(mut w: World, base: u64, m: u32, passed: Vec<Passed>) nee
 /// Finds the best rule for the context item from position `from` on, with a precedence in `lo..hi`, and runs it.
 fn World.apply_rule(mut w: World, m: u32, passed: Vec<Passed>, from: u32, lo: u32, hi: u32) needs { Outside } fails { Err } {
     let it = w.cx.it
-    if w.pr.modes[m].typed != "" && it is .Node(n) && w.nodes[n].kind is .Elem | .Attr && in_list(w.pr.modes[m].typed, ["yes", "true", "1", "strict"]) {
+    if !w.pr.modes[m].typed.is_empty() && it is .Node(n) && w.nodes[n].kind is .Elem | .Attr && in_list(w.pr.modes[m].typed, ["yes", "true", "1", "strict"]) {
         fail err("XTTE3100", "this mode is for typed nodes, and ${w.show_kind(it)} is not typed")
     }
     let r = w.find_rule(m, it, from, lo, hi)?

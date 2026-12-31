@@ -25,35 +25,19 @@ struct Texts {
     """
 }
 
-/// Applies a stylesheet to a document. This is all there is to it.
-fn transform(sheet: str, source: str) -> str needs { salt.Outside } fails { salt.Err } {
-    let w = salt.World.new()
-    // Compile first: the stylesheet has a say in how documents are read.
-    let x = salt.Xc { c: salt.Comp {} }
-    let top = w.parse_sheet(sheet, "")?
-    w.compile_sheet(mut x, "", top)?
-    let doc = w.parse_doc(source, "")?
-    let result = w.run_sheet(salt.Run { context: .Some(.Node(doc)) })?
-    // How to write it is what xsl:output says.
-    let how = w.main_props()
-    w.write(result, how)?
-}
-
 fn run() -> str fails { salt.Err } {
-    provide { salt.Outside.Nothing } { transform(Texts {}.sheet, Texts {}.books)? }
+    provide { salt.Outside.Nothing } { salt.transform_text(Texts {}.sheet, Texts {}.books)? }
 }
 
-pub fn main() fails { salt.Err, std.sys.IoError } {
-    provide { std.sys.Host } { std.sys.Stdio.write_out(run()?)? }
-}
+pub fn main() -> u8 fails { std.sys.IoError } { provide { std.sys.Host } { examples.show(try run())? } }
 
 test "nothing is wrong with the stylesheet" {
-    provide { salt.Outside.Nothing } { assert salt.mistakes(Texts {}.sheet, "") == "" }
+    provide { salt.Outside.Nothing } { assert salt.mistakes(Texts {}.sheet) == "" }
 }
 
 test "the oldest comes first" {
     provide { salt.Outside.Nothing } {
-        let html = transform(Texts {}.sheet, "<books><book><title>B</title><year>2</year></book><book><title>A &amp; C</title><year>1</year></book></books>")?
+        let html = salt.transform_text(Texts {}.sheet, "<books><book><title>B</title><year>2</year></book><book><title>A &amp; C</title><year>1</year></book></books>")?
         assert html == "<ul>\n   <li>A &amp; C (1)</li>\n   <li>B (2)</li>\n</ul>"
     }
 }

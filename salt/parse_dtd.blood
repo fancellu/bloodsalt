@@ -16,9 +16,9 @@ priv fn doctype(mut w: World, mut x: Reader, s: str, from: u64) -> u64 needs { O
         j = skip_ws(b, j + 1)
     }
     if j >= b.len() || b[j] != '>' { fail bad(x, s, from, "the DOCTYPE has no >") }
-    if sys != "" && x.opts.external {
+    if !sys.is_empty() && x.opts.external {
         let uri = resolve_uri(x.opts.base, sys)
-        let text = decode_xml(Outside.fetch(uri)?)?
+        let text = text_at(uri)?
         external(mut w, mut x, text, uri)?
     }
     j + 1
@@ -137,8 +137,8 @@ priv fn conditional(mut w: World, mut x: Reader, s: str, i: u64, base: str) -> u
 priv fn param(mut x: Reader, name: str, base: str) -> (str, str) needs { Outside } fails { Err } {
     let en: Entity = x.params.get_cloned(name) ?? { fail bad(x, "", 0, "the parameter entity $name is not declared") }
     if en.external && !x.opts.external { return ("", en.uri.clone()) }
-    if en.external && en.text == "" {
-        en.text = decode_xml(Outside.fetch(en.uri)?)?
+    if en.external && en.text.is_empty() {
+        en.text = text_at(en.uri)?
         x.grown += en.text.len()
         let r = (en.text.clone(), en.uri.clone())
         x.params.insert(name.clone(), en)
@@ -196,7 +196,7 @@ priv fn declaration(mut x: Reader, d: str, base: str) needs { Outside } fails { 
             en.text = entity_value(mut x, v, base)?
         } else {
             let (sys, pubid, k) = external_id(x, d, j)?
-            if sys == "" { fail bad(x, d, 0, "the entity $name has no value") }
+            if sys.is_empty() { fail bad(x, d, 0, "the entity $name has no value") }
             en.external = true
             en.uri = resolve_uri(base, sys)
             let n = skip_ws(b, k)
@@ -219,7 +219,7 @@ priv fn declaration(mut x: Reader, d: str, base: str) needs { Outside } fails { 
         let i = skip_ws(b, 7)
         let e = name_end(d, i)
         let model: view str = trim_ws(d[e..])
-        if e == i || model == "" { fail bad(x, d, 0, "a malformed element declaration") }
+        if e == i || model.is_empty() { fail bad(x, d, 0, "a malformed element declaration") }
         if model.starts_with("(") && !model.contains("#PCDATA") { let _ = x.elem_only.insert(d[i..e].clone()) }
     } else if !d.starts_with("NOTATION") {
         fail bad(x, d, 0, "an unknown declaration")

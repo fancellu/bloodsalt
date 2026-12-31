@@ -15,9 +15,9 @@ class Swap {
 
     public static void main(String[] args) throws SaxonApiException {
         Processor saxon = new Processor(false);
-        transform(null, saxon, saxon.newSerializer(new File("build/swap-java.html")));
+        transform(null, saxon, saxon.newSerializer(new File("build/examples/out/swap-java.html")));
         StringWriter csv = new StringWriter();
         transform("csv", saxon, saxon.newSerializer(csv));
-        System.out.println(csv + "\nFor people: build/swap-java.html");
+        System.out.println(csv + "\nIn build/examples/out: app:/swap-java.html");
     }
 }

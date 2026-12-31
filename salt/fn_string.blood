@@ -32,14 +32,14 @@ fn World.fn_string(mut w: World, g: Builtin, sc: u32, a: Args) fails { Err } {
             let coll = w.part_coll(a, sc)?
             let s = w.arg_str(a, 0)
             let t = w.arg_str(a, 1)
-            let r = t == "" || (w.coll_find(coll, s, t, g.f == .StartsWith, g.f == .EndsWith) is .Some(_))
+            let r = t.is_empty() || (w.coll_find(coll, s, t, g.f == .StartsWith, g.f == .EndsWith) is .Some(_))
             w.push_bool(r)
         },
         .SubstringBefore | .SubstringAfter => {
             let coll = w.part_coll(a, sc)?
             let s = w.arg_str(a, 0)
             let t = w.arg_str(a, 1)
-            if t == "" {
+            if t.is_empty() {
                 w.push_str(if g.f == .SubstringBefore { "" } else { s })
                 return
             }
@@ -55,7 +55,7 @@ fn World.fn_string(mut w: World, g: Builtin, sc: u32, a: Args) fails { Err } {
             let found = false
             for i in a.b[0]..a.b[1] {
                 for x in words(w.atom_str(w.st[i])) {
-                    if t != "" && w.coll_cmp(coll, x, t) is .Equal { found = true }
+                    if !t.is_empty() && w.coll_cmp(coll, x, t) is .Equal { found = true }
                 }
             }
             w.push_bool(found)
@@ -162,7 +162,7 @@ fn World.fn_string(mut w: World, g: Builtin, sc: u32, a: Args) fails { Err } {
             }
             let r = w.regex(w.arg_str(a, 1), w.arg_str(a, 2))?
             if w.regexes[r].matches_empty()? { fail err("FORX0003", "the pattern of tokenize() matches an empty string") }
-            if a.len(0) == 0 || w.arg_str(a, 0) == "" { return }
+            if a.len(0) == 0 || w.arg_str(a, 0).is_empty() { return }
             let .Str { at, .. } = w.st[a.b[0]] else { return }
             let s = w.arg_str(a, 0)
             let all = w.regexes[r].find_all(s)?
@@ -232,10 +232,10 @@ fn World.fn_string(mut w: World, g: Builtin, sc: u32, a: Args) fails { Err } {
             let rel = w.arg_str(a, 0)
             let base: str = if a.n > 1 { w.arg_str(a, 1) } else { w.symv(w.scs[sc].base).to_owned() }
             if !good_uri(rel) { fail err("FORG0002", "${show_short(rel)} is not a URI") }
-            if Uri.split(rel).scheme == "" {
-                if base == "" { fail err("FONS0005", "there is no base URI") }
-                let b = Uri.split(base)
-                if !good_uri(base) || b.scheme == "" || b.has_frag { fail err("FORG0002", "${show_short(base)} is not a base URI") }
+            if UriParts.split(rel).scheme.is_empty() {
+                if base.is_empty() { fail err("FONS0005", "there is no base URI") }
+                let b = UriParts.split(base)
+                if !good_uri(base) || b.scheme.is_empty() || b.has_frag { fail err("FORG0002", "${show_short(base)} is not a base URI") }
             }
             let x = w.str_t(.Uri, resolve_uri(base, rel))
             w.push(x)
@@ -343,7 +343,7 @@ fn replacement(s: str, groups: u32, literal: bool) -> Vec<Part> fails { Err } {
                 n = n * 10 + (b[i] - '0').to_u32()
                 i += 1
             }
-            if lit != "" { out.push(.Lit(lit)) }
+            if !lit.is_empty() { out.push(.Lit(lit)) }
             lit = ""
             if n <= groups { out.push(.Group(n)) }
         } else {
@@ -352,7 +352,7 @@ fn replacement(s: str, groups: u32, literal: bool) -> Vec<Part> fails { Err } {
             lit.push(s[k..i])
         }
     }
-    if lit != "" { out.push(.Lit(lit)) }
+    if !lit.is_empty() { out.push(.Lit(lit)) }
     out
 }
 
@@ -361,11 +361,11 @@ fn World.analyze_string(mut w: World, r: u32, s: str) -> u32 fails { Err } {
     let ns = w.sym(NS_FN)
     let nsm = { let p = w.sym("fn"); w.ns_with(0, p, ns) }
     let pfx = w.sym("fn")
-    let result = w.name_of(NS_FN, "analyze-string-result")
-    let hit = w.name_of(NS_FN, "match")
-    let miss = w.name_of(NS_FN, "non-match")
-    let group = w.name_of(NS_FN, "group")
-    let nr = w.name_of("", "nr")
+    let result = w.name_in(NS_FN, "analyze-string-result")
+    let hit = w.name_in(NS_FN, "match")
+    let miss = w.name_in(NS_FN, "non-match")
+    let group = w.name_in(NS_FN, "group")
+    let nr = w.name_of("nr")
     let all = w.regexes[r].find_all(s)?
     let groups = w.regexes[r].groups
     let inside = w.regexes[r].inside.clone()
@@ -435,7 +435,7 @@ fn World.dec_format(mut w: World, name: str, named: bool, sc: u32) -> DecFormat 
             let e = (try q.find("}")).ok() ?? { fail err("FODF1280", "${show_short(name)} is not a name") }
             let u: str = q[2..e].clone()
             let l: str = q[e + 1..].clone()
-            n = w.name_of(u, l)
+            n = w.name_in(u, l)
         } else {
             let x = w.read_qname(q, c.nsm, false) catch { Err { .. } => { fail err("FODF1280", "there is no decimal format ${show_short(name)}") } }
             if x is .QName { name: m, .. } { n = m }

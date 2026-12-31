@@ -38,31 +38,29 @@ const TORN: str = """
 
 fn run() -> str {
     provide { salt.Outside.Nothing } {
-        // Without mistakes it is an empty text. The second argument is the URI that `xsl:import` starts from.
-        "Good:\n${salt.mistakes(Good {}.list, "")}\nBroken:\n${salt.mistakes(BROKEN, "")}\nTorn:\n${salt.mistakes(TORN, "")}"
+        // Without mistakes it is an empty text. A stylesheet that imports others needs its URI as well: see the last test.
+        "Good:\n${salt.mistakes(Good {}.list)}\nBroken:\n${salt.mistakes(BROKEN)}\nTorn:\n${salt.mistakes(TORN)}"
     }
 }
 
-pub fn main() fails { std.sys.IoError } {
-    provide { std.sys.Host } { std.sys.Stdio.write_out(run())? }
-}
+pub fn main() -> u8 fails { std.sys.IoError } { provide { std.sys.Host } { examples.show(.Ok(run()))? } }
 
 test "all five, and where they are" {
     provide { salt.Outside.Nothing } {
-        assert salt.mistakes(Good {}.list, "") == ""
-        let found = salt.mistakes(BROKEN, "").lines()
+        assert salt.mistakes(Good {}.list) == ""
+        let found = salt.mistakes(BROKEN).lines()
         assert found.len() == 5
-        for i in 0..5 { assert found[i].contains(" at line ${i + 3}: ") }
-        assert salt.mistakes(TORN, "") == "</xsl:template> does not close <p> at line 2, column 35\n"
+        for i in 0..5 { assert found[i].ends_with(" at line ${i + 3}") }
+        assert salt.mistakes(TORN) == "FODC0002: </xsl:template> does not close <p> at line 2, column 35\n"
     }
 }
 
 // This is how to do it for stylesheets in files, which can import others.
 test "nothing is wrong with the stylesheets of the examples" {
     provide { std.sys.Host, examples.Folder("examples") } {
-        for f in std.sys.Fs.list("examples/sheets")? {
-            let uri = "app:/sheets/${f.name}"
-            assert salt.mistakes(std.sys.Fs.read_text("examples/sheets/${f.name}")?, uri) == ""
+        for f in std.sys.Fs.list(examples.at("examples/sheets"))? {
+            let sheet = salt.Uri.of("app:/sheets/${f.name}")
+            assert salt.mistakes(salt.read_text(sheet)?, sheet) == ""
         }
     }
 }

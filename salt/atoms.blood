@@ -205,7 +205,7 @@ pub fn World.int_as(w: World, x: Item, t: T) -> Option<Item> {
 }
 
 priv fn is_nmtoken(s: str) -> bool {
-    if s == "" { return false }
+    if s.is_empty() { return false }
     for c in s.chars() {
         if !is_name_char(c) { return false }
     }
@@ -351,7 +351,7 @@ priv fn World.read(mut w: World, raw: str, to: T) -> Result<Item, str> {
                 .Token => true,
                 .Language => is_language(s),
                 .Nmtoken => is_nmtoken(s),
-                .NameT => s != "" && name_end(s, 0) == s.len(),
+                .NameT => !s.is_empty() && name_end(s, 0) == s.len(),
                 _ => is_ncname(s),
             }
             return if ok { .Ok(w.str_t(to, s)) } else { bad }
@@ -410,10 +410,10 @@ pub fn World.read_qname(mut w: World, s: str, nsm: u32, use_default: bool) -> It
     if !is_qname(s) { fail err("FORG0001", "${show_short(s)} is not a QName") }
     let (p, l) = split_qname(s)
     let ps = w.sym(p)
-    let uri: u32 = if p == "" && !use_default { 0 } else {
+    let uri: u32 = if p.is_empty() && !use_default { 0 } else {
         match w.ns_get(nsm, ps) {
             .Some(u) => u,
-            .None => { if p == "" { 0 } else { fail err("FONS0004", "the prefix $p is not declared") } },
+            .None => { if p.is_empty() { 0 } else { fail err("FONS0004", "the prefix $p is not declared") } },
         }
     }
     let ls = w.sym(l)

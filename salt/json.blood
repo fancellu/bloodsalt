@@ -135,7 +135,7 @@ fn World.json_string(mut w: World, mut j: Json) -> (str, bool) needs { Outside }
                 9 => "\\t",
                 _ => if is_xml_char(u) && !(u >= 127 && u < 160) { "" } else if u >= 0xD800 { written.clone() } else { json_u(u) },
             }
-            if t != "" {
+            if !t.is_empty() {
                 out.push_str(t)
                 special = true
             } else {
@@ -146,7 +146,7 @@ fn World.json_string(mut w: World, mut j: Json) -> (str, bool) needs { Outside }
         if is_xml_char(u) {
             push_char(mut out, u)
         } else if j.opts.fallback is .Some(f) {
-            let s = if written != "" { written } else if u == 8 { "\\b" } else { "\\f" }
+            let s = if !written.is_empty() { written } else if u == 8 { "\\b" } else { "\\f" }
             let x = w.str(s)
             let k = w.st.len()
             w.call1(f, x)?
@@ -297,15 +297,15 @@ struct JNames { map: u32, array: u32, string: u32, number: u32, boolean: u32, nu
 fn World.jnames(mut w: World) -> JNames {
     let u = w.sym(NS_FN)
     JNames {
-        map: w.name_of(NS_FN, "map")
-        array: w.name_of(NS_FN, "array")
-        string: w.name_of(NS_FN, "string")
-        number: w.name_of(NS_FN, "number")
-        boolean: w.name_of(NS_FN, "boolean")
-        null: w.name_of(NS_FN, "null")
-        key: w.name_of("", "key")
-        esc: w.name_of("", "escaped")
-        esc_key: w.name_of("", "escaped-key")
+        map: w.name_in(NS_FN, "map")
+        array: w.name_in(NS_FN, "array")
+        string: w.name_in(NS_FN, "string")
+        number: w.name_in(NS_FN, "number")
+        boolean: w.name_in(NS_FN, "boolean")
+        null: w.name_in(NS_FN, "null")
+        key: w.name_of("key")
+        esc: w.name_of("escaped")
+        esc_key: w.name_of("escaped-key")
         nsm: w.ns_with(0, 0, u)
     }
 }
@@ -551,7 +551,7 @@ fn World.xml_to_json_at(mut w: World, n: u32, j: JNames, mut out: std.bytes.Byte
             _ => { fail xj_err("${show_short(s)} is not a boolean") },
         }
     } else if x.name == j.null {
-        if s != "" { fail xj_err("a null with content") }
+        if !s.is_empty() { fail xj_err("a null with content") }
         out.push_str("null")
     } else {
         fail xj_err("the element ${w.eqname(x.name)}")

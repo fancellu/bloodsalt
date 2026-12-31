@@ -1,5 +1,6 @@
 /// Runs the examples in Java and those in Blood, and says whether they print the same:
-/// `blood run examples.java.main [-- FOLDER]`. The folder is where the jar of Saxon-HE 13.1 is, with its `lib`. Java has to be 17 or later.
+/// `blood run examples.java.main [-- FOLDER]`. The folder is where the jar of Saxon-HE 13.1 is, with its `lib`,
+/// seen from the root of the repository. Java has to be 17 or later.
 namespace examples.java
 
 const FOLDER: str = "../saxon-he/work/bin"
@@ -7,24 +8,28 @@ const FOLDER: str = "../saxon-he/work/bin"
 const NAMES: [str; 9] = ["Hello", "Xpath", "Books", "Sales", "Orders", "Site", "Prices", "Errors", "Swap"]
 
 /// How to run an example in Java. It compiles the file by itself.
-fn java(name: str, folder: str) -> std.sys.Command {
+fn java(name: str, folder: str) -> std.sys.Command needs { std.sys.Fs } {
     let sep = if std.os.target() is .Windows { ";" } else { ":" }
     let command = std.sys.command("java")
     for a in ["-cp", "$folder/*$sep$folder/lib/*", "examples/java/$name.java"] { std.sys.arg(mut command, a) }
+    // They look for their files from the root.
+    command.cwd = examples.at(".")
     command
 }
 
 /// The files that both write have names of their own, and messages have the words of each program.
 fn tidy(name: str, text: str) -> str {
-    let s = text.replace("\r\n", "\n").replace("build/site-java/", "build/site/").replace("build/swap-java", "build/swap")
+    let s = text.replace("\r\n", "\n").replace("site-java/", "site/").replace("swap-java", "swap")
     if name != "Errors" { return s.trim().clone() }
     let out: str = ""
     for line in s.lines() {
         // Only the code and the line.
-        let code = (try line.find(": ")).ok() ?? line.len()
-        let at = (try line.find("(line ")).ok() ?? line.len()
-        out.push(line[..code])
-        if at < line.len() { for c in line[at + 6..].chars() { if c >= '0' && c <= '9' { out.push_scalar(c) } else { break } } }
+        out.push(line[..(try line.find(": ")).ok() ?? line.len()])
+        let ours = (try line.find(" at line ")).ok()
+        let place = ours ?? (try line.find("(line ")).ok() ?? line.len()
+        if place < line.len() {
+            for c in line[place..].chars() { if c >= '0' && c <= '9' { out.push_scalar(c) } else if c == ')' || c == 'f' { break } }
+        }
         out.push("\n")
     }
     out.trim().clone()
@@ -39,7 +44,7 @@ pub fn main() -> u8 needs { std.sys.Threads } fails { salt.Err, std.sys.IoError 
         let bad: u8 = 0
         for i in 0..NAMES.len() {
             let name = NAMES[i]
-            let ours = tidy(name, examples.page.output(std.text.ascii_lower_str(name))?)
+            let ours = tidy(name, examples.output(std.text.ascii_lower_str(name))?)
             let theirs = tidy(name, printed[i].stdout)
             if ours == theirs {
                 std.sys.Stdio.write_out("$name: the same\n")?

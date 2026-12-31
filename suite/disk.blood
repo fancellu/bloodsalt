@@ -1,13 +1,13 @@
 namespace suite
 
-/// Where a URI's bytes are: a file, and the encoding it is said to have.
+/// Where the bytes of a URI really are, on the disk or on the web.
 @derive(Default)
 pub struct Places {
-    pub uris: Vec<(str, str)> = []
+    pub uris: Vec<(salt.Uri, salt.Uri)> = []
     /// Collections: a URI and one of its documents.
-    pub members: Vec<(str, str)> = []
+    pub members: Vec<(salt.Uri, salt.Uri)> = []
     /// Collections that are there, even with nothing in them.
-    pub known: Vec<str> = []
+    pub known: Vec<salt.Uri> = []
 }
 
 /// The only pages on the web that tests get, apart from those that a catalog has as a resource. Others name web pages too, but want to see that they cannot be read, or do
@@ -18,20 +18,16 @@ const WEB: [str; 2] = [
 
 /// The outside world of a test: its environment first, then the disk.
 pub layer Disk(move places: Places): salt.Outside needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
-    fn fetch(uri: str) -> Vec<u8> fails { salt.Err } {
-        for p in places.uris {
-            if p.0 != uri { continue }
-            if files.is_web(p.1) { return files.web_get(p.1)? }
-            return std.sys.Fs.read(p.1) catch { std.sys.IoError { .. } => { fail salt.err("FODC0002", "cannot read ${p.1}") } }
-        }
-        if salt.in_list(uri, WEB) { return files.web_get(uri)? }
-        files.read(uri)?
+    fn fetch(uri: salt.Uri) -> Vec<u8> fails { salt.Err } {
+        for p in places.uris { if p.0 == uri { return get(p.1)? } }
+        if files.is_web(uri) && !salt.in_list(uri.text(), WEB) { fail salt.err("FODC0002", "tests do not read $uri") }
+        get(uri)?
     }
-    fn collection(uri: str) -> Vec<str> fails { salt.Err } {
-        let out: Vec<str> = [p.1.clone() for p in places.members if p.0 == uri]
+    fn collection(uri: salt.Uri) -> Vec<salt.Uri> fails { salt.Err } {
+        let out: Vec<salt.Uri> = [p.1.clone() for p in places.members if p.0 == uri]
         if out.len() > 0 || places.known.contains(uri) { return out }
         // A directory is a collection of its files.
-        if uri.contains("?select=") || uri.ends_with("/") { return files.collection(uri)? }
+        if uri.text().contains("?select=") || uri.text().ends_with("/") { return files.collection(uri)? }
         fail salt.err("FODC0002", "there is no collection $uri")
     }
     fn message(text: str) -> () { let _ = text }
@@ -39,3 +35,6 @@ pub layer Disk(move places: Places): salt.Outside needs { std.sys.Fs, std.sys.Pr
     fn now() -> i64 { std.sys.Clock.wall().ns }
     fn env_names() -> Vec<str> { ["QTTEST", "QTTEST2", "QTTESTEMPTY"] }
 }
+
+/// What is on the disk or on the web.
+fn get(uri: salt.Uri) -> Vec<u8> needs { std.sys.Fs, std.sys.Process } fails { salt.Err } { if files.is_web(uri) { files.web_get(uri)? } else { files.read(uri)? } }

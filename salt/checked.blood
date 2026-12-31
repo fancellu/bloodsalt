@@ -25,8 +25,8 @@ pub fn derive_xml(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Re
 @budget(max_steps: 500000000)
 pub fn derive_xslt(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Refused } {
     for f in texts(s)? {
-        let m = provide { Outside.Nothing } { mistakes(f.1, "") }
-        if m != "" { fail std.meta.Refused { field: f.0.clone(), reason: own(trim_ws(m)) } }
+        let m = provide { Outside.Nothing } { mistakes(f.1) }
+        if !m.is_empty() { fail std.meta.Refused { field: f.0.clone(), reason: own(trim_ws(m)) } }
     }
     nothing(s, "is_xslt")
 }

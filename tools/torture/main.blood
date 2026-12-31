@@ -68,7 +68,7 @@ fn read_plan(args: Vec<str>) -> Option<Plan> {
         if a == "--saxon" { p.jar = args[i].clone() } else { p.java.push(args[i].clone()) }
         i += 1
     }
-    if p.jar == "" && p.java.len() > 0 { .None } else { .Some(p) }
+    if p.jar.is_empty() && p.java.len() > 0 { .None } else { .Some(p) }
 }
 
 /// How to start Saxon: the JVM and what comes before the arguments.
@@ -102,11 +102,11 @@ pub fn main() -> u8 {
         }
         let words = plan.words.clone()
         try {
-            if plan.jar != "" && !std.sys.Fs.exists(plan.jar)? {
+            if !plan.jar.is_empty() && !std.sys.Fs.exists(plan.jar)? {
                 std.sys.Stdio.eprintln("there is no ${plan.jar}")
                 return 2
             }
-            let other: Vec<str> = if plan.jar == "" { [] } else { saxon(plan)? }
+            let other: Vec<str> = if plan.jar.is_empty() { [] } else { saxon(plan)? }
             let text = std.sys.Fs.read_text("tools/torture/cases.txt")?
             let cases: Vec<Case> = [c.clone() for c in read(text) if words.len() == 0 || words.all { w => c.name.contains(w) }]
             std.sys.Fs.make_dir_all("build/torture")?
@@ -116,7 +116,7 @@ pub fn main() -> u8 {
             let bad: u64 = 0
             let hung: u64 = 0
             for i in 0..cases.len() {
-                if said[i] == "" { continue }
+                if said[i].is_empty() { continue }
                 bad += 1
                 if said[i].starts_with("HANG") { hung += 1 }
                 std.sys.Stdio.write_out("${cases[i].name}\n    ${said[i]}\n    build/torture/$i.xsl\n")?
@@ -172,7 +172,7 @@ fn judge_java(ok: bool, said: str) -> str {
         if !lines[i].starts_with("\tat ") { continue }
         return "CRASH: ${if i > 0 { lines[i - 1] } else { lines[i] }}"
     }
-    if said == "" { "CRASH: without a word" } else { "" }
+    if said.is_empty() { "CRASH: without a word" } else { "" }
 }
 
 /// What is wrong with an answer, or nothing. `ok` and `failed` are the two proper ways to end.
@@ -224,7 +224,7 @@ fn read(text: str) -> Vec<Case> {
     let out: Vec<Case> = []
     let part: str = ""
     for line in text.lines() {
-        if line == "" || line.starts_with("#") { continue }
+        if line.is_empty() || line.starts_with("#") { continue }
         if std.text.join(["[call]", "[do]", "[call in 90]", "[do in 90]", "[nest]", "[repeat]", "[value]", "[deep tree]", "[quick]"], "\n").lines().contains(line) {
             part = own(line)
             continue

@@ -9,7 +9,7 @@ fn World.result_op(mut w: World, at: u32, n: u32, x: u32) needs { Outside } fail
     let format = own(trim_ws(w.avt_str(w.kids[at + 2], "")?))
     let sc = w.scs[x]
     let name = NONE
-    if w.kids[at + 2] != NONE && format != "" {
+    if w.kids[at + 2] != NONE && !format.is_empty() {
         name = w.eq_or_qname(format, sc.nsm, false) catch { Err { .. } => { fail err("XTDE1460", "${show_short(format)} is not the name of an output format") } }
     }
     let p: OutProps = w.pr.pkgs[sc.pkg].outputs.get_cloned(name) ?? {
@@ -38,12 +38,12 @@ fn World.result_op(mut w: World, at: u32, n: u32, x: u32) needs { Outside } fail
         let m = if sc.elem_ns == 0 { sc.nsm } else { w.ns_with(sc.nsm, 0, sc.elem_ns) }
         w.set_param(mut p, a, v, m, true, "XTDE0030") catch { Err { code, msg, .. } => { fail err(if code == "FORG0001" || code == "FONS0004" { "XTDE0030" } else { code }, msg) } }
     }
-    if p.method == "adaptive" && p.omit == "" { p.omit = "no" }
-    let to = if href == "" { w.pr.base_out.clone() } else { resolve_uri(w.pr.base_out, href) }
+    if p.method == "adaptive" && p.omit.is_empty() { p.omit = "no" }
+    let to = if href.is_empty() { w.pr.base_out.clone() } else { resolve_uri(w.pr.base_out, href) }
     if to.contains("#") { fail err("XTDE1461", "the URI of a result cannot have a fragment") }
     if w.loaded.get_view_str(to) is .Some(d) && d != NONE { fail err("XTDE1500", "$to has been read, so it cannot be written") }
     // A result that xsl:try took back counts too, as with Saxon.
-    if !w.pr.claimed.insert(to.clone()) { fail err("XTDE1490", "two results are written to ${if to == "" { "the principal output" } else { to }}") }
+    if !w.pr.claimed.insert(to.clone()) { fail err("XTDE1490", "two results are written to ${if to.is_empty() { "the principal output" } else { to }}") }
     let k = w.pr.results.len()
     w.pr.results.push(ResultDoc { uri: to.clone(), props: p.clone(), val: Val {} })
     let tree = w.tree
@@ -51,7 +51,7 @@ fn World.result_op(mut w: World, at: u32, n: u32, x: u32) needs { Outside } fail
     w.xc.out = w.sym(to) + 1
     let b = w.st.len()
     let body = w.kids[at]
-    let plain = p.build_tree == "no" || p.build_tree == "" && (p.method == "json" || p.method == "adaptive")
+    let plain = p.build_tree == "no" || p.build_tree.is_empty() && (p.method == "json" || p.method == "adaptive")
     if plain {
         w.tree = false
         w.eval(body)?
@@ -492,8 +492,8 @@ fn World.fn_xslt(mut w: World, g: Builtin, sc: u32, a: Args) needs { Outside } f
         },
         .SystemProperties => {
             let ps = w.sym("xsl")
-            for p in PROPERTIES { let q = w.name_of(NS_XSL, p.0); w.st.push(.QName { t: .QName, name: q, pfx: ps }) }
-            for p in ["xpath-version", "xsd-version"] { let q = w.name_of(NS_XSL, p); w.st.push(.QName { t: .QName, name: q, pfx: ps }) }
+            for p in PROPERTIES { let q = w.name_in(NS_XSL, p.0); w.st.push(.QName { t: .QName, name: q, pfx: ps }) }
+            for p in ["xpath-version", "xsd-version"] { let q = w.name_in(NS_XSL, p); w.st.push(.QName { t: .QName, name: q, pfx: ps }) }
         },
         .ElementAvailable => {
             let s = w.arg_str(a, 0)
@@ -506,7 +506,7 @@ fn World.fn_xslt(mut w: World, g: Builtin, sc: u32, a: Args) needs { Outside } f
             let c = w.scs[sc]
             let q: u32 = if !s.contains(":") && !s.starts_with("Q{") {
                 if !is_ncname(s) { fail err("XTDE1400", "${show_short(s)} is not a name") }
-                w.name_of(NS_FN, s)
+                w.name_in(NS_FN, s)
             } else { w.eq_or_qname(s, c.nsm, false) catch { Err { .. } => { fail err("XTDE1400", "${show_short(s)} is not a name") } } }
             let cc = Comp { sc: c, xslt: true, is_static: w.at_compile }
             let r = w.is_name(q, NS_EXSLT, "node-set") && (a.n < 2 || w.arg_int(a, 1) == 1)
@@ -533,9 +533,7 @@ fn World.fn_xslt(mut w: World, g: Builtin, sc: u32, a: Args) needs { Outside } f
             if a.len(0) > 0 {
                 let m = w.save()
                 let s = w.arg_str(a, 0)
-                if (try Outside.fetch(resolve_uri(w.symv(w.scs[sc].base), s))).ok() is .Some(b) {
-                    if (try decode_xml(b)).ok() is .Some(t) { ok = starts_as_xml(t) }
-                }
+                if (try text_at(resolve_uri(w.symv(w.scs[sc].base), s))).ok() is .Some(t) { ok = starts_as_xml(t) }
                 w.restore(m)
             }
             w.push_bool(ok)
@@ -555,7 +553,7 @@ fn World.fn_xslt(mut w: World, g: Builtin, sc: u32, a: Args) needs { Outside } f
             if !(w.nodes[r].kind is .Doc) { fail err(code, "the node is not in a document") }
             let out: str = ""
             if w.nodes[r].nsm != NONE {
-                for u in w.docs[w.nodes[r].nsm].unparsed { if u.name == name && out == "" { out = if g.f == .UnparsedEntityUri { u.sys.clone() } else { u.pubid.clone() } } }
+                for u in w.docs[w.nodes[r].nsm].unparsed { if u.name == name && out.is_empty() { out = if g.f == .UnparsedEntityUri { u.sys.clone() } else { u.pubid.clone() } } }
             }
             let y = if g.f == .UnparsedEntityUri { w.str_t(.Uri, out) } else { w.str(out) }
             w.st.push(y)
@@ -677,7 +675,7 @@ fn World.fn_document(mut w: World, sc: u32, a: Args) needs { Outside } fails { E
             // Spaces are common in file names.
             let u = u.replace(" ", "%20")
             if !good_uri(u) { fail err("FODC0005", "${show_short(u)} is not a URI") }
-            if base == "" && Uri.split(u).scheme == "" { fail err("XTDE1162", "the relative URI ${show_short(u)} has no base") }
+            if base.is_empty() && UriParts.split(u).scheme.is_empty() { fail err("XTDE1162", "the relative URI ${show_short(u)} has no base") }
             let to = resolve_uri(base, u)
             if (try to.find("#")).ok() is .Some(k) && k + 1 < to.len() && !is_ncname(to[k + 1..]) { fail err("XTDE1160", "the fragment ${show_short(to[k + 1..])} is not an ID") }
             let d = w.load_for(to, w.scs[sc].pkg)?
@@ -704,7 +702,7 @@ pub fn World.strip_doc(mut w: World, n: u32) -> u32 {
     }
     if !any { return n }
     let keep: Vec<bool> = [true for _ in n..w.nodes[n].end]
-    let space = w.name_of(NS_XML, "space")
+    let space = w.name_in(NS_XML, "space")
     let gone: u32 = 0
     for i in n..w.nodes[n].end {
         let x = w.nodes[i]

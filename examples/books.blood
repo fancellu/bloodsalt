@@ -1,34 +1,20 @@
 /// Files instead of texts, and parameters: XML to HTML.
 namespace examples.books
 
+const SHEET: salt.Uri = salt.Uri.of("app:/sheets/books.xsl")
+const BOOKS: salt.Uri = salt.Uri.of("app:/data/books.xml")
+
 fn run() -> str needs { std.sys.Fs, std.sys.Stdio } fails { salt.Err } {
     provide { examples.Folder("examples") } {
         let w = salt.World.new()
-        let x = salt.Xc { c: salt.Comp {} }
-        let sheet = "app:/sheets/books.xsl"
-        let top = w.open_sheet(sheet)?
-        w.compile_sheet(mut x, sheet, top)?
-
-        let run = salt.Run { context: .Some(.Node(w.load_doc("app:/data/books.xml")?)) }
-        // Text from outside, as from a form: untyped, so that it becomes what the stylesheet declares, be it a string or a date.
-        let title = w.name_of("", "title")
-        let text = w.str_t(.Untyped, "Old & red")
-        run.params.push((title, w.keep_one(text)))
-        // Several strings as one value.
-        let genres = w.name_of("", "genres")
-        let list = [w.str("horror"), w.str("science")]
-        run.params.push((genres, w.keep_all(list)))
-
-        let result = w.run_sheet(run)?
-        let how = w.main_props()
-        w.write(result, how)?
+        w.param("title", "Old & red")
+        // Several texts as one value.
+        w.param_val("genres", w.seq_of([w.val("horror"), w.val("science")]))
+        w.transform(SHEET, BOOKS)?
     }
 }
 
-pub fn main() fails { salt.Err, std.sys.IoError } {
-    // `run` gives text. For a file, `salt.encode(text, how.encoding)` makes the bytes that the stylesheet asked for.
-    provide { std.sys.Host } { std.sys.Stdio.write_out(run()?)? }
-}
+pub fn main() -> u8 fails { std.sys.IoError } { provide { std.sys.Host } { examples.show(try run())? } }
 
 test "only the genres that were asked for, and the title is escaped" {
     provide { std.sys.Host } {

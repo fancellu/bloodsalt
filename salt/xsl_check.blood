@@ -127,7 +127,7 @@ fn World.check_elem(mut w: World, mut x: Xc, n: u32) fails { Err } {
         let u: str = w.uri(a.name).to_owned()
         i += 1
         if u == NS_XSL { fail w.at_node("XTSE0090", n, "xsl:$k on an XSLT element") }
-        if u != "" { continue }
+        if !u.is_empty() { continue }
         if k.starts_with("_") { k = k[1..].clone() }
         if in_list(k, STANDARD) { continue }
         let known = false
@@ -163,7 +163,7 @@ fn World.check_elem(mut w: World, mut x: Xc, n: u32) fails { Err } {
 
 /// Does `xml:space="preserve"` hold for this node?
 fn World.keeps_space(mut w: World, n: u32) -> bool {
-    let k = w.name_of(NS_XML, "space")
+    let k = w.name_in(NS_XML, "space")
     let i = w.nodes[n].parent
     while i != NONE {
         if w.nodes[i].kind is .Elem && w.attr_of(i, k) is .Some(a) {

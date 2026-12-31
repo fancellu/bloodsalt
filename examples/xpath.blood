@@ -1,104 +1,69 @@
 /// XPath without a stylesheet, and its values in Blood: numbers, strings, and a list of structs.
 namespace examples.xpath
 
+const BOOKS: salt.Uri = salt.Uri.of("app:/data/books.xml")
+
 struct Book { title: str, year: i64, price: f64 }
 
-/// A value can have any number of items, so there may be no first one.
-fn number(mut w: salt.World, v: salt.Val) -> f64 fails { salt.Err } {
-    let item = w.first(v) ?? { fail salt.err("", "there is no number") }
-    // A node becomes its text, and that a number. What is no number is NaN.
-    w.number_fn(item)?
-}
-
-fn text(mut w: salt.World, v: salt.Val) -> str fails { salt.Err } {
-    let item = w.first(v) ?? { return "" }
-    w.string_fn(item)?
-}
-
 /// The books as structs: one expression finds them, the others start from each.
-fn read_books(mut w: salt.World, doc: u32) -> Vec<Book> needs { salt.Outside } fails { salt.Err } {
+fn read_books(mut w: salt.World, doc: salt.Val) -> Vec<Book> needs { salt.Outside } fails { salt.Err } {
     let list: Vec<Book> = []
-    let found = w.xpath("//book", .Some(.Node(doc)))?
-    for item in w.items(found)? {
-        let title = w.xpath("title", .Some(item))?
-        let year = w.xpath("xs:integer(year)", .Some(item))?
-        let price = w.xpath("price", .Some(item))?
-        list.push(Book {
-            title: text(mut w, title)?
-            // The expression makes an integer, so an integer is what comes, if there is a year at all.
-            year: match w.first(year) { .Some(.Int { v, .. }) => v, _ => 0 }
-            price: number(mut w, price)?
-        })
+    for book in w.each(w.xpath("//book", doc)?)? {
+        let title = w.xpath("title", book)?
+        let year = w.xpath("xs:integer(year)", book)?
+        let price = w.xpath("price", book)?
+        // What is not there is an empty text, no integer, and as a number NaN.
+        list.push(Book { title: w.to_text(title)?, year: w.to_integer(year) ?? 0, price: w.to_number(price)? })
     }
     list
+}
+
+/// The titles of the books that cost less. The price goes in as the argument of a function. Never put values into the text of an
+/// expression: they could change it.
+fn cheaper(mut w: salt.World, doc: salt.Val, max: f64) -> salt.Val needs { salt.Outside } fails { salt.Err } {
+    let f = w.xpath("function($$doc, $$max) { $$doc//book[price < $$max]/string(title) }")?
+    w.call(f, [doc, w.val(max)])?
 }
 
 fn run() -> str needs { std.sys.Fs, std.sys.Stdio } fails { salt.Err } {
     provide { examples.Folder("examples") } {
         let w = salt.World.new()
-        let out: str = ""
+        let out = "sum: ${w.to_text(w.xpath("sum(1 to 10)")?)?}\n"
 
-        // Nothing to look at: only an expression.
-        let sum = w.xpath("sum(1 to 10)", .None)?
-        out.push("sum: ${text(mut w, sum)?}\n")
-
-        // A document is a node, and that is what `/` and `.` are.
-        let doc = w.load_doc("app:/data/books.xml")?
-        let oldest = w.xpath("//book[year = min(//year)]/title", .Some(.Node(doc)))?
-        out.push("oldest: ${text(mut w, oldest)?}\n")
-
+        let doc = w.load_doc(BOOKS)?
         let total: f64 = 0.0
         for b in read_books(mut w, doc)? {
-            out.push("  ${b.year}  ${b.title}\n")
+            out.push("${b.year}  ${b.title}\n")
             total += b.price
         }
         out.push("all together: $total\n")
 
-        // The same expression many times: compile it once. A prefix of your own is declared with `bind`.
-        let c = w.xpath_context("")
-        w.bind(mut c, "my", "urn:mine")
-        let e = w.compile(mut c, "string-length(.) || ' letters'")?
-        for word in ["blood", "salt"] {
-            let item = w.str(word)
-            let v = w.run_xpath(c, e, .Some(item))?
-            out.push("$word: ${text(mut w, v)?}\n")
-        }
-
-        // Values of your own go in as arguments of a function. Never put them into the text of an expression: they could change it.
-        let cheap = w.xpath("function($$doc, $$max) { $$doc//book[price < $$max]/title }", .None)?
-        let args = [w.keep_one(.Node(doc)), w.keep_one(.Dbl(9.0))]
-        let titles = w.call(cheap, args.to_vec())?
-        for t in w.items(titles)? { out.push("cheap: ${w.string_fn(t)?}\n") }
-
-        // Or leave it to the engine to write a value, whatever it is.
-        let any = w.xpath("map { 'genres': array { distinct-values(//@genre) }, 'n': count(//book) }", .Some(.Node(doc)))?
-        out.push(w.write(any, salt.OutProps { method: "adaptive" })?)
-        out.push("\n")
+        // `show` writes any value, whatever it is.
+        out.push("cheap: ${w.show(cheaper(mut w, doc, 9.0)?)?}\n")
+        out.push("genres: ${w.show(w.xpath("array { distinct-values(//@genre) }", doc)?)?}\n")
         out
     }
 }
 
-pub fn main() fails { salt.Err, std.sys.IoError } {
-    provide { std.sys.Host } { std.sys.Stdio.write_out(run()?)? }
-}
+pub fn main() -> u8 fails { std.sys.IoError } { provide { std.sys.Host } { examples.show(try run())? } }
 
 test "values come out as they should" {
     provide { salt.Outside.Nothing } {
         let w = salt.World.new()
-        let sum = w.xpath("sum(1 to 10)", .None)?
-        assert number(mut w, sum)? == 55.0
-        assert text(mut w, sum)? == "55"
+        let sum = w.xpath("sum(1 to 10)")?
+        assert w.to_number(sum)? == 55.0
+        assert w.to_text(sum)? == "55"
         // Nothing is no number, and an empty text.
-        let none = w.xpath("()", .None)?
-        assert (try number(mut w, none)).is_err()
-        assert text(mut w, none)? == ""
+        let none = w.xpath("()")?
+        assert w.to_number(none)?.is_nan()
+        assert w.to_text(none)? == ""
     }
 }
 
 test "books become structs" {
     provide { salt.Outside.Nothing } {
         let w = salt.World.new()
-        let doc = w.parse_doc("<books><book><title>A &amp; B</title><year>1897</year><price>9.5</price></book><book><title>C</title><price>1</price></book></books>", "")?
+        let doc = w.parse_doc("<books><book><title>A &amp; B</title><year>1897</year><price>9.5</price></book><book><title>C</title><price>1</price></book></books>")?
         let books = read_books(mut w, doc)?
         assert books.len() == 2
         assert books[0].title == "A & B" && books[0].year == 1897 && books[0].price == 9.5
@@ -110,9 +75,8 @@ test "books become structs" {
 test "a value cannot change the expression" {
     provide { salt.Outside.Nothing } {
         let w = salt.World.new()
-        let same = w.xpath("function($$a) { $$a = 'x' }", .None)?
-        let evil = w.str("y' or 'x' = 'x")
-        let r = w.call(same, [w.keep_one(evil)])?
+        let same = w.xpath("function($$a) { $$a = 'x' }")?
+        let r = w.call(same, [w.val("y' or 'x' = 'x")])?
         assert w.first(r) is .Some(.Bool(false))
     }
 }

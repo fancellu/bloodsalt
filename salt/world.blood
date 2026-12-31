@@ -38,17 +38,31 @@ pub struct Err {
     pub fatal: bool = false
 }
 
+/// The whole error in one line, for people: code, place and message.
+pub fn Err.show(e: Err) -> str {
+    let code = if e.ns.is_empty() || e.ns == "-" { e.code } else { "Q{${e.ns}}${e.code}" }
+    let what = if code.is_empty() { e.msg } else { "$code: ${e.msg}" }
+    // Errors in XML say themselves where they are, with the column.
+    if e.line == 0 || e.msg.contains(" at line ${e.line}, column ") { return what }
+    "$what at line ${e.line}${if e.module.is_empty() { "" } else { " of ${e.module}" }}"
+}
+
 pub fn err(code: str, msg: str) -> Err { Err { code: code.clone(), msg: msg.clone() } }
 
 /// What `system-property('xsl:product-version')` and `bloodsalt -version` say. The same as in every `package.blood`.
-pub const VERSION: str = "0.4.0"
+pub const VERSION: str = "0.5.0"
 
 /// Everything outside the engine.
 pub service Outside {
-    /// The bytes behind an absolute URI.
-    fn fetch(uri: str) -> Vec<u8> fails { Err };
-    /// The absolute URIs in a collection. The empty string means the default collection.
-    fn collection(uri: str) -> Vec<str> fails { Err };
+    /// The bytes at a URI.
+    fn fetch(uri: Uri) -> Vec<u8> fails { Err };
+    /// The URIs in a collection. `Uri.NOWHERE` means the default collection.
+    fn collection(uri: Uri) -> Vec<Uri> fails { Err };
+    /// Writes a result: `transform_to` and `store_results` ask for it. `href` in a stylesheet can be anything, so look at it.
+    fn store(uri: Uri, bytes: Vec<u8>) -> () fails { Err } {
+        let _ = bytes
+        fail err("XTDE1460", "this program does not write files, so not $uri")
+    }
     /// A line for the user: `xsl:message`, `fn:trace` and warnings.
     fn message(text: str) -> ();
     fn env(name: str) -> Option<str>;
@@ -59,8 +73,8 @@ pub service Outside {
 
 /// Nothing outside: for tests and closed programs.
 pub layer Outside.Nothing: Outside {
-    fn fetch(uri: str) -> Vec<u8> fails { Err } { fail err("FODC0002", "cannot read $uri") }
-    fn collection(uri: str) -> Vec<str> fails { Err } { fail err("FODC0002", "no collection $uri") }
+    fn fetch(uri: Uri) -> Vec<u8> fails { Err } { fail err("FODC0002", "cannot read $uri") }
+    fn collection(uri: Uri) -> Vec<Uri> fails { Err } { fail err("FODC0002", "no collection $uri") }
     fn message(text: str) -> () {}
     fn env(name: str) -> Option<str> { .None }
     fn env_names() -> Vec<str> { [] }
@@ -322,6 +336,8 @@ pub struct World {
     pub mgroups: Vec<MergeGroup> = []
     /// Packages that xsl:use-package can find.
     pub library: Vec<PkgSource> = []
+    /// Parameters for the stylesheet, by name: see [[World.param]].
+    pub params: Map<u32, Val> = Map.new()
     /// Parts of instructions.
     pub wparams: Vec<WithParam> = []
     pub tparams: Vec<TParam> = []
@@ -465,11 +481,14 @@ pub fn World.name(mut w: World, ns: u32, loc: u32) -> u32 {
     i
 }
 
-pub fn World.name_of(mut w: World, ns: str, loc: str) -> u32 {
+pub fn World.name_in(mut w: World, ns: str, loc: str) -> u32 {
     let a = w.sym(ns)
     let b = w.sym(loc)
     w.name(a, b)
 }
+
+/// A name in no namespace, as most parameters have.
+pub fn World.name_of(mut w: World, loc: str) -> u32 { w.name_in("", loc) }
 
 pub fn World.local(w: World, name: u32) -> view str { w.syms[w.names[name].loc] }
 pub fn World.uri(w: World, name: u32) -> view str { w.syms[w.names[name].ns] }
@@ -482,7 +501,7 @@ pub fn World.is_name(w: World, name: u32, ns: str, loc: str) -> bool {
 pub fn World.eqname(w: World, name: u32) -> str {
     let u = w.uri(name)
     let l = w.local(name)
-    if u == "" { "$l" } else { "Q{$u}$l" }
+    if u.is_empty() { "$l" } else { "Q{$u}$l" }
 }
 
 /// `prefix:local`, for `fn:name` and messages.

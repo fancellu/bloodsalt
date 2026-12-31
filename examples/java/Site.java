@@ -6,7 +6,7 @@ import net.sf.saxon.s9api.*;
 /** One document in, several files out: xsl:result-document. The same as site.blood. */
 class Site {
     public static void main(String[] args) throws SaxonApiException {
-        File out = new File("build/site-java").getAbsoluteFile();
+        File out = new File("build/examples/out/site-java").getAbsoluteFile();
         Processor saxon = new Processor(false);
         XsltExecutable compiled = saxon.newXsltCompiler().compile(new File("examples/sheets/site.xsl"));
         XdmNode doc = saxon.newDocumentBuilder().build(new File("examples/data/books.xml"));
@@ -28,8 +28,7 @@ class Site {
         });
         out.mkdirs();
         t.applyTemplates(doc, t.newSerializer(index));
-        for (File f : files) {
-            System.out.println("build/site-java/" + out.toPath().relativize(f.toPath()).toString().replace('\\', '/') + ": " + f.length() + " bytes");
-        }
+        System.out.println("In build/examples/out:");
+        for (File f : files) System.out.println("app:/site-java/" + out.toPath().relativize(f.toPath()).toString().replace('\\', '/'));
     }
 }

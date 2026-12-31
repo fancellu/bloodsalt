@@ -42,7 +42,7 @@ pub fn World.coll_id(mut w: World, uri: str, base: str) -> u32 fails { Err } {
             for q in p.split("&") { parts.push(q.clone()) }
         }
         for p in parts {
-            if p == "" { continue }
+            if p.is_empty() { continue }
             let eq = (try p.find("=")).ok() ?? continue
             let k: str = p[..eq].clone()
             let v: str = p[eq + 1..].clone()

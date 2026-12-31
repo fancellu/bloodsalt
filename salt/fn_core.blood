@@ -216,7 +216,7 @@ fn World.fn_error(mut w: World, a: Args) fails { Err } {
         e.code = w.local(name).to_owned()
         let u: str = w.uri(name).to_owned()
         if u != NS_ERR {
-            e.ns = if u == "" { "-" } else { u }
+            e.ns = if u.is_empty() { "-" } else { u }
             e.pfx = w.symv(pfx).to_owned()
         }
     }

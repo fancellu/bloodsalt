@@ -34,7 +34,7 @@ What is next to this folder: `saxon-he` (sources, jar and its results in `work/`
 | --- | --- |
 | `docs/` | a page for each folder below, and `PLAN.md` with the design. Change the page with the code |
 | `salt/` | the engine. `world` and `build` are the data, `xpath` the compiler, `eval` the evaluator, `fn_*` the functions, `xsl_*` everything about stylesheets |
-| `examples/` | programs for people to copy, with their stylesheets and data. `page` writes them into `docs/EXAMPLES.md`, and its test fails when that is old |
+| `examples/` | programs for people to copy, with their stylesheets and data. Helpers are in `examples/tools`: `page` writes them into `docs/EXAMPLES.md`, and its test fails when that is old |
 | `files/` | files, URIs and the web, for the two programs below |
 | `cli/` | the command line program |
 | `suite/` | the driver for the W3C suites |
@@ -53,6 +53,8 @@ every file.
   heap (`keep`). When in doubt, `keep`.
 * **`w.tree`** says where instructions write: to the builder on top, or as items on the stack. Whoever changes it puts
   it back. `w.xc.temp` says that this is a temporary output state, where `xsl:result-document` is an error.
+* **Places and texts are different types.** What users see takes `Uri`, which is absolute, or `str` for a text, never `str` for both. Inside, a URI is a symbol or a
+  `str` that `resolve_uri` made, and `fetch_at` turns it into a `Uri` for `Outside`. New public functions follow this.
 * **Errors.** `w.save()` and `w.restore(m)` put the stacks back; only code that catches an error needs them. Code between
   the two may leave everything in disorder. An error gets its line from the innermost instruction (`World.placed`).
 * **Static errors** are collected in `w.reported`: `World.content` goes on after a bad instruction, and `compile_package`
@@ -100,6 +102,8 @@ every file.
 * Any of the static errors that are reported will do, as with Saxon's driver. Look at the first one all the same.
 * `unparsed-text-2002` and `2003` read pages from w3.org. Without a network they show up as `LOST`.
 
+* **What an example needs often belongs in the library.** When two examples do the same three lines, `salt/embed.blood` lacks a function. An
+  example that is longer than a page is a sign too. Names from inside the engine (`Xc`, `Comp`) have no place in one.
 * **An example needs tests with numbers worked out elsewhere.** `docs/EXAMPLES.md` shows whatever comes out, also when it is wrong.
 * **Examples find what tests do not.** The first ones showed that indented JSON, doubles in JSON, and `($found, error())[1]` were not as
   with Saxon, while all 30,000 W3C tests passed. Write what people would write, and compare.

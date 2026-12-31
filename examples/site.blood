@@ -1,51 +1,33 @@
 /// One document in, several files out: xsl:result-document.
 namespace examples.site
 
-const OUT: str = "build/site"
+const SHEET: salt.Uri = salt.Uri.of("app:/sheets/site.xsl")
+const BOOKS: salt.Uri = salt.Uri.of("app:/data/books.xml")
+const INDEX: salt.Uri = salt.Uri.of("app:/site/index.html")
 
 fn run() -> str needs { std.sys.Fs, std.sys.Stdio } fails { salt.Err } {
     provide { examples.Folder("examples") } {
         let w = salt.World.new()
-        let x = salt.Xc { c: salt.Comp {} }
-        let sheet = "app:/sheets/site.xsl"
-        let top = w.open_sheet(sheet)?
-        w.compile_sheet(mut x, sheet, top)?
-        let doc = w.load_doc("app:/data/books.xml")?
-        // `href` in the stylesheet starts from here.
-        let index = w.run_sheet(salt.Run { context: .Some(.Node(doc)), base_out: "app:/index.html" })?
-
-        let log: str = ""
-        let how = w.main_props()
-        log.push(save("app:/index.html", w.write(index, how)?, how)?)
-        // The engine writes nothing. The other results wait here.
-        for r in w.pr.results.clone() { log.push(save(r.uri, w.write(r.val, r.props)?, r.props)?) }
-        log
+        let files = w.transform_to(SHEET, BOOKS, INDEX)?
+        "In ${examples.OUT}:\n${std.text.join([f.text() for f in files], "\n")}\n"
     }
 }
 
-/// Writes a result, but only below `OUT`: `href="../../.bashrc"` is up to the stylesheet too.
-fn save(uri: str, text: str, how: salt.OutProps) -> str needs { std.sys.Fs } fails { salt.Err } {
-    let path = examples.inside(uri) ?? { fail salt.err("XTDE1460", "will not write to $uri") }
-    let bytes = salt.encode(text, how.encoding)
-    let size = bytes.len()
-    let file = "$OUT/$path"
-    let written = try {
-        std.sys.Fs.make_dir_all(std.path.parent(file) ?? OUT)?
-        std.sys.Fs.write(file, bytes)?
-    }
-    if written is .Err(_) { fail salt.err("SENR0001", "cannot write $file") }
-    "$file: $size bytes\n"
-}
+pub fn main() -> u8 fails { std.sys.IoError } { provide { std.sys.Host } { examples.show(try run())? } }
 
-pub fn main() fails { salt.Err, std.sys.IoError } {
-    provide { std.sys.Host } { std.sys.Stdio.write_out(run()?)? }
-}
-
-test "a page for each author, and none elsewhere" {
+test "a page for each author" {
     provide { std.sys.Host } {
-        assert run()?.lines().len() == 6
-        let page = std.sys.Fs.read_text("$OUT/authors/bram-stoker.html")?
+        assert run()?.lines().len() == 7
+        let page = std.sys.Fs.read_text(examples.at("${examples.OUT}/site/authors/bram-stoker.html"))?
         assert page.contains("Dracula (1897)") && page.contains("The Jewel of Seven Stars (1903)")
-        assert (try save("app:/../elsewhere.html", "", salt.OutProps {})).is_err()
+    }
+}
+
+test "a stylesheet cannot write elsewhere" {
+    provide { std.sys.Host, examples.Folder("examples") } {
+        for uri in ["app:/../elsewhere.html", "file:///C:/elsewhere.html"] {
+            let w = salt.World.new()
+            assert (try w.transform_to(SHEET, BOOKS, salt.Uri.of(uri))) is .Err(salt.Err { code: "XTDE1460", .. })
+        }
     }
 }

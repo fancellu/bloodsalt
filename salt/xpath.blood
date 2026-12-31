@@ -272,7 +272,7 @@ fn Comp.need_name(mut c: Comp) -> RawName fails { Err } {
 fn World.resolve_raw(mut w: World, c: Comp, n: RawName, default: u32) -> u32 fails { Err } {
     let uri: u32 = match n.uri {
         .Some(u) => w.sym(u),
-        .None => if n.pfx == "" { default } else {
+        .None => if n.pfx.is_empty() { default } else {
             let p = w.sym(n.pfx)
             match w.ns_get(c.sc.nsm, p) {
                 .Some(u) => u,
@@ -925,11 +925,11 @@ fn World.kind_test(mut w: World, mut c: Comp) -> u32 fails { Err } {
             if c.at(0) != ')' {
                 let name: str = if c.at(0) == '"' || c.at(0) == '\'' { collapse_ws(c.string_lit()?) } else {
                     let raw = c.need_name()?
-                    if raw.pfx != "" { fail c.bad("a processing instruction has no prefix") }
+                    if !raw.pfx.is_empty() { fail c.bad("a processing instruction has no prefix") }
                     raw.loc.clone()
                 }
                 if !is_ncname(name) { fail err("XPTY0004", "${show_short(name)} cannot be the name of a processing instruction") }
-                t.name = .Is(w.name_of("", name))
+                t.name = .Is(w.name_of(name))
             }
         },
         "document-node" => {
@@ -1148,7 +1148,7 @@ fn World.primary(mut w: World, mut c: Comp) -> u32 fails { Err } {
     let raw = c.raw_name()? ?? { fail c.bad(if ch == 0 { "something is missing at the end" } else { "unexpected ${show_short(c.s[c.i..])}" }) }
     c.ws()?
     let next = c.at(0)
-    let plain = raw.uri is .None && raw.pfx == ""
+    let plain = raw.uri is .None && raw.pfx.is_empty()
     if plain && next == '{' {
         if raw.loc == "map" { return w.map_ctor(mut c)? }
         if raw.loc == "array" {
@@ -1418,7 +1418,7 @@ pub fn World.static_call(mut w: World, mut c: Comp, name: u32, args: Vec<u32>) -
         if c.pattern {
             // A pattern has no group around it.
             let code: str = match x.f { .CurrentGroup => "XTSE1060", .CurrentGroupingKey => "XTSE1070", .CurrentMergeGroup => "XTSE3470", .CurrentMergeKey => "XTSE3500", _ => "" }
-            if code != "" { fail err(code, "a pattern cannot use ${w.local(name)}()") }
+            if !code.is_empty() { fail err(code, "a pattern cannot use ${w.local(name)}()") }
         }
         match x.f {
             .TrueFn => { return w.op(.Lit(.Bool(true))) },
@@ -1426,7 +1426,7 @@ pub fn World.static_call(mut w: World, mut c: Comp, name: u32, args: Vec<u32>) -
             .Position | .Last => { c.saw_pos = true },
             .Current => {
                 if c.cur_slot == NONE {
-                    let hidden = w.name_of("", " current")
+                    let hidden = w.name_of(" current")
                     c.cur_slot = c.declare(hidden)
                     // Not a variable that anything could find.
                     let k = c.frames.len() - 1
@@ -1559,7 +1559,7 @@ fn World.item_type_inner(mut w: World, mut c: Comp) -> u32 fails { Err } {
     let old = c.i
     let raw = c.need_name()?
     c.ws()?
-    if raw.uri is .None && raw.pfx == "" && c.at(0) == '(' {
+    if raw.uri is .None && raw.pfx.is_empty() && c.at(0) == '(' {
         if is_kind_test(raw.loc) {
             c.i = old
             let k = w.kind_test(mut c)?

@@ -3,7 +3,7 @@ namespace salt
 // Reading a stylesheet: its modules, `use-when`, static variables, shadow attributes, import precedence and packages.
 
 /// A package that `xsl:use-package` can find.
-pub struct PkgSource { pub name: str, pub version: str, pub uri: str, pub node: u32 = NONE }
+pub struct PkgSource { pub name: str, pub version: str, pub uri: Uri, pub node: u32 = NONE }
 
 /// A module with all that it includes. Its imports are levels of their own, below it.
 struct Level { imports: Vec<Level> = [], decls: Vec<u32> = [] }
@@ -280,11 +280,11 @@ fn World.xname(mut w: World, n: u32, s: str, code: str) -> u32 fails { Err } {
         let u: str = collapse_ws(t[2..e])
         let l: str = t[e + 1..].clone()
         if !is_ncname(l) { fail w.at_node(code, n, "${show_short(s)} is not a name") }
-        return w.name_of(u, l)
+        return w.name_in(u, l)
     }
     if !is_qname(t) { fail w.at_node(code, n, "${show_short(s)} is not a name") }
     let (p, l) = split_qname(t)
-    let u: u32 = if p == "" { 0 } else {
+    let u: u32 = if p.is_empty() { 0 } else {
         let ps = w.sym(p)
         w.ns_get(w.nodes[n].nsm, ps) ?? { fail w.at_node("XTSE0280", n, "the prefix $p is not declared") }
     }
@@ -405,7 +405,7 @@ pub fn split_avt(s: str) -> Vec<AvtPart> fails { Err } {
                 j += 1
             }
             if j >= b.len() { fail err("XTSE0350", "a { has no } in ${show_short(s)}") }
-            if lit != "" { out.push(.Lit(lit)) }
+            if !lit.is_empty() { out.push(.Lit(lit)) }
             lit = ""
             out.push(.Code(s[i + 1..j].clone()))
             i = j + 1
@@ -422,7 +422,7 @@ pub fn split_avt(s: str) -> Vec<AvtPart> fails { Err } {
             lit.push(s[k..i])
         }
     }
-    if lit != "" { out.push(.Lit(lit)) }
+    if !lit.is_empty() { out.push(.Lit(lit)) }
     out
 }
 
@@ -512,13 +512,13 @@ fn World.sheet_root(mut w: World, d: u32, uri: str) -> u32 fails { Err } {
     }
     if (try uri.find("#")).ok() is .Some(k) {
         let id: str = uri[k + 1..].clone()
-        if id != "" {
+        if !id.is_empty() {
             let m = w.ids(d)
             if w.id_maps[m].get_view_str(id) is .Some(n) { return n }
             // An `id` attribute counts even without a DTD.
             for j in d..w.nodes[d].end {
                 if w.nodes[j].kind is .Elem && w.in_xsl(j) && (w.is_xsl(j, "stylesheet") || w.is_xsl(j, "transform")) {
-                    let a = w.name_of("", "id")
+                    let a = w.name_of("id")
                     if w.attr_of(j, a) is .Some(q) && w.view(w.nodes[q].at, w.nodes[q].n) == id { return j }
                 }
             }
@@ -554,7 +554,7 @@ fn World.read_module(mut w: World, mut x: Xc, n: u32, mut lv: Level, uri: str, h
     if w.xa(x, n, "version") is .None && !w.is_xsl(n, "package") { fail w.at_node("XTSE0010", n, "xsl:${w.local(w.nodes[n].name)} needs the attribute version") }
     if w.xa(x, n, "input-type-annotations") is .Some(v) && in_list(trim_ws(v), ["strip", "preserve"]) {
         let t: str = own(trim_ws(v))
-        if x.annotations != "" && x.annotations != t { fail w.at_node("XTSE0265", n, "one module strips type annotations, and another preserves them") }
+        if !x.annotations.is_empty() && x.annotations != t { fail w.at_node("XTSE0265", n, "one module strips type annotations, and another preserves them") }
         x.annotations = t
     }
     if !(w.is_xsl(n, "stylesheet") || w.is_xsl(n, "transform") || w.is_xsl(n, "package")) {
@@ -632,14 +632,12 @@ fn World.read_module(mut w: World, mut x: Xc, n: u32, mut lv: Level, uri: str, h
 }
 
 /// Loads a module without the stripping that source documents get.
-pub fn World.load_sheet(mut w: World, uri: str) -> u32 needs { Outside } fails { Err } {
+fn World.load_sheet(mut w: World, uri: str) -> u32 needs { Outside } fails { Err } {
     let key: str = uri.clone()
     if (try key.find("#")).ok() is .Some(i) { key = key[..i].clone() }
     let k = "xsl $key"
     if w.loaded.get_view_str(k) is .Some(n) { return n }
-    let bytes = Outside.fetch(key)?
-    let text = decode_xml(bytes)?
-    let n = w.parse_xml(text, XmlOpts { base: key.clone(), doc_uri: key.clone(), drop_ignorable: false, sheet: true, external: w.external })?
+    let n = w.parse_xml(text_at(key)?, XmlOpts { base: key.clone(), doc_uri: key.clone(), drop_ignorable: false, sheet: true, external: w.external })?
     w.loaded.insert(k, n)
     n
 }

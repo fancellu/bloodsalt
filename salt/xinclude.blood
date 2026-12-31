@@ -57,8 +57,8 @@ fn World.xi_node(mut w: World, n: u32, open: Vec<str>, href: str) needs { Outsid
     w.bs[k].starting = false
     let me = w.bs[k].nodes.len() - 1
     w.bs[k].nodes[me].n = x.n
-    let name = w.name_of(NS_XML, "base")
-    if href != "" && w.attr_of(n, name) is .None {
+    let name = w.name_in(NS_XML, "base")
+    if !href.is_empty() && w.attr_of(n, name) is .None {
         let at = w.text.len()
         w.text.push(href)
         w.add_attr(name, 1, at, href.len().to_u32(), 0)
@@ -68,13 +68,13 @@ fn World.xi_node(mut w: World, n: u32, open: Vec<str>, href: str) needs { Outsid
 }
 
 fn World.xi_att(mut w: World, n: u32, name: str) -> str {
-    let k = w.name_of("", name)
+    let k = w.name_of(name)
     match w.attr_of(n, k) { .Some(a) => own(trim_ws(w.view(w.nodes[a].at, w.nodes[a].n))), .None => "" }
 }
 
 /// `href` as it looks from where the file named by `outer` is included.
 fn xi_from(outer: str, href: str) -> str {
-    if outer == "" || href.starts_with("/") { return own(href) }
+    if outer.is_empty() || href.starts_with("/") { return own(href) }
     let b: [u8] = href
     for c in b {
         if c == ':' { return own(href) }
@@ -90,12 +90,12 @@ fn xi_from(outer: str, href: str) -> str {
 fn World.xi_include(mut w: World, n: u32, open: Vec<str>, outer: str) needs { Outside } fails { Err } {
     let href = w.xi_att(n, "href")
     let parse = w.xi_att(n, "parse")
-    if parse != "" && parse != "xml" && parse != "text" { fail err("FODC0002", "xi:include cannot parse as ${show_short(parse)}") }
-    if w.xi_att(n, "xpointer") != "" { fail err("FODC0002", "xi:include with an xpointer is not supported") }
-    if href == "" { fail err("FODC0002", "xi:include needs href") }
+    if !parse.is_empty() && parse != "xml" && parse != "text" { fail err("FODC0002", "xi:include cannot parse as ${show_short(parse)}") }
+    if !w.xi_att(n, "xpointer").is_empty() { fail err("FODC0002", "xi:include with an xpointer is not supported") }
+    if href.is_empty() { fail err("FODC0002", "xi:include needs href") }
     let uri = resolve_uri(w.base_uri(n), href)
     if parse != "text" && open.contains(uri) { fail err("FODC0002", "$uri includes itself") }
-    let got = try Outside.fetch(uri)
+    let got = try fetch_at(uri)
     let bytes: Vec<u8> = match got {
         .Ok(b) => b,
         .Err(e) => {

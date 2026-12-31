@@ -15,12 +15,12 @@ In the same workspace, a package needs `deps: [Dep { name: "salt" }]`. Then say 
 
 ```
 /// Stylesheets and documents from memory, and nothing else.
-layer Memory(move files: Vec<(str, str)>): salt.Outside {
-    fn fetch(uri: str) -> Vec<u8> fails { salt.Err } {
+layer Memory(move files: Vec<(salt.Uri, str)>): salt.Outside {
+    fn fetch(uri: salt.Uri) -> Vec<u8> fails { salt.Err } {
         for f in files { if f.0 == uri { return std.bytes.of_str(f.1) } }
         fail salt.err("FODC0002", "there is no $uri")
     }
-    fn collection(uri: str) -> Vec<str> fails { salt.Err } { fail salt.err("FODC0002", "there are no collections") }
+    fn collection(uri: salt.Uri) -> Vec<salt.Uri> fails { salt.Err } { fail salt.err("FODC0002", "there are no collections") }
     fn message(text: str) -> () { let _ = text }
     fn env(name: str) -> Option<str> { let _ = name; .None }
     fn env_names() -> Vec<str> { [] }
@@ -32,44 +32,68 @@ layer Memory(move files: Vec<(str, str)>): salt.Outside {
 
 | Method of `Outside` | What it gives |
 | --- | --- |
-| `fetch(uri)` | the bytes behind an absolute URI: stylesheets, documents, text, external entities |
-| `collection(uri)` | the URIs in a collection; the empty string is the default one |
-| `message(text)` | nothing: it shows a line to the user, from `xsl:message`, `fn:trace` or a warning |
+| `fetch(uri)` | the bytes at a URI: stylesheets, documents, text, external entities |
+| `store(uri, bytes)` | nothing: it writes a result, or fails when that is no place to write to. Without it, nothing is written |
+| `collection(uri)` | the URIs in a collection; `salt.Uri.NOWHERE` is the default one |
+| `message(text)` | nothing: it shows a line to the user, from `xsl:message`, `fn:trace` or a warning. `w.messages()` has those of `xsl:message` after the run |
 | `env(name)`, `env_names()` | environment variables |
 | `now()` | nanoseconds since 1970, for `fn:transform`; without it, 0 |
 
+### Texts and places
+
+A text is a `str`. Where something is, is a `salt.Uri`, and one cannot be taken for the other:
+
+```
+const SHEET: salt.Uri = salt.Uri.of("mem:/books.xsl")     // written in the program
+let source = salt.Uri.parse(args[0])?                     // from outside: an error when it is no URI
+let next = SHEET.join("other.xsl")                        // mem:/other.xsl
+let text = salt.read_text(SHEET)?                         // what is there, through your layer
+```
+
+A URI is absolute. What it means is up to the layer, so a scheme of your own, such as `mem:`, is fine. A path such as `C:/books.xsl` is no URI, and as a constant the compiler
+refuses it. `files.to_uri(path)` in [files](FILES.md) makes one of a path.
+
 ### A transformation
 
+With texts, it is one call:
+
 ```
-/// Applies the stylesheet to the document. Both are absolute URIs, whatever they mean to the layer.
-fn transform(sheet: str, source: str, title: str) -> str needs { salt.Outside } fails { salt.Err } {
-    let w = salt.World.new()
-    let x = salt.Xc { c: salt.Comp {} }
-    let top = w.open_sheet(sheet)?
-    w.compile_sheet(mut x, sheet, top)?
-    let run = salt.Run { context: .Some(.Node(w.load_doc(source)?)) }
-    // A parameter: untyped, so that it becomes whatever the stylesheet declares.
-    let name = w.name_of("", "title")
-    let text = w.str_t(.Untyped, title)
-    run.params.push((name, w.keep_one(text)))
-    let result = w.run_sheet(run)?
-    let how = w.main_props()
-    w.write(result, how)?
-}
+let html = salt.transform_text(sheet, source)?
 ```
 
-It is called inside `provide { Memory(move files) } { .. }`. With texts instead of URIs, use `w.parse_sheet(text, uri)` and
-`w.parse_doc(text, uri)`, and `provide { salt.Outside.Nothing }` is enough. [Mistakes](#mistakes-before-it-runs) in such texts can be found while your program is built. Compile before you read documents, as the stylesheet can say which whitespace in them counts.
+With places, and a parameter:
+
+```
+let w = salt.World.new()
+w.param("title", "My books")
+let html = w.transform(SHEET, BOOKS)?
+```
+
+This goes inside `provide { Memory(move files) } { .. }`, or for texts that refer to nothing, `provide { salt.Outside.Nothing } { .. }`. When you want something in
+between, these are the parts:
+
+```
+w.compile_sheet(uri)?                                         // or compile_text(text)
+let doc = w.load_doc(uri)?                                    // or parse_doc(text)
+let result = w.run_sheet(context: doc)?                // a value: a document, or a map, or what it is
+let html = w.write_result(result)?
+```
+
+Compile before you read documents, as the stylesheet can say which whitespace in them counts. [Mistakes](#mistakes-before-it-runs) in texts can be found while
+your program is built.
 
 * **A `World` is one run.** It holds everything and frees it together. A second `run_sheet` with the same one is an error. To use a
   stylesheet many times, compile it once and run `w.clone()`, which takes a few microseconds.
-* **`salt.Run`** says how to start. All of it is optional: `template`, `mode`, `select`, `function` with `args`, `params`
-  for the stylesheet, `passed` for the initial template, `context`, and `base_out`, the URI that results are relative to.
-  `raw` gives the items without a document around them.
-* **Results of `xsl:result-document`** are in `w.pr.results` after the run, each with `uri`, `props` and `val` for
-  `w.write`. The library writes nothing: that is up to the program.
-* **`w.write` gives text.** `salt.encode(text, how.encoding)` turns it into the bytes that the stylesheet asked for.
-* **Packages** for `xsl:use-package` go into `x.library`, and static parameters into `x.statics`, both before compiling.
+* **`salt.Run`** says how to start, and all of it is optional. Its fields can be given by name, to `transform` and `run_sheet`: `template`, `mode`, `select`,
+  `function` with `args`, `passed` for the initial template, `context`, and `base_out`, the URI that results are relative to. `raw` gives the items without a
+  document around them.
+* **Parameters** are `w.param(name, text)`, for texts from outside, or `w.param_val(name, value)`. `w.val(x)` makes a value of what Blood has. Static ones have to be set
+  before compiling.
+* **Files:** `w.transform_to(sheet, source, out)` stores the result and those of `xsl:result-document` with `Outside.store`, and says where they are. After a
+  `run_sheet` of your own, `w.store_results()` does that for the latter.
+* **Names** are numbers: `w.name_of("title")`, or `w.name_in(uri, "title")` for one in a namespace.
+* **`w.write_result` gives text.** For a file you want bytes, in the encoding that the stylesheet asked for: `w.write_bytes(result, w.main_props())`.
+* **Packages** for `xsl:use-package`: `w.add_package(uri)`, before compiling.
 
 Set these on the `World` before anything is read:
 
@@ -86,18 +110,26 @@ Set these on the `World` before anything is read:
 ```
 let w = salt.World.new()
 let doc = w.load_doc(uri)?
-let v = w.xpath("//price ! xs:decimal(.)", .Some(.Node(doc)))?
-for item in w.items(v)? { total += w.to_dbl(item) }
+for price in w.each(w.xpath("//price", doc)?)? { total += w.to_number(price)? }
 ```
 
-The second argument is the context item, or `.None`. The prefixes `fn`, `xs`, `math`, `map`, `array` and `err` are declared. For others, and to
-run an expression more than once, there are the parts: `xpath_context`, `bind`, `compile` and `run_xpath`. Values of your own go in as arguments: let the
-expression be a `function($a) { .. }`, and call it with `w.call`. The answer is a `Val`, any number of items. [EXAMPLES.md](EXAMPLES.md#three-words) has a table of how each type goes into Blood and back.
+The second argument is what the expression starts from, and can be left out. The prefixes `fn`, `xs`, `math`, `map`, `array` and `err` are declared. Values of your
+own go in as arguments: let the expression be a `function($a) { .. }`, and call it with `w.call`. The answer is a `Val`, any number of items, and
+[EXAMPLES.md](EXAMPLES.md#three-words) has a table of how each type goes into Blood and back.
+
+For other prefixes, and to run an expression more than once, there are the parts:
+
+```
+let c = w.xpath_context()
+w.bind(mut c, "my", "urn:mine")
+let e = w.compile(mut c, "count(//my:book)")?
+let n = w.run_xpath(c, e, doc)?
+```
 
 ### Errors
 
 Everything fails with `salt.Err`: `code` as in the specifications (`XPTY0004`), `msg` for people, and `line` and `module`
-when it comes from a stylesheet. `ns` is only set for a code outside the standard namespace. After `compile_sheet` has
+when it comes from a stylesheet. `ns` is only set for a code outside the standard namespace. `e.show()` has all of it in one line. After `compile_sheet` has
 failed, `w.reported` has all static errors that were found, the first one first.
 
 ### Mistakes, before it runs
@@ -106,14 +138,14 @@ failed, `w.reported` has all static errors that were found, the first one first.
 | --- | --- |
 | `@derive(salt.Xml)` | on a struct with texts as the defaults of its fields: Blood builds the program only when they are well-formed |
 | `@derive(salt.Xslt)` | the same for stylesheets that stand alone, with all templates and expressions |
-| `salt.mistakes(text, uri)` | all that is wrong with a stylesheet, a line for each; for tests, also with imports |
+| `salt.mistakes(text)` | all that is wrong with a stylesheet, a line for each; for tests. With a URI as well, it finds what the text imports |
 | `salt.xml_mistake(text)` | why a text is not well-formed, or `.None` |
 
 The first two run this engine inside the Blood compiler. [EXAMPLES.md](EXAMPLES.md#mistakes-found-before-it-runs) shows them.
 
 ### Untrusted input
 
-A stylesheet can read what your layer gives it and nothing else, so refuse what it should not see in `fetch`. There are
+A stylesheet can read what your layer gives it and nothing else, so refuse what it should not see in `fetch`. It can write where `store` lets it. There are
 limits against input that grows without end: the size of entities and includes, the depth of recursion, the length of
 sequences, and the steps of a regular expression. There is no limit on time or on memory as a whole.
 
@@ -144,7 +176,7 @@ optimizing, give a smaller number than the stack really has.
 | `maps` | values in the heap, maps and arrays |
 | `types` | atomic, item and sequence types |
 | `num`, `arith`, `dates` | numbers of any size, arithmetic, dates and durations |
-| `chars` | characters of XML, encodings, URIs |
+| `chars`, `uri` | characters of XML and encodings; URIs |
 | `ops`, `xsl_prog` | compiled code, and what a compiled stylesheet consists of |
 | **Reading** | |
 | `parse_xml`, `parse_dtd` | the XML parser, which writes straight into the tree |

@@ -9,7 +9,7 @@ pub struct Case { pub name: str, pub ok: bool, pub why: str }
 fn attr(w: salt.World, n: u32, name: str) -> Option<str> {
     let i = n + 1
     while i < w.nodes[n].end && w.nodes[i].kind is .Attr {
-        if w.local(w.nodes[i].name) == name && w.uri(w.nodes[i].name) == "" { return .Some(w.view(w.nodes[i].at, w.nodes[i].n).to_owned()) }
+        if w.local(w.nodes[i].name) == name && w.uri(w.nodes[i].name).is_empty() { return .Some(w.view(w.nodes[i].at, w.nodes[i].n).to_owned()) }
         i += 1
     }
     .None
@@ -20,7 +20,7 @@ fn elems(w: salt.World, n: u32, name: str) -> Vec<u32> {
     if n == salt.NONE { return out }
     let i = w.first_child(n)
     while i != salt.NONE {
-        if w.nodes[i].kind is .Elem && (name == "" || w.local(w.nodes[i].name) == name) { out.push(i) }
+        if w.nodes[i].kind is .Elem && (name.is_empty() || w.local(w.nodes[i].name) == name) { out.push(i) }
         i = w.next_sibling(i)
     }
     out
@@ -41,11 +41,14 @@ fn dir_of(path: str) -> str {
     path[..cut].clone()
 }
 
+/// The text of a file that a catalog names.
+fn file_text(dir: str, f: str) -> str needs { salt.Outside } fails { salt.Err } { salt.read_text(files.to_uri(std.path.join(dir, f)))? }
+
 /// Reads a catalog file into its own world.
 fn read_catalog(mut w: salt.World, path: str) -> u32 needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { salt.Err } {
     provide { Disk(Places {}) } {
-        let bytes = salt.Outside.fetch(files.to_uri(path))?
-        w.parse_xml(salt.decode_xml(bytes)?, salt.XmlOpts { base: files.to_uri(path) })?
+        let uri = files.to_uri(path)
+        w.parse_xml(salt.read_text(uri)?, salt.XmlOpts { base: uri.text() })?
     }
 }
 
@@ -86,11 +89,11 @@ fn set_up(cat: salt.World, env: u32, dir: str, mut w: salt.World, mut c: salt.Co
         let i = n + 1
         while i < cat.nodes[n].end && cat.nodes[i].kind is .Attr {
             let v: str = cat.view(cat.nodes[i].at, cat.nodes[i].n).to_owned()
-            let first: u32 = if v == "" { 0 } else { std.text.decode_char(v, 0).c }
+            let first: u32 = if v.is_empty() { 0 } else { std.text.decode_char(v, 0).c }
             match cat.local(cat.nodes[i].name) {
                 "name" => {
                     let (p, l) = salt.split_qname(v)
-                    let u: u32 = if p == "" { 0 } else { let ps = w.sym(p); w.ns_get(c.sc.nsm, ps) ?? { let cp = cat.sym_ix.get_view_str(p); let cu: str = if cp is .Some(k) { match cat.ns_get(cat.nodes[n].nsm, k) { .Some(z) => cat.symv(z).to_owned(), .None => "" } } else { "" }; w.sym(cu) } }
+                    let u: u32 = if p.is_empty() { 0 } else { let ps = w.sym(p); w.ns_get(c.sc.nsm, ps) ?? { let cp = cat.sym_ix.get_view_str(p); let cu: str = if cp is .Some(k) { match cat.ns_get(cat.nodes[n].nsm, k) { .Some(z) => cat.symv(z).to_owned(), .None => "" } } else { "" }; w.sym(cu) } }
                     let ls = w.sym(l)
                     f.name = w.name(u, ls)
                 },
@@ -114,15 +117,11 @@ fn set_up(cat: salt.World, env: u32, dir: str, mut w: salt.World, mut c: salt.Co
     for n in elems(cat, env, "source") {
         let file = attr(cat, n, "file") ?? continue
         let role = attr(cat, n, "role") ?? ""
-        let uri = attr(cat, n, "uri") ?? files.to_uri(std.path.join(dir, file))
-        if role == "" { continue }
-        let d = w.load_doc(uri)?
+        if role.is_empty() { continue }
+        let v = w.load_doc(source_uri(cat, n, dir, file))?
         if role == "." {
-            w.cx = salt.Focus { it: .Node(d), has: true, pos: 1, last: 1 }
-        } else if role.starts_with("$") {
-            let v = w.keep_one(.Node(d))
-            bind(mut w, mut c, role[1..].clone(), v)
-        }
+            w.cx = salt.Focus { it: w.val_at(v, 0), has: true, pos: 1, last: 1 }
+        } else if role.starts_with("$") { bind(mut w, mut c, role[1..].clone(), v) }
     }
     for n in elems(cat, env, "param") {
         let sel = attr(cat, n, "select") ?? "()"
@@ -146,12 +145,20 @@ fn set_up(cat: salt.World, env: u32, dir: str, mut w: salt.World, mut c: salt.Co
 fn bind(mut w: salt.World, mut c: salt.Comp, name: str, v: salt.Val) {
     let (p, l) = salt.split_qname(name)
     let ps = w.sym(p)
-    let u: u32 = if p == "" { 0 } else { w.ns_get(c.sc.nsm, ps) ?? 0 }
+    let u: u32 = if p.is_empty() { 0 } else { w.ns_get(c.sc.nsm, ps) ?? 0 }
     let ls = w.sym(l)
     let n = w.name(u, ls)
     w.globals.push(salt.Global { name: n, state: .Done, val: v })
     c.globals.insert(n, (w.globals.len() - 1).to_u32())
 }
+
+/// The URI that a catalog gives a file, or else that of the file.
+fn source_uri(cat: salt.World, n: u32, dir: str, f: str) -> salt.Uri {
+    match attr(cat, n, "uri") { .Some(u) => files.to_uri("$dir/x").join(u), .None => files.to_uri(std.path.join(dir, f)) }
+}
+
+/// Where a file of a catalog really is.
+fn place(dir: str, f: str) -> salt.Uri { if f.starts_with("http") { salt.Uri.of(f) } else { files.to_uri(std.path.join(dir, f)) } }
 
 /// The files that an environment gives names to.
 fn places_of(cat: salt.World, env: u32, dir: str) -> Places {
@@ -160,22 +167,20 @@ fn places_of(cat: salt.World, env: u32, dir: str) -> Places {
     let list = elems(cat, env, "source")
     list.append_move(elems(cat, env, "resource"))
     for c in elems(cat, env, "collection") {
-        let uri = attr(cat, c, "uri") ?? ""
+        let name = attr(cat, c, "uri") ?? ""
+        // Without a name it is the default one.
+        let uri = if name.is_empty() { salt.Uri.NOWHERE } else { files.to_uri("$dir/x").join(name) }
         p.known.push(uri.clone())
         for s in elems(cat, c, "source") {
             let f = attr(cat, s, "file") ?? continue
-            let u = attr(cat, s, "uri") ?? files.to_uri(std.path.join(dir, f))
-            // The engine asks for absolute URIs.
-            let base = files.to_uri("$dir/x")
-            let full = salt.resolve_uri(base, u)
-            p.members.push((uri.clone(), full.clone()))
-            if uri != "" && salt.resolve_uri(base, uri) != uri { p.members.push((salt.resolve_uri(base, uri), full.clone())) }
-            p.uris.push((full, std.path.join(dir, f)))
+            let u = source_uri(cat, s, dir, f)
+            p.members.push((uri.clone(), u.clone()))
+            p.uris.push((u, place(dir, f)))
         }
     }
     for n in list {
         let f = attr(cat, n, "file") ?? continue
-        if attr(cat, n, "uri") is .Some(u) { p.uris.push((salt.resolve_uri(files.to_uri("$dir/x"), u), if files.is_web(f) { f.clone() } else { std.path.join(dir, f) })) }
+        if attr(cat, n, "uri") is .Some(u) { p.uris.push((files.to_uri("$dir/x").join(u), place(dir, f))) }
     }
     p
 }
@@ -215,7 +220,7 @@ pub fn check(cat: salt.World, n: u32, dir: str, mut w: salt.World, mut c: salt.C
         "all-of" => {
             for k in elems(cat, n, "") {
                 let r = check(cat, k, dir, mut w, mut c, o)
-                if r != "" { return r }
+                if !r.is_empty() { return r }
             }
             return ""
         },
@@ -223,13 +228,13 @@ pub fn check(cat: salt.World, n: u32, dir: str, mut w: salt.World, mut c: salt.C
             let last: str = "nothing expected"
             for k in elems(cat, n, "") {
                 last = check(cat, k, dir, mut w, mut c, o)
-                if last == "" { return "" }
+                if last.is_empty() { return "" }
             }
             return last
         },
         "not" => {
             let k = elems(cat, n, "")
-            return if k.len() > 0 && check(cat, k[0], dir, mut w, mut c, o) != "" { "" } else { "not() does not hold" }
+            return if k.len() > 0 && !check(cat, k[0], dir, mut w, mut c, o).is_empty() { "" } else { "not() does not hold" }
         },
         "error" | "assert-serialization-error" => {
             let want = attr(cat, n, "code") ?? "*"
@@ -245,10 +250,10 @@ pub fn check(cat: salt.World, n: u32, dir: str, mut w: salt.World, mut c: salt.C
                     }
                 },
                 .Some(e) => {
-                    let code: str = if e.ns == "" { e.code.clone() } else { "Q{${if e.ns == "-" { "" } else { e.ns }}}${e.code}" }
+                    let code: str = if e.ns.is_empty() { e.code.clone() } else { "Q{${if e.ns == "-" { "" } else { e.ns }}}${e.code}" }
                     if want == "*" || want == code { return "" }
                     // Any of several static errors will do.
-                    for q in w.reported { if q.ns == "" && q.code == want { return "" } }
+                    for q in w.reported { if q.ns.is_empty() && q.code == want { return "" } }
                     return "error $code instead of $want: ${e.msg}"
                 },
             }
@@ -302,7 +307,7 @@ pub fn check(cat: salt.World, n: u32, dir: str, mut w: salt.World, mut c: salt.C
             },
             "assert-xml" => {
                 let want: str = match attr(cat, n, "file") {
-                    .Some(f) => salt.decode_xml(salt.Outside.fetch(files.to_uri(std.path.join(dir, f)))?)?,
+                    .Some(f) => file_text(dir, f)?,
                     .None => text.clone(),
                 }
                 let got = result_text(mut w, o)?
@@ -363,7 +368,7 @@ fn run_case(cat: salt.World, t: u32, env: u32, env_dir: str, dir: str, set_file:
         let w = engine()
         set_clock(mut w)
         let c = salt.Comp {}
-        c.sc.base = w.sym(files.to_uri(set_file))
+        c.sc.base = w.sym(files.to_uri(set_file).text())
         let o = Outcome {}
         let q = elem(cat, t, "test")
         let m = w.save()
@@ -371,7 +376,7 @@ fn run_case(cat: salt.World, t: u32, env: u32, env_dir: str, dir: str, set_file:
             switches(cat, t, mut w, mut c)
             set_up(cat, env, env_dir, mut w, mut c)?
             let text = match attr(cat, q, "file") {
-                .Some(f) => salt.decode_xml(salt.Outside.fetch(files.to_uri(std.path.join(dir, f)))?)?,
+                .Some(f) => file_text(dir, f)?,
                 .None => text_of(cat, q),
             }
             let e = w.compile(mut c, text)?
@@ -421,7 +426,7 @@ pub fn run_qt3(root: str, set: str, wanted: Set<str>) needs { std.sys.Fs, std.sy
             let ref_name = if e == salt.NONE { "" } else { attr(cat, e, "ref") ?? "" }
             let env = e
             let why: str = ""
-            if ref_name != "" {
+            if !ref_name.is_empty() {
                 env = salt.NONE
                 for x in elems(cat, r, "environment") { if (attr(cat, x, "name") ?? "") == ref_name { env = x } }
                 if env == salt.NONE {
@@ -430,13 +435,13 @@ pub fn run_qt3(root: str, set: str, wanted: Set<str>) needs { std.sys.Fs, std.sy
                     for x in elems(top, croot, "environment") { if (attr(top, x, "name") ?? "") == ref_name { g = x } }
                     if g != salt.NONE {
                         why = run_shared(top, g, root, cat, t, dir, file)
-                        std.sys.Stdio.write_out(if why == "" { "+\n" } else { "- ${why.replace("\n", " ")}\n" })?
+                        std.sys.Stdio.write_out(if why.is_empty() { "+\n" } else { "- ${why.replace("\n", " ")}\n" })?
                         continue
                     }
                 }
             }
             why = run_case(cat, t, env, dir, dir, file)
-            std.sys.Stdio.write_out(if why == "" { "+\n" } else { "- ${why.replace("\n", " ")}\n" })?
+            std.sys.Stdio.write_out(if why.is_empty() { "+\n" } else { "- ${why.replace("\n", " ")}\n" })?
         }
     }
 }
@@ -448,7 +453,7 @@ fn run_shared(top: salt.World, env: u32, root: str, cat: salt.World, t: u32, dir
         let w = engine()
         set_clock(mut w)
         let c = salt.Comp {}
-        c.sc.base = w.sym(files.to_uri(file))
+        c.sc.base = w.sym(files.to_uri(file).text())
         let o = Outcome {}
         let q = elem(cat, t, "test")
         let m = w.save()
@@ -456,7 +461,7 @@ fn run_shared(top: salt.World, env: u32, root: str, cat: salt.World, t: u32, dir
             switches(cat, t, mut w, mut c)
             set_up(top, env, root, mut w, mut c)?
             let text = match attr(cat, q, "file") {
-                .Some(f) => salt.decode_xml(salt.Outside.fetch(files.to_uri(std.path.join(dir, f)))?)?,
+                .Some(f) => file_text(dir, f)?,
                 .None => text_of(cat, q),
             }
             let e = w.compile(mut c, text)?

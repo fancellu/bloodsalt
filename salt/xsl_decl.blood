@@ -137,7 +137,7 @@ fn good_version(s: str) -> bool {
     let (nums, name) = match (try s.find("-")).ok() { .Some(i) => (s[..i].clone(), s[i + 1..].clone()), .None => (s.clone(), "") }
     if s.contains("-") && !is_ncname(name) { return false }
     for q in nums.split(".") {
-        if q == "" { return false }
+        if q.is_empty() { return false }
         let b: [u8] = q
         for c in b { if !std.text.is_ascii_digit(c) { return false } }
     }
@@ -478,7 +478,7 @@ fn World.declare(mut w: World, mut x: Xc, d: Decl, p: u32, over: Map<CKey, u32>,
             let r = w.root_of(n)
             if x.gcis.contains(r) { fail w.at_node("XTSE3087", n, "a module declares the global context item twice") }
             x.gcis.push(r)
-            if w.pr.pkgs[p].gci_use != "" && (w.pr.pkgs[p].gci_use != u || w.pr.pkgs[p].gci_type != ty) { fail w.at_node("XTSE3087", n, "two different declarations of the global context item") }
+            if !w.pr.pkgs[p].gci_use.is_empty() && (w.pr.pkgs[p].gci_use != u || w.pr.pkgs[p].gci_type != ty) { fail w.at_node("XTSE3087", n, "two different declarations of the global context item") }
             w.pr.pkgs[p].gci_use = u
             w.pr.pkgs[p].gci_type = ty
         },
@@ -725,7 +725,7 @@ fn World.check_formats(w: World, x: Xc) fails { Err } {
 fn version_fits(v: str, range: str) -> bool {
     for part in range.split(",") {
         let r: str = own(trim_ws(part))
-        if r == "*" || r == "" { return true }
+        if r == "*" || r.is_empty() { return true }
         if r.ends_with(".*") {
             let k: str = r[..r.len() - 2].clone()
             if v == k || v.starts_with("$k.") || v.starts_with("$k-") { return true }
@@ -760,8 +760,8 @@ fn cmp_versions(a: str, b: str) -> Ordering {
     }
     // A name after a hyphen means "before the release".
     if p == q { return .Equal }
-    if p == "" { return .Greater }
-    if q == "" { return .Less }
+    if p.is_empty() { return .Greater }
+    if q.is_empty() { return .Less }
     cmp_bytes(p, q)
 }
 
@@ -805,8 +805,8 @@ fn World.use_package(mut w: World, mut x: Xc, d: Decl, p: u32, over: Map<CKey, u
         }
     }
     let k = best ?? { fail w.at_node("XTSE3000", n, "there is no package $name with version $range") }
-    let uri = x.library[k].uri.clone()
-    if x.open_pkgs.contains(uri) || w.pr.pkgs[p].name == name && name != "" { fail w.at_node("XTSE3005", n, "the package $name uses itself") }
+    let uri = x.library[k].uri.text()
+    if x.open_pkgs.contains(uri) || w.pr.pkgs[p].name == name && !name.is_empty() { fail w.at_node("XTSE3005", n, "the package $name uses itself") }
     // What is in xsl:override replaces components of the used package.
     let mine: Map<CKey, u32> = Map.new()
     let rules: Vec<(u32, u32)> = []

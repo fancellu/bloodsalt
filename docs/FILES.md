@@ -1,7 +1,7 @@
 # files: disk, URIs and the web
 
 The [engine](SALT.md) only knows URIs and asks its program for the bytes. `files/` is what the two programs share to answer
-that. It is a library because a Blood program cannot depend on another program. It depends on `salt` for errors and
+that. A path is a `str` and a URI a `salt.Uri`, so they cannot be mixed up. It is a library because a Blood program cannot depend on another program. It depends on `salt` for errors and
 encodings.
 
 | Function | What it does |
@@ -9,12 +9,13 @@ encodings.
 | `files.to_uri(path)` | the `file:` URI of an absolute path, with `%20` for a space and so on |
 | `files.from_uri(uri)` | the path of a `file:` URI, or nothing |
 | `files.read(uri)` | the bytes of a file |
+| `files.write(uri, bytes)` | writes a file, and makes the folders that are missing |
 | `files.collection(uri)` | the files in a directory, sorted: `file:///data?select=*.xml` |
 | `files.is_remote(uri)` | is this file on another computer? |
 | `files.is_web(uri)` | is this `http:` or `https:`? |
 | `files.web_get(uri)` | what a web server gives |
 
-Failures are `salt.Err` with the code `FODC0002`, apart from bytes that do not fit their encoding.
+Failures are `salt.Err` with the code `FODC0002`, or `XTDE1460` and `SENR0001` for writing, apart from bytes that do not fit their encoding.
 
 ## Files
 
