@@ -9,7 +9,7 @@ of them can be started from anywhere.
 | `sh tools/dev.sh` | builds everything, then runs both [W3C suites](SUITE.md) and the unit tests | 15 s |
 | `python tools/differential.py` | runs the same transformations with Bloodsalt and Saxon | 15 s |
 | `blood run torture.main` | tries to break the program: endless recursion, deep nesting, explosions | 10 s |
-| `blood run examples.page.main` | puts the code and output of the examples into [EXAMPLES.md](EXAMPLES.md) | 2 s |
+| `blood run examples.page.main` | puts the code and output of the examples into [EXAMPLES.md](EXAMPLES.md) and [CELLAR.md](CELLAR.md) | 2 s |
 | `blood run examples.java.main` | compares the examples in Java, with Saxon, to those in Blood | 5 s |
 | `python tools/ranges.py` | looks for functions and instructions that forget compressed ranges | 4 s |
 | `python tools/benchmark.py` | times Bloodsalt and Saxon on the stylesheets in `benchmark/` | 150 s |

@@ -1,0 +1,167 @@
+/// The pages. All HTML and all drawings come from sheets/cellar.xsl: this file only decides what a page is about.
+namespace cellar
+
+/// What the form sends: texts, whatever they are.
+@derive(http.Query, salt.Value)
+pub struct Filled { pub name: str = "", pub origin: str = "", pub grain: str = "coarse", pub colour: str = "#ece7dc", pub grams: str = "500", pub note: str = "" }
+
+/// What is in the address of the shelf: `/?q=red&sort=least`.
+@derive(http.Query)
+pub struct Asked { pub q: str = "", pub grain: str = "", pub sort: str = "", pub done: str = "" }
+
+@derive(http.Query)
+pub struct Amount { pub grams: str = "" }
+
+@derive(http.Api)
+pub service Site {
+    @http.get(path: "/")
+    @http.query_struct(asked)
+    fn shelf(asked: Asked) -> http.Response
+
+    @http.get(path: "/salts/new")
+    fn blank() -> http.Response
+
+    @http.post(path: "/salts")
+    @http.form(filled)
+    fn add(filled: Filled) -> http.Response
+
+    @http.get(path: "/salts/{id}")
+    @http.query_params(done)
+    fn jar(id: i64, done: Option<str>) -> http.Response
+
+    @http.post(path: "/salts/{id}")
+    @http.form(filled)
+    fn change(id: i64, filled: Filled) -> http.Response
+
+    @http.post(path: "/salts/{id}/take")
+    @http.form(amount)
+    fn take(id: i64, amount: Amount) -> http.Response
+
+    @http.post(path: "/salts/{id}/remove")
+    fn remove(id: i64) -> http.Response
+
+    @http.get(path: "/pulse")
+    fn pulse() -> http.Response
+
+    @http.get(path: "/api/pulse")
+    fn vitals() -> Vitals
+
+    @http.mount(path: "/api/salts")
+    fn salts(mut r: http.At<Salts.Http.Routes>) -> http.Response
+
+    @http.get(path: "/look/{name}")
+    fn look(name: str) -> http.Response
+
+    @http.get(path: "/*path")
+    fn lost(path: str) -> http.Response
+}
+
+// What each page is about. The stylesheet gets it as the map `$page`.
+
+@derive(salt.Value)
+struct Shelf { salts: Vec<Salt>, q: str, grain: str, sort: str, done: str }
+
+/// `id` is 0 for a new one. `now` is what is in the database, and `filled` what is in the form.
+@derive(salt.Value)
+struct Jar { id: i64, now: Option<Salt>, filled: Filled, problems: Vec<Problem>, done: str }
+
+@derive(salt.Value)
+struct Trouble { status: i64, title: str, text: str }
+
+/// Files that the pages need, read when the server starts: a request cannot ask for any other.
+pub struct Look { pub name: str, pub kind: str, pub bytes: Vec<u8> }
+
+pub layer Site.Rendered(move sheet: salt.Stylesheet, move looks: Vec<Look>): Site needs { Salts, Pulse, std.sys.Clock } {
+    fn shelf(asked: Asked) -> http.Response {
+        let salts = Salts.list() catch { e => { return trouble(sheet, e) } }
+        page(sheet, 200, "shelf", Shelf { salts, q: asked.q.clone(), grain: asked.grain.clone(), sort: asked.sort.clone(), done: asked.done.clone() })
+    }
+
+    fn blank() -> http.Response { page(sheet, 200, "jar", Jar { id: 0, now: .None, filled: Filled {}, problems: [], done: "" }) }
+
+    fn add(filled: Filled) -> http.Response {
+        match try Salts.add(filled.to_draft()) {
+            .Ok(s) => see("/salts/${s.id}?done=added"),
+            .Err(.Wrong { problems }) => page(sheet, 422, "jar", Jar { id: 0, now: .None, filled: filled.clone(), problems, done: "" }),
+            .Err(e) => trouble(sheet, e),
+        }
+    }
+
+    fn jar(id: i64, done: Option<str>) -> http.Response {
+        let s = Salts.get(id) catch { e => { return trouble(sheet, e) } }
+        page(sheet, 200, "jar", Jar { id, filled: s.to_filled(), now: .Some(s), problems: [], done: done.clone() ?? "" })
+    }
+
+    fn change(id: i64, filled: Filled) -> http.Response {
+        match try Salts.change(id, filled.to_draft()) {
+            .Ok(_) => see("/salts/$id?done=changed"),
+            .Err(.Wrong { problems }) => page(sheet, 422, "jar", Jar { id, now: (try Salts.get(id)).ok(), filled: filled.clone(), problems, done: "" }),
+            .Err(e) => trouble(sheet, e),
+        }
+    }
+
+    fn take(id: i64, amount: Amount) -> http.Response {
+        match try Salts.take(id, number(amount.grams)) {
+            .Ok(_) => see("/salts/$id?done=taken"),
+            .Err(.Wrong { problems }) => {
+                let s = Salts.get(id) catch { e => { return trouble(sheet, e) } }
+                page(sheet, 422, "jar", Jar { id, filled: s.to_filled(), now: .Some(s), problems, done: "" })
+            },
+            .Err(e) => trouble(sheet, e),
+        }
+    }
+
+    fn remove(id: i64) -> http.Response {
+        Salts.remove(id) catch { e => { return trouble(sheet, e) } }
+        see("/?done=removed")
+    }
+
+    fn pulse() -> http.Response { page(sheet, 200, "pulse", Pulse.vitals()) }
+    fn vitals() -> Vitals { Pulse.vitals() }
+    fn salts(mut r: http.At<Salts.Http.Routes>) -> http.Response { Salts.Http.handle(mut r) }
+
+    fn look(name: str) -> http.Response {
+        for f in looks { if f.name == name { return http.Response.bytes(200, f.bytes.clone()).with_content_type(f.kind).with_header("Cache-Control", if f.kind == "font/woff2" { "max-age=86400" } else { "no-cache" }) } }
+        trouble(sheet, .Missing)
+    }
+    fn lost(path: str) -> http.Response {
+        let _ = path
+        trouble(sheet, .Missing)
+    }
+}
+
+/// Runs the template called `name`, on nothing but `about`.
+fn page<T: salt.Value>(sheet: salt.Stylesheet, status: u16, name: str, about: T) -> http.Response needs { Pulse, std.sys.Clock } {
+    let from = std.sys.Clock.now()
+    let made = provide { salt.Outside.Nothing } { try sheet.param("page", about).transform(salt.SourceUri.NONE, template: salt.Name.of(name)) }
+    Pulse.page(((std.sys.Clock.now() - from) / 1000).to_i64(), made is .Ok(_))
+    match made {
+        .Ok(html) => http.Response.bytes(status, std.bytes.of_str(html)).with_content_type("text/html; charset=utf-8").with_header("Cache-Control", "no-store")
+            // Scripts come from /look and nowhere else, so that nothing that somebody typed can become one.
+            .with_header("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"),
+        .Err(e) => http.Response.text(500, "The page could not be made: ${e.show()}\n"),
+    }
+}
+
+fn trouble(sheet: salt.Stylesheet, e: Refused) -> http.Response needs { Pulse, std.sys.Clock } {
+    let (title, text): (str, str) = match e {
+        .Missing => ("That is not in the cellar", "It may have been thrown out, or the address has a mistake in it."),
+        .Full => ("The cellar is full", "There are $SHELVES jars on the shelves. Throw one out first."),
+        .Wrong { .. } => ("That does not work", "Go back and try something else."),
+        .Broken { why } => ("Something broke", "The database says: $why. Try again, and if that does not help, start the server again."),
+    }
+    let status = http.status_of(e)
+    page(sheet, status, "trouble", Trouble { status: status.to_i64(), title, text })
+}
+
+/// After a change: look there. So loading the page again does not change it again.
+fn see(path: str) -> http.Response { http.Response.status(303).with_header("Location", path) }
+
+/// A number that somebody typed, or one that no rule accepts.
+fn number(text: str) -> i64 { std.num.parse_i64(salt.trim_ws(text)) ?? -1 }
+
+fn Filled.to_draft(f: Filled) -> Draft {
+    Draft { name: salt.own(salt.trim_ws(f.name)), origin: salt.own(salt.trim_ws(f.origin)), grain: f.grain.clone(), colour: f.colour.clone(), grams: number(f.grams), note: salt.own(salt.trim_ws(f.note)) }
+}
+
+fn Salt.to_filled(s: Salt) -> Filled { Filled { name: s.name.clone(), origin: s.origin.clone(), grain: s.grain.clone(), colour: s.colour.clone(), grams: "${s.grams}", note: s.note.clone() } }

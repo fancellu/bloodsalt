@@ -1,0 +1,77 @@
+/// How the server is doing: memory above all, since it started. A leak shows in a program that runs for days, and nowhere else.
+namespace cellar
+
+/// One look at the process. Times are seconds since the start, memory is in bytes.
+@derive(std.Copy, salt.Value, std.Json, std.Eq, std.Show)
+pub struct Reading { pub at: i64, pub memory: i64, pub pages: i64 }
+
+@derive(salt.Value, std.Json)
+pub struct Vitals {
+    pub now: Reading,
+    pub peak: i64 = 0,
+    /// Taken after `warm` pages, when everything that is made once is there.
+    pub settled: Option<Reading> = .None,
+    pub warm: i64 = 500,
+    /// Pages that the stylesheet could not make, and how long the others took, in microseconds.
+    pub failures: i64 = 0,
+    pub total_us: i64 = 0,
+    pub slowest_us: i64 = 0,
+    /// The whole life of the server, a reading every so many seconds.
+    pub every: i64 = 1,
+    pub history: Vec<Reading> = [],
+}
+
+/// How many readings are kept. When there are more, every other one goes, and from then on they are taken half as often. So this never grows, which would be
+/// embarrassing here.
+const KEPT: u64 = 240
+
+pub service Pulse {
+    /// Called every second with what `memory` says. (On Linux a layer cannot ask that itself, but a function can.)
+    fn beat(memory: i64)
+    /// A page was made, or not.
+    fn page(us: i64, made: bool)
+    fn vitals() -> Vitals
+}
+
+pub layer Pulse.Kept: Pulse needs { std.sys.Clock } {
+    let started: u64 = ticks()
+    let kept: std.sync.Shared<std.sync.Mutex<Vitals>> = first_look()
+
+    fn beat(memory: i64) {
+        let at = ((std.sys.Clock.now() - started) / 1_000_000_000).to_i64()
+        std.sync.Shared.with_mutex(kept, { mut v => v.look(at, memory) })
+    }
+    fn page(us: i64, made: bool) {
+        std.sync.Shared.with_mutex(kept, { mut v =>
+            v.now.pages += 1
+            v.total_us += us
+            v.slowest_us = std.num.max(v.slowest_us, us)
+            if !made { v.failures += 1 }
+        })
+    }
+    fn vitals() -> Vitals { std.sync.Shared.with_mutex(kept, { v => v.clone() }) }
+}
+
+fn Vitals.look(mut v: Vitals, at: i64, memory: i64) {
+    v.now = Reading { at, memory, pages: v.now.pages }
+    v.peak = std.num.max(v.peak, memory)
+    if v.settled is .None && v.now.pages >= v.warm { v.settled = .Some(v.now) }
+    v.keep()
+}
+
+/// Puts the reading of now with the others, when it is time for one.
+fn Vitals.keep(mut v: Vitals) {
+    if v.history.len() > 0 && v.now.at < v.history[v.history.len() - 1].at + v.every { return }
+    v.history.push(v.now)
+    if v.history.len() > KEPT {
+        v.history = [v.history[i] for i in 0..v.history.len() if i % 2 == 0]
+        v.every *= 2
+    }
+}
+
+/// What the process uses now, in bytes.
+fn memory() -> i64 { (std.perf.rss_bytes() ?? 0).to_i64() }
+
+fn ticks() -> u64 needs { std.sys.Clock } { std.sys.Clock.now() }
+
+fn first_look() -> std.sync.Shared<std.sync.Mutex<Vitals>> { std.sync.Shared.new_mutex<Vitals>(Vitals { now: Reading { at: 0, memory: 0, pages: 0 } }) }

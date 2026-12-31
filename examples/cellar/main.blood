@@ -1,0 +1,72 @@
+/// A web server that keeps an inventory of salts. SQLite has the data, a stylesheet makes the pages.
+///
+///     blood run cellar.main              # http://localhost:8080/
+///     blood run cellar.main -- 9000 my.db
+namespace cellar
+
+const SHEET: str = "examples/cellar/sheets/cellar.xsl"
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, Pulse.Kept } {
+        let args = std.os.args()
+        let port = std.num.parse_u16(if args.len() > 0 { args[0] } else { "8080" }) catch { std.Malformed { .. } | std.Overflow {} => { return give_up("Say which port, and which file for the database: 8080 cellar.db") } }
+        let file: str = if args.len() > 1 { args[1].clone() } else { at("build/examples/cellar.db") }
+        std.sys.Fs.make_dir_all(std.path.parent(file) ?? ".") ?? ()
+        let sheet = load_sheet() catch { e => { return give_up(e.show()) } }
+        let looks = load_looks() catch { e => { return give_up(e.show()) } }
+        // The rest of the program, from the outside in: the database, what is in it, the pages, and the addresses.
+        let done = try { provide { sql.sqlite.Open(file, .{}) } {
+            open_cellar()?
+            provide { Salts.Stored, Site.Rendered(move sheet, move looks), Site.Http.App } { serve(port) }
+        } }
+        match done {
+            .Ok(true) => 0,
+            .Ok(false) => give_up("Cannot listen on port $port. Is another cellar open?"),
+            .Err(e) => give_up("Cannot use $file: $e"),
+        }
+    }
+}
+
+fn give_up(why: str) -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln(why)
+    1
+}
+
+/// Answers until somebody stops the program. It says no when it could not begin.
+fn serve(port: u16) -> bool needs { http.App, Pulse, std.sys.Stdio, std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    std.sys.Stdio.eprintln("The cellar is open: http://localhost:$port/")
+    Pulse.beat(memory())
+    let r: Option<()> = try http.serve_with(port, http.ServeOptions { tick_ms: .Some(1000) }, { _ =>
+        Pulse.beat(memory())
+        .Continue
+    })
+    r.is_some()
+}
+
+/// The stylesheet is compiled once, and each page is a run of it.
+fn load_sheet() -> salt.Stylesheet needs { std.sys.Fs } fails { salt.Err } {
+    let text = std.sys.Fs.read_text(at(SHEET)) catch { _ => { fail salt.err("", "cannot read $SHEET: start this somewhere in the repository") } }
+    provide { salt.Outside.Nothing } { salt.Stylesheet.parse(text)? }
+}
+
+fn load_looks() -> Vec<Look> needs { std.sys.Fs } fails { salt.Err } {
+    let list: Vec<Look> = []
+    for (name, folder, kind) in [
+        ("cellar.css", "examples/cellar/sheets", "text/css; charset=utf-8"),
+        ("cellar.js", "examples/cellar/sheets", "text/javascript; charset=utf-8"),
+        ("anton.woff2", "docs/style/fonts", "font/woff2"),
+        ("openmono-kinky-400.woff2", "docs/style/fonts", "font/woff2"),
+        ("openmono-brand-500.woff2", "docs/style/fonts", "font/woff2"),
+        ("openmono-brand-700.woff2", "docs/style/fonts", "font/woff2"),
+    ] {
+        let bytes = std.sys.Fs.read(at("$folder/$name")) catch { _ => { fail salt.err("", "cannot read $folder/$name") } }
+        list.push(Look { name: name.clone(), kind: kind.clone(), bytes })
+    }
+    list
+}
+
+/// Where a file of this repository is, seen from the folder that you are in.
+fn at(path: str) -> str needs { std.sys.Fs } {
+    for up in ["", "../", "../../", "../../../"] { if std.sys.Fs.exists("$up$SHEET") ?? false { return "$up$path" } }
+    path.clone()
+}

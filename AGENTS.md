@@ -13,7 +13,7 @@ build/suite qt3 'fn-*' -t '*round*'  # some sets, some tests; build/suite alone 
 python tools/show.py match-266       # a W3C test with its stylesheet
 python tools/differential.py -v      # the command line program against Saxon: about 12 s
 blood run torture.main               # tries to break the program: about 10 s
-blood run examples.page.main         # after a change in examples/: puts code and output into docs/EXAMPLES.md
+blood run examples.page.main         # after a change in examples/: puts code and output into docs/EXAMPLES.md and CELLAR.md
 blood run examples.java.main         # the examples in Java, compared with those in Blood: about 5 s
 build/bloodsalt -xpath:'1 + 1'       # try something; in double quotes the shell takes $names away
 ```
@@ -28,13 +28,17 @@ build/bloodsalt -xpath:'1 + 1'       # try something; in double quotes the shell
 What is next to this folder: `saxon-he` (sources, jar and its results in `work/`), `xslt30-test`, `qt3tests`,
 `saxonc-resources`, `blood-src`. `suite/golden/*.tsv` has Saxon's result for each test, made by `tools/make_golden.py`.
 
+The example `cellar` is a web server: `blood run cellar.main`, then `blood run cellar.poke.main -- 60`. Do that after changes in how the engine keeps or frees memory, as no test here runs for
+longer than a few seconds, and look at `/pulse`. A line that climbs is not a leak yet: on Windows the allocator needs minutes to settle. On Linux, `blood profile ENTRY --heap-live` counts what is still alive at the
+end, and that has to be 0. The first guess about who is to blame was wrong twice.
+
 ## Where things are
 
 | Folder | What |
 | --- | --- |
 | `docs/` | a page for each folder below, and `PLAN.md` with the design. Change the page with the code |
 | `salt/` | the engine. `world` and `build` are the data, `xpath` the compiler, `eval` the evaluator, `fn_*` the functions, `xsl_*` everything about stylesheets |
-| `examples/` | programs for people to copy, with their stylesheets and data. Helpers are in `examples/tools`: `page` writes them into `docs/EXAMPLES.md`, and its test fails when that is old |
+| `examples/` | programs for people to copy, with their stylesheets and data. Helpers are in `examples/tools`: `page` writes them into `docs/EXAMPLES.md` and `docs/CELLAR.md`, and its test fails when these are old. `examples/cellar` is a package of its own, as it needs `http` and `sql` |
 | `files/` | files, URIs and the web, for the two programs below |
 | `cli/` | the command line program |
 | `suite/` | the driver for the W3C suites |
@@ -148,6 +152,8 @@ every file.
 * `blood build --lto thin` takes 5 to 15 seconds and gives a program that is fast enough to run 8,000 tests in 7 seconds.
   There is no reason to test with a debug build.
 * `blood test` runs only the tests that a change can reach. After a change in `world.blood` that is all of them.
+* **`std.perf.rss_bytes()` cannot be called from a layer on Linux**, and on Windows it can. Blood then says that the layer is not provided in `main`, which is not the reason. A plain function can call it.
+  So try on Linux what uses a new part of `std`: Docker, `ubuntu:24.04`, `clang`, `lld` and the archive of Blood's release are enough.
 
 ## Versions
 

@@ -1,0 +1,116 @@
+namespace cellar
+
+// Tests of the whole cellar, for `blood test cellar`. There is no port and no file: `http.Call.Loopback` hands requests straight to the pages, and the database is in memory. Each test
+// has a cellar of its own.
+
+const LOCAL: str = "http://local"
+
+fn get(path: str) -> http.ClientResponse needs { http.Call } fails { http.ClientError } { http.Call.execute(http.ClientRequest.get("$LOCAL$path"))? }
+
+fn post(path: str, body: str) -> http.ClientResponse needs { http.Call } fails { http.ClientError } {
+    http.Call.execute(http.ClientRequest.new(.Post, "$LOCAL$path").with_text_body(body).with_header("Content-Type", "application/x-www-form-urlencoded") ?? http.ClientRequest.get("$LOCAL/"))?
+}
+
+/// What the browser sends for a salt with this name.
+fn filled(name: str, grams: str) -> str {
+    let out: str = "origin=Here&grain=rock&colour=%23a0522d&note=&grams=$grams&name="
+    std.url.encode_component(mut out, name)
+    out
+}
+
+test "from the shelf to the bin" {
+    provide { std.sys.Host, Pulse.Kept, sql.sqlite.Memory } {
+        open_cellar()?
+        provide { Salts.Stored, Site.Rendered(load_sheet()?, []), Site.Http.App, http.Call.Loopback } {
+            // Also when nobody knows yet how much memory there is.
+            assert get("/pulse")?.text()?.contains("Not counting yet: 0 of 500 pages")
+            let shelf = get("/")?.text()?
+            assert shelf.contains("8 jars, 3.68") && shelf.contains("2 running low") && shelf.contains("Guérande, France") && shelf.contains("Coarse, <span class=\"low\">95 g</span>")
+            // It sorts and filters, and says what it did not find.
+            let rocks = get("/?grain=rock&sort=least&q=IRAN")?.text()?
+            assert rocks.contains("1 jar,") && rocks.contains("Persian blue") && !rocks.contains("Himalayan")
+            assert get("/?q=pepper")?.text()?.contains("No salt like that")
+
+            let made = post("/salts", filled("Kala namak", "300"))?
+            assert made.status == 303 && made.headers.get("Location") == .Some("/salts/9?done=added")
+            assert get("/salts/9")?.text()?.contains("Kala namak: 300 g")
+            assert post("/salts/9/take", "grams=250")?.status == 303
+            assert get("/salts/9")?.text()?.contains("50 g</b> left, <span class=\"low\">running low")
+            assert post("/salts/9", filled("Black salt", "51"))?.status == 303
+            assert get("/")?.text()?.contains("Black salt")
+            // Nothing can be taken from an empty jar, so it does not offer that.
+            assert post("/salts/9/take", "grams=51")?.status == 303 && !get("/salts/9")?.text()?.contains("Take some out")
+            assert post("/salts/9/remove", "")?.status == 303
+            assert get("/salts/9")?.status == 404 && post("/salts/9/remove", "")?.status == 404 && get("/no/such/page")?.status == 404
+        }
+    }
+}
+
+test "mistakes are next to the field, and what was typed is still there" {
+    provide { std.sys.Host, Pulse.Kept, sql.sqlite.Memory } {
+        open_cellar()?
+        provide { Salts.Stored, Site.Rendered(load_sheet()?, []), Site.Http.App, http.Call.Loopback } {
+            let r = post("/salts", filled("", "lots"))?
+            let html = r.text()?
+            assert r.status == 422 && html.contains("id=\"name-problem\">It needs one.") && html.contains("A jar holds 0 to 1000 grams.") && html.contains("value=\"lots\"")
+            assert post("/salts/1/take", "grams=421")?.text()?.contains("There are only 420 g left.")
+            assert post("/salts/1/take", "grams=-5")?.text()?.contains("Take at least 1 g.")
+            assert get("/")?.text()?.contains("8 jars, 3.68")
+        }
+    }
+}
+
+test "what people type stays text" {
+    provide { std.sys.Host, Pulse.Kept, sql.sqlite.Memory } {
+        open_cellar()?
+        provide { Salts.Stored, Site.Rendered(load_sheet()?, []), Site.Http.App, http.Call.Loopback } {
+            for bad in ["<script>alert(1)</script>", "\"><script>", "{$$page}", "'); DROP TABLE salts; --", "&lt;"] {
+                assert post("/salts", filled(bad, "1"))?.status == 303
+                assert !poke.unquoted(get("/")?.text()?).contains("<script")
+            }
+            assert get("/")?.text()?.contains("<span class=\"name\">&lt;script&gt;alert(1)&lt;/script&gt;</span>") && get("/")?.text()?.contains(">{$$page}<")
+            assert get("/")?.text()?.contains("13 jars")
+        }
+    }
+}
+
+test "the client that Blood made" {
+    provide { std.sys.Host, Pulse.Kept, sql.sqlite.Memory } {
+        open_cellar()?
+        provide { Salts.Stored, Site.Rendered(load_sheet()?, []), Site.Http.App, http.Call.Loopback } {
+            let api = Salts.Http.Client { base: "$LOCAL/api/salts" }
+            let new = Draft { name: "Kala namak", origin: "Nepal", grain: "fine", colour: "#775566", grams: 5 }
+            let made = api.add(new)?
+            assert api.get(made.id)? == made && api.take(made.id, 5)?.grams == 0 && api.list()?.len() == 9
+            assert (try api.take(made.id, 1)) is .Err(.Response { status: 422, .. })
+            assert (try api.add(Draft { grain: "dust", ..new.clone() })) is .Err(.Response { status: 422, .. })
+            api.remove(made.id)?
+            assert (try api.get(made.id)) is .Err(.Response { status: 404, .. })
+            // There is an end to the shelves.
+            for _ in 8..SHELVES { let _ = api.add(new)? }
+            assert (try api.add(new)) is .Err(.Response { status: 409, .. })
+            Pulse.beat(memory())
+            let now = Site.Http.Client { base: LOCAL }.vitals()?.now
+            assert now.memory > 0 && now.pages == 0
+        }
+    }
+}
+
+test "the readings are the whole life, and never more than there is room for" {
+    let v = Vitals { now: Reading { at: 0, memory: 1, pages: 0 } }
+    for at in 0i64..100_000 {
+        v.look(at, 1)
+        assert v.history.len() <= KEPT
+    }
+    assert v.history[0].at == 0 && v.history.len() > KEPT / 3 && v.now.at - v.history[v.history.len() - 1].at <= v.every
+    for i in 1..v.history.len() { assert v.history[i].at - v.history[i - 1].at == v.every }
+}
+
+test "rules for a salt" {
+    let good = Draft { name: "a", origin: "b", grain: "fine", colour: "#A0b1c2", grams: 0, note: "two\r\nlines" }
+    assert good.problems().is_empty()
+    for bad in [
+        Draft { name: " ", ..good.clone() }, Draft { name: "a\u{0}", ..good.clone() }, Draft { origin: std.text.repeat("x", 61), ..good.clone() }, Draft { name: "two\nlines", ..good.clone() }, Draft { note: "\u{fffe}", ..good.clone() },
+        Draft { colour: "red", ..good.clone() }, Draft { colour: "#12345g", ..good.clone() }, Draft { colour: "#####12", ..good.clone() }, Draft { grain: "Fine", ..good.clone() }, Draft { grams: 1001, ..good.clone() }, Draft { grams: -1, ..good.clone() },
+    ] { assert bad.problems().len() == 1 }
+}

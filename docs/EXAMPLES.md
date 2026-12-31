@@ -50,6 +50,7 @@ build/examples/examples hello prices        # or `all`
 | do something real with FpML | [swap](#swap-fpml-514) |
 | use a big stylesheet that others wrote | [docbook](#docbook-14-mb-of-stylesheet) |
 | run very deep recursion | [deep](#deep-room-for-recursion) |
+| make the pages of a web server, with a database behind it | [cellar](#cellar-a-web-server-with-a-database) |
 
 What you see here is what is in the files, and what they print. A test compares them.
 
@@ -1096,3 +1097,12 @@ Saxon-HE writes the same for each of them. `python tools/differential.py example
 
 `blood run examples.page.main` puts code and output into this page again, where comments in its source say so. A new example is a file with
 `run` and `main`, its name in [main.blood](../examples/main.blood), twice, and a part here.
+
+## cellar: a web server with a database
+
+All examples so far end after a few milliseconds. This one goes on until you stop it: a web server that keeps an inventory of salts. SQLite has the data, and a stylesheet makes the pages and
+draws the jars. It has a page of its own, [CELLAR.md](CELLAR.md).
+
+```sh
+blood run cellar.main                 # http://localhost:8080/
+```

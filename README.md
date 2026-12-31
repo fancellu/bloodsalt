@@ -136,6 +136,7 @@ web is off until you allow it. [More about that](docs/CLI.md#stylesheets-are-pro
 | --- | --- | --- |
 | [`salt/`](salt) | the engine, a library that you can use in your own programs | [SALT.md](docs/SALT.md) |
 | [`examples/`](examples) | small programs to copy: HTML, JSON, CSV, FpML, DocBook, and the same in Java with Saxon | [EXAMPLES.md](docs/EXAMPLES.md) |
+| [`examples/cellar/`](examples/cellar) | a web server with a database, whose pages and drawings are XSLT | [CELLAR.md](docs/CELLAR.md) |
 | [`files/`](files) | files, URIs and the web, for the two programs | [FILES.md](docs/FILES.md) |
 | [`cli/`](cli) | the command line program | [CLI.md](docs/CLI.md) |
 | [`suite/`](suite) | runs the W3C test suites | [SUITE.md](docs/SUITE.md) |

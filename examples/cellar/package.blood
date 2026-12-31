@@ -1,0 +1,13 @@
+Package {
+    name: "cellar"
+    src: "."
+    entry: "cellar.main"
+    deps: [
+        Dep { name: "salt" }
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        // Only to say that `poke` does without it.
+        Dep { name: "tls", source: .Blood, caps: [.Fs] }
+        Dep { name: "sql", source: .Blood, caps: [.Clock] }
+        Dep { name: "sql.sqlite", source: .Blood, caps: [.Clock, .Fs, .Random, .Stdio] }
+    ]
+}

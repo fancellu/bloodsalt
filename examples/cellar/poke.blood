@@ -1,0 +1,245 @@
+/// Pokes a cellar that is open, to see whether it goes bang: `blood run cellar.poke.main -- 60` for a minute. It uses the client that Blood made of the
+/// service `Salts`, puts awful things into every field, reads them back, sends forms that no browser would send, and asks at the end how much memory all that took.
+/// It throws out every jar that is newer than when it began, so do not add one of your own meanwhile. The older ones stay as they are.
+namespace cellar.poke
+
+/// What people should not be able to do any harm with.
+const AWFUL: [str; 24] = [
+    "", " ", "Salt", "<script>alert(1)</script>", "\"><img src=x onerror=alert(1)>", "' OR 1=1; DROP TABLE salts; --", "]]>", "<!--", "--><!--", "&amp;&#0;&nope;",
+    "{$$page}", "{doc('file:///etc/passwd')}", "%00%0a", "\u{0}", "a\u{8}b", "\u{fffe}", "\u{202e}txet", "👩‍🍳🧂", "e\u{301}\u{301}\u{301}\u{301}\u{301}", "日本の塩",
+    "../../../etc/passwd", "a\r\nSet-Cookie: a=b", "</textarea><b>", "-0",
+]
+
+const PLACES: [str; 22] = [
+    "/", "/pulse", "/salts/new", "/?q=%3Cscript%3E&grain=rock&sort=least", "/?q=%ff%fe", "/?q=a&q=b", "/?done=%3Cb%3E", "/?sort=%00", "/salts/0", "/salts/-1", "/salts/9223372036854775807",
+    "/salts/9223372036854775808", "/salts/abc", "/salts/1/take", "/look/cellar.css", "/look/..%2f..%2fcellar.db", "/look/", "/nothing/here", "/api/salts/1/take/9223372036854775807",
+    "/api/salts/1/take/-9223372036854775808", "/%2e%2e/%2e%2e/etc/passwd", "/?q=1234567890123456789012345678901234567890",
+]
+
+/// Numbers that look as if nobody had chosen them, and are the same each time.
+@derive(std.Copy)
+struct Dice { at: u64 }
+
+@overflow(wrap)
+fn Dice.roll(mut d: Dice, sides: u64) -> u64 {
+    d.at ^= d.at << 13
+    d.at ^= d.at >> 7
+    d.at ^= d.at << 17
+    (d.at >> 11) % sides
+}
+
+/// `codes` has how often the server answered with each status from 400 on, and 0 is for no answer, or none that can be read.
+struct Tally { asked: u64 = 0, codes: Map<u16, u64> = Map.new(), surprises: Vec<str> = [] }
+
+fn Tally.count(mut t: Tally, code: u16, n: u64 = 1) { t.codes.insert(code, (t.codes.get_cloned(code) ?? 0) + n) }
+
+/// What a status means here, in the words of the cellar.
+fn meaning(code: u16) -> str {
+    match code {
+        0 => "no answer, or none that can be read",
+        400 => "makes no sense: a broken address or form",
+        404 => "is not there",
+        405 => "cannot be done with that address",
+        409 => "the cellar is full",
+        422 => "breaks a rule: no name, a grain that does not exist, more than is in the jar",
+        _ => if code >= 500 { "the server is to blame" } else { "something else" },
+    }
+}
+
+/// How it went, a line for each status, the most frequent first.
+fn Tally.report(t: Tally) -> str {
+    let list: Vec<(u16, u64)> = [(c, t.codes.get_cloned(c) ?? 0) for c in t.codes.keys_view()]
+    list.sort_by({ a, b => if a.1 > b.1 { .Less } else if a.1 < b.1 { .Greater } else { .Equal } })
+    let (no, bad): (u64, u64) = (0, 0)
+    for e in list { if e.0 >= 400 && e.0 < 500 { no += e.1 } else { bad += e.1 } }
+    let out: str = "${t.asked} requests\n${wide(t.asked - no - bad)} did what they should\n"
+    for (n, what, from, to) in [(no, "were turned down, as they should be", 400u16, 499u16), (bad, "FAILED", 500u16, 999u16)] {
+        if n == 0 { continue }
+        out.push("${wide(n)} $what:\n")
+        for e in list { if e.0 >= from && e.0 <= to || e.0 == 0 && from == 500 { out.push("    ${wide(e.1)}   ${e.0}  ${meaning(e.0)}\n") } }
+    }
+    out
+}
+
+fn wide(n: u64) -> str {
+    let s: str = "$n"
+    "${std.text.repeat(" ", 10 - std.num.min(s.len(), 10))}$s"
+}
+
+test "how it went" {
+    let t = Tally { asked: 1000 }
+    t.count(404, 20)
+    t.count(422, 300)
+    assert t.report() == "1000 requests\n       680 did what they should\n       320 were turned down, as they should be:\n           300   422  ${meaning(422)}\n            20   404  is not there\n"
+    t.count(500)
+    t.count(0)
+    assert t.report().contains("       678 did what") && t.report().contains("         2 FAILED:\n") && t.report().contains("             1   0  no answer, or none that can be read\n")
+}
+
+fn Tally.surprise(mut t: Tally, what: str) { if t.surprises.len() < 10 { t.surprises.push(what.clone()) } }
+
+fn awful(mut d: Dice) -> str {
+    let s: str = AWFUL[d.roll(AWFUL.len())].clone()
+    // Now and then a lot of it.
+    if d.roll(12) == 0 { for _ in 0..d.roll(9) { s = "$s$s" } }
+    s
+}
+
+fn draft(mut d: Dice) -> cellar.Draft {
+    let grain: str = if d.roll(10) == 0 { awful(mut d) } else { cellar.GRAINS[d.roll(4)].clone() }
+    let colour: str = if d.roll(10) == 0 { awful(mut d) } else { "#a0522d" }
+    let grams: i64 = if d.roll(10) == 0 { [std.i64.MIN, -1, 1001, std.i64.MAX][d.roll(4)] } else { d.roll(1001).to_i64() }
+    cellar.Draft { name: awful(mut d), origin: awful(mut d), grain, colour, grams, note: awful(mut d) }
+}
+
+/// The answer to something that may be refused, but only for a good reason.
+fn allowed<T: std.Clone>(r: Result<T, http.ClientError>, what: str, mut t: Tally) -> Option<T> {
+    t.asked += 1
+    match r {
+        .Ok(x) => .Some(x.clone()),
+        .Err(.Response { status, .. }) => {
+            if status >= 500 || status < 400 { t.surprise("$what: status $status") }
+            t.count(if status < 400 { 0 } else { status })
+            .None
+        },
+        .Err(e) => {
+            // It says itself which address that was.
+            t.surprise("$e")
+            t.count(0)
+            .None
+        },
+    }
+}
+
+/// Looks at a page. It must not have anything in it that was typed as text and became part of the page.
+fn page(req: http.ClientRequest, mut t: Tally) needs { http.Call } {
+    let what: str = "${req.method} ${req.url}"
+    let r = allowed(try http.Call.execute(req), what, mut t) ?? { return }
+    if r.status >= 500 { t.surprise("$what: status ${r.status}") }
+    if r.status >= 400 { t.count(r.status) }
+    if r.headers.get("Set-Cookie") is .Some(_) { t.surprise("$what: somebody has written a header") }
+    let text = unquoted(r.text() ?? { return t.surprise("$what: not UTF-8") })
+    for bad in ["<script", "<img", "</textarea><b>"] { if text.contains(bad) { t.surprise("$what: the page has $bad in it") } }
+}
+
+/// A page without the values of its attributes. In those, HTML has `<` as it is, and only the quote at the end counts.
+fn unquoted(html: str) -> str {
+    let out: std.bytes.Bytes = std.bytes.Bytes.new()
+    let (tag, quote) = (false, false)
+    let all: [u8] = html
+    for c in all {
+        if c == '"' && tag { quote = !quote }
+        if quote { continue }
+        if c == '<' { tag = true } else if c == '>' { tag = false }
+        out.push_byte(c)
+    }
+    // The page has one script of its own.
+    (out.to_str() ?? "<script: this is not UTF-8").replace("<script src=\"></script>", "")
+}
+
+test "what counts as part of the page" {
+    assert unquoted("<a href=\"<script>\">\"b</a>") == "<a href=\">\"b</a>"
+    assert unquoted("<a title=\"x\"><script>").contains("<script")
+}
+
+fn form(d: cellar.Draft) -> str {
+    let out: str = ""
+    for (k, v) in [("name", d.name.clone()), ("origin", d.origin.clone()), ("grain", d.grain.clone()), ("colour", d.colour.clone()), ("grams", "${d.grams}"), ("note", d.note.clone())] {
+        out.push("${if out.is_empty() { "" } else { "&" }}$k=")
+        std.url.encode_component(mut out, v)
+    }
+    out
+}
+
+fn send(url: str, body: str) -> http.ClientRequest {
+    http.ClientRequest.post(url).with_bytes_body(std.bytes.of_str(body)).with_header("Content-Type", "application/x-www-form-urlencoded") ?? http.ClientRequest.post(url)
+}
+
+/// One salt from the cradle to the grave, with everything that can be done to it, twice where that makes sense.
+fn life(base: str, mut d: Dice, mut t: Tally) needs { http.Call } {
+    let api = cellar.Salts.Http.Client { base: "$base/api/salts" }
+    let want = draft(mut d)
+    let fine = want.problems().is_empty()
+    let made = allowed(try api.add(want), "add ${want.name.len()} bytes", mut t)
+    if made is .Some(_) && !fine { t.surprise("it took something with a problem: ${want.name}") }
+    page(send("$base/salts", form(draft(mut d))), mut t)
+    if made is .Some(s) {
+        let same = cellar.Draft { name: s.name.clone(), origin: s.origin.clone(), grain: s.grain.clone(), colour: s.colour.clone(), grams: s.grams, note: s.note.clone() } == want
+        if !same { t.surprise("${s.id} is not what was put in: ${want.name}") }
+        page(http.ClientRequest.get("$base/salts/${s.id}"), mut t)
+        page(send("$base/salts/${s.id}", form(draft(mut d))), mut t)
+        let _ = allowed(try api.change(s.id, draft(mut d)), "change", mut t)
+        page(send("$base/salts/${s.id}/take", "grams=${awful(mut d).replace("&", "").replace("%", "")}"), mut t)
+        if allowed(try api.take(s.id, d.roll(50).to_i64()), "take", mut t) is .Some(q) && q.grams < 0 { t.surprise("${s.id} has less than nothing") }
+    }
+    page(http.ClientRequest.get("$base${PLACES[d.roll(PLACES.len())]}"), mut t)
+    page(send("$base${PLACES[d.roll(PLACES.len())]}", awful(mut d)), mut t)
+    page(http.ClientRequest.get("$base/?done=${["added", "x"][d.roll(2)]}"), mut t)
+}
+
+/// Throws out what the pokes have left, so that the cellar is never full for long, and leaves what was there before.
+fn tidy(base: str, before: i64, mut t: Tally) needs { http.Call } {
+    let api = cellar.Salts.Http.Client { base: "$base/api/salts" }
+    for s in allowed(try api.list(), "list", mut t) ?? [] {
+        if s.id <= before { continue }
+        // Another worker may have been faster.
+        let _ = allowed(try api.remove(s.id), "remove", mut t)
+        if allowed(try api.get(s.id), "get", mut t) is .Some(q) && q.name == s.name && q.note == s.note { t.surprise("${s.id} is still there") }
+    }
+}
+
+fn work(base: str, seed: u64, before: i64, until: u64) -> Tally needs { http.Client, std.sys.Clock } {
+    let d = Dice { at: 0x9e3779b97f4a7c15 ^ (seed + 1) * 7919 }
+    let t = Tally {}
+    provide { http.Call.FromClient } {
+        while std.sys.Clock.now() < until && t.surprises.len() < 10 {
+            for _ in 0..10 { life(base, mut d, mut t) }
+            tidy(base, before, mut t)
+        }
+    }
+    t
+}
+
+/// The highest number on the shelves.
+fn newest(base: str) -> i64 needs { http.Client } {
+    let api = cellar.Salts.Http.Client { base: "$base/api/salts" }
+    let last: i64 = 0
+    provide { http.Call.FromClient } { for s in (api.list() ?? []) { last = std.num.max(last, s.id) } }
+    last
+}
+
+fn vitals(base: str) -> cellar.Vitals needs { http.Client } fails { http.ClientError } {
+    provide { http.Call.FromClient } { cellar.Site.Http.Client { base: base.clone() }.vitals()? }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.tasks.PoolTasks, tls.Disabled, http.LiteralLookup, http.Client.Reactor(http.ClientReactorConfig { allow_http: true, allow_private_ips: true }) } {
+        let args = std.os.args()
+        let seconds = std.num.parse_u64(if args.len() > 0 { args[0] } else { "30" }) ?? 30
+        let base: str = "http://127.0.0.1:${if args.len() > 1 { args[1].clone() } else { "8080" }}"
+        let before = vitals(base) catch { e => {
+            std.sys.Stdio.eprintln("Nobody is there: $e\nOpen the cellar first: blood run cellar.main")
+            return 2
+        } }
+        let last = newest(base)
+        let until = std.sys.Clock.now() + seconds * 1_000_000_000
+        let seeds: Vec<u64> = [0, 1, 2, 3]
+        let all = std.tasks.par_map(seeds, { s => work(base, s, last, until) })
+        let sum = Tally {}
+        for t in all {
+            sum.asked += t.asked
+            for c in t.codes.keys_view() { sum.count(c, t.codes.get_cloned(c) ?? 0) }
+            for s in t.surprises { std.sys.Stdio.eprintln("SURPRISE $s") }
+        }
+        std.sys.Stdio.eprintln(salt.trim_ws(sum.report()))
+        let after = vitals(base) catch { e => {
+            std.sys.Stdio.eprintln("BANG: it does not answer any more: $e")
+            return 1
+        } }
+        let from = after.settled ?? before.now
+        let pages = after.now.pages - from.pages
+        std.sys.Stdio.eprintln("Pages: ${after.now.pages} made, ${after.failures} failed, the slowest took ${after.slowest_us / 1000} ms")
+        std.sys.Stdio.eprintln("Memory: ${after.now.memory / 1024} KB, ${(after.now.memory - from.memory) / 1024} KB more than after page ${from.pages}, over $pages pages")
+        if all.any({ t => t.surprises.len() > 0 }) || after.failures > 0 { 1 } else { 0 }
+    }
+}

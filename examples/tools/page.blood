@@ -1,12 +1,13 @@
-/// Puts the code and what it prints into docs/EXAMPLES.md, so that the page shows what is really there:
+/// Puts the code and what it prints into docs/EXAMPLES.md, and code into docs/CELLAR.md, so that these pages show what is really there:
 /// `blood run examples.page.main` after every change of an example. A test fails when that was forgotten.
 ///
-/// The page has comments that say what comes after them: `<!-- code FILE: START -->` is the part of a file that starts with a
+/// A page has comments that say what comes after them: `<!-- code FILE: START -->` is the part of a file that starts with a
 /// line that has START in it, and ends where that ends. `<!-- code FILE -->` is all of it. `<!-- output NAME -->` is what the
 /// example prints.
 namespace examples.page
 
 const PAGE: str = "docs/EXAMPLES.md"
+const PAGES: [str; 2] = [PAGE, "docs/CELLAR.md"]
 
 fn read(path: str) -> str needs { std.sys.Fs } fails { salt.Err } {
     let text = std.sys.Fs.read_text(examples.at(path)) catch { _ => { fail salt.err("", "cannot read $path: start this somewhere in the repository") } }
@@ -80,15 +81,20 @@ pub fn filled(page: str) -> str needs { std.sys.Fs, std.sys.Stdio, std.sys.Threa
 
 pub fn main() needs { std.sys.Threads } fails { salt.Err, std.sys.IoError } {
     provide { std.sys.Host } {
-        std.sys.write_text(examples.at(PAGE), filled(read(PAGE)?)?)?
-        std.sys.Stdio.write_out("$PAGE is up to date\n")?
+        for p in PAGES {
+            std.sys.write_text(examples.at(p), filled(read(p)?)?)?
+            std.sys.Stdio.write_out("$p is up to date\n")?
+        }
     }
 }
 
 test "the page shows what the examples do" {
     provide { std.sys.Host, std.sys.Threads.Live } {
+        for p in PAGES {
+            let page = read(p)?
+            assert filled(page)? == page
+        }
         let page = read(PAGE)?
-        assert filled(page)? == page
         // And all of them are there.
         for name in examples.NAMES {
             assert page.contains("<!-- output $name -->")

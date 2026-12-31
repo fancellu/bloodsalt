@@ -1,4 +1,10 @@
 Workspace {
-    members: ["salt", "files", "cli", "suite", "tools/torture", "examples"]
+    members: ["salt", "files", "cli", "suite", "tools/torture", "examples", "examples/cellar"]
     toolchain: "0.0.28"
+    // Only for examples/cellar, which has a web server and a database.
+    grants: [
+        Grant { via: ["http", "schedule"], source: .Blood, caps: [.Clock] }
+        Grant { via: ["http", "tls.io"], source: .Blood, caps: [.Fs, .Net] }
+        Grant { via: ["sql.sqlite", "bsqlite"], source: .Blood, caps: [.Clock, .Fs, .Random, .Stdio] }
+    ]
 }
