@@ -1,6 +1,6 @@
 namespace cellar
 
-// Tests of the whole cellar, for `blood test cellar`. There is no port and no file: `http.Call.Loopback` hands requests straight to the pages, and the database is in memory. Each test
+// Tests of the whole cellar, for `blood test` in this folder. There is no port and no file: `http.Call.Loopback` hands requests straight to the pages, and the database is in memory. Each test
 // has a cellar of its own.
 
 const LOCAL: str = "http://local"

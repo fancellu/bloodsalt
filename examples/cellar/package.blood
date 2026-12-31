@@ -3,7 +3,7 @@ Package {
     src: "."
     entry: "cellar.main"
     deps: [
-        Dep { name: "salt" }
+        Dep { name: "salt", source: .Git { url: "https://github.com/fancellu/bloodsalt.git", branch: "main", path: "salt" } }
         Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
         // Only to say that `poke` does without it.
         Dep { name: "tls", source: .Blood, caps: [.Fs] }

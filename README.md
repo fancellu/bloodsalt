@@ -101,10 +101,10 @@ has tried macOS yet.
 
 ### Build time
 
-<img src="docs/build-time.png" width="100%" alt="Build times of the Windows program. tools/build.sh with nothing cached: 8.1 s. Clean debug build: 5.0 s. Release after one edit: 2.0 s, 4 times faster than a clean one. Debug after one edit: 0.63 s, 8 times faster. Debug with nothing changed: 0.39 s, 13 times faster.">
+<img src="docs/build-time.png" width="100%" alt="Build times of the Windows program. tools/build.sh with nothing cached: 8.5 s. Clean debug build: 5.1 s. Release after one edit: 3.4 s, 2.5 times faster than a clean one. Debug after one edit: 1.3 s, 4 times faster. Debug with nothing changed: 0.39 s, 13 times faster.">
 
-That is 28,000 lines of Blood. "Release" is with `--lto thin`, as `tools/build.sh` does it. The "one edit" changes a constant in the engine. Measured on a Ryzen 9 7950X (16 cores)
-in December 2026, with Blood 0.0.28 and the precompiled standard library that comes with it.
+That is 30,000 lines of Blood. "Release" is with `--lto thin`, as `tools/build.sh` does it. The "one edit" changes a constant in the engine. Measured on a Ryzen 9 7950X (16 cores)
+in December 2026, with Blood 0.0.29 and the precompiled standard library that comes with it.
 
 Blood keeps compiled code outside this folder, so deleting `build/` does not make the next build a clean one. Give it an
 empty cache instead (`cygpath` is for Windows, leave it out elsewhere):

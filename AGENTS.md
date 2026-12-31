@@ -6,7 +6,7 @@ how it is built and why. This file is about working on it, and what we learned t
 ## The loop
 
 ```sh
-sh tools/dev.sh                      # build, both W3C suites, unit tests, command line program: about 15 s
+sh tools/dev.sh                      # build, both W3C suites, unit tests, cellar, command line program: about 15 s
 sh tools/dev.sh --save               # the same, and raise the floor
 build/suite xslt --fails             # what fails, with the reason (also in suite/out/xslt-fails.tsv)
 build/suite qt3 'fn-*' -t '*round*'  # some sets, some tests; build/suite alone lists the options
@@ -28,7 +28,7 @@ build/bloodsalt -xpath:'1 + 1'       # try something; in double quotes the shell
 What is next to this folder: `saxon-he` (sources, jar and its results in `work/`), `xslt30-test`, `qt3tests`,
 `saxonc-resources`, `blood-src`. `suite/golden/*.tsv` has Saxon's result for each test, made by `tools/make_golden.py`.
 
-The example `cellar` is a web server: `blood run cellar.main`, then `blood run cellar.poke.main -- 60`. Do that after changes in how the engine keeps or frees memory, as no test here runs for
+The example `cellar` is a web server: `sh tools/cellar.sh run cellar.main`, then in `examples/cellar` `blood run cellar.poke.main -- 60`. Do that after changes in how the engine keeps or frees memory, as no test here runs for
 longer than a few seconds, and look at `/pulse`. A line that climbs is not a leak yet: on Windows the allocator needs minutes to settle. On Linux, `blood profile ENTRY --heap-live` counts what is still alive at the
 end, and that has to be 0. The first guess about who is to blame was wrong twice.
 
@@ -38,7 +38,7 @@ end, and that has to be 0. The first guess about who is to blame was wrong twice
 | --- | --- |
 | `docs/` | a page for each folder below, and `PLAN.md` with the design. Change the page with the code |
 | `salt/` | the engine. `world` and `build` are the data, `xpath` the compiler, `eval` the evaluator, `fn_*` the functions, `xsl_*` everything about stylesheets |
-| `examples/` | programs for people to copy, with their stylesheets and data. Helpers are in `examples/tools`: `page` writes them into `docs/EXAMPLES.md` and `docs/CELLAR.md`, and its test fails when these are old. `examples/cellar` is a package of its own, as it needs `http` and `sql` |
+| `examples/` | programs for people to copy, with their stylesheets and data. Helpers are in `examples/tools`: `page` writes them into `docs/EXAMPLES.md` and `docs/CELLAR.md`, and its test fails when these are old. `examples/cellar` has a [workspace of its own](#workspaces), as it needs `http` and `sql` |
 | `files/` | files, URIs and the web, for the two programs below |
 | `cli/` | the command line program |
 | `suite/` | the driver for the W3C suites |
@@ -123,6 +123,24 @@ every file.
 * **`(a, b)[1]`, `head`, `exists` and `empty`** stop as soon as they know (`World.eval_nth`). `for`, `!`, `=` and `some` still work out all of
   their list first, which Saxon does not: that only matters when a later item is an error.
 
+## Workspaces
+
+There are two: this folder, and `examples/cellar`. [docs/CELLAR.md](docs/CELLAR.md#a-workspace-of-its-own) explains it to others.
+
+* **A workspace is what is built together, not what is stored together.** Blood reads all packages that any member needs, also to build a program that needs none of them. With `http`, `tls` and `sql` for one
+  example in the workspace, building `bloodsalt` from nothing took 25 s and not 8, and a debug build with nothing changed 0.8 s and not 0.4. 0.0.28 and 0.0.29 are the same in that.
+* **So a member that brings packages from outside gets a workspace of its own**, unless the engine needs them too. The engine has none, and its workspace has no `package.lock` and no `grants`: keep it so.
+* **Nothing leads out of a workspace but Git.** A member outside the folder is refused (`not inside the checkout`), and so is a `.Path` to one. The cellar gets `salt` with `.Git` from GitHub, as everybody else
+  does, which tests that way too.
+* **That is the engine at the commit in `examples/cellar/package.lock`**, and pushing does not move it: only `blood pkg update salt` there does. For the engine as it is here, `sh tools/cellar.sh` makes a workspace of copies in `build/cellar`, and `tools/dev.sh`
+  runs the tests there. How to move it is in [Versions](#versions). When the cellar needs something new from the engine, then until that is done `blood test` there fails and `tools/cellar.sh` does not.
+* **`blood test`, `blood check` and `blood lint` see one workspace.** Here they pass over the cellar without a word: its 8 tests are not among the 189. `tools/dev.sh` runs both. After a change in the cellar, run all
+  three in `examples/cellar` too.
+* **A new version of Blood** goes into both `workspace.blood`, and then `blood pkg update` in `examples/cellar`, because Blood's own packages have the version of the compiler. On Windows `blood update` only prints
+  how to install it, and a Blood that is newer refuses a workspace with an old pin.
+* **A build that got slower says nothing.** All tests passed, and only an upgrade of Blood made us look and see that ours took three times as long. After adding a package or a member, time a build with an empty `BLOOD_CACHE_DIR`,
+  as the README shows, before and after.
+
 ## What we learned about Blood 0.0.28
 
 * **Views escape.** `.clone()` of a borrowed `str` or of a slice can still be a view, and then storing it is refused
@@ -160,6 +178,14 @@ every file.
 `salt`, `files` and `cli` have one version, in each `package.blood` and in `salt.VERSION`. A test compares them. Raise it with
 every commit that changes what the programs do: the last number for fixes and speed, the middle one for something new or for
 different behaviour. `tools/differential.py` has it too.
+
+The cellar has the engine of the commit in its `package.lock`, so it needs a commit of its own after each one that changes `salt/`:
+
+1. Commit the engine, and push it.
+2. `blood pkg update salt` in `examples/cellar`, then `blood check` and `blood test` there.
+3. Commit `examples/cellar/package.lock`, and push that.
+
+The two cannot be one commit, as a commit cannot hold its own number. `tools/dev.sh` says when the cellar is behind.
 
 ## The look
 

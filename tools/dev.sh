@@ -1,12 +1,14 @@
 #!/bin/sh
 # The inner loop: builds the driver, then runs both W3C suites. The unit tests and the command line program, which need
-# nothing from that build, run at the same time. Arguments go to both suites, for example: sh tools/dev.sh --save
+# nothing from that build, run at the same time. So do the tests of examples/cellar, which has a workspace of its own. Arguments
+# go to both suites, for example: sh tools/dev.sh --save
 cd "$(dirname "$0")/.." || exit 1
 mkdir -p build suite/out
 suite=build/suite
 case "$(uname -s)" in MINGW* | MSYS* | CYGWIN*) suite=build/suite.exe ;; esac
 t0=$(date +%s)
 { blood test > suite/out/unit.log 2>&1; echo "unit tests: $(($(date +%s) - t0)) s" >> suite/out/unit.log; } &
+{ sh tools/cellar.sh test cellar > suite/out/cellar.log 2>&1; echo "cellar: $(($(date +%s) - t0)) s" >> suite/out/cellar.log; } &
 { sh tools/build.sh > suite/out/cli.log 2>&1 || echo failed >> suite/out/cli.log; } &
 if ! blood build suite.main --lto thin -o "$suite" > suite/out/build.log 2>&1; then
   head -60 suite/out/build.log
@@ -18,6 +20,14 @@ echo "build: $(($(date +%s) - t0)) s"
 "$suite" xslt "$@" > suite/out/xslt.log 2>&1 &
 wait
 tail -4 suite/out/unit.log
+tail -4 suite/out/cellar.log
+# Those tests had the engine as it is here. Whoever starts the cellar in its own folder gets the one in its package.lock.
+locked=$(sed -n '/name: "salt"/,/}/s/.*commit: "\([0-9a-f]*\)".*/\1/p' examples/cellar/package.lock)
+if ! behind=$(git rev-list --count "$locked..HEAD" -- salt 2> /dev/null); then
+  echo "cellar: cannot tell how old its engine is, as commit '$locked' is not here"
+elif [ "$behind" -gt 0 ]; then
+  echo "cellar: its package.lock has an engine that is $behind commit(s) old. After a push: cd examples/cellar && blood pkg update salt"
+fi
 grep -v "^ok" suite/out/cli.log | head -30
 cat suite/out/qt3.log suite/out/xslt.log
 echo "all: $(($(date +%s) - t0)) s"

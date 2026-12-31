@@ -1,10 +1,5 @@
+// examples/cellar is not here on purpose: it has a workspace of its own, see "Workspaces" in AGENTS.md.
 Workspace {
-    members: ["salt", "files", "cli", "suite", "tools/torture", "examples", "examples/cellar"]
+    members: ["salt", "files", "cli", "suite", "tools/torture", "examples"]
     toolchain: "0.0.29"
-    // Only for examples/cellar, which has a web server and a database.
-    grants: [
-        Grant { via: ["http", "schedule"], source: .Blood, caps: [.Clock] }
-        Grant { via: ["http", "tls.io"], source: .Blood, caps: [.Fs, .Net] }
-        Grant { via: ["sql.sqlite", "bsqlite"], source: .Blood, caps: [.Clock, .Fs, .Random, .Stdio] }
-    ]
 }

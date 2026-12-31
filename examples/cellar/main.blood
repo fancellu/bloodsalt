@@ -1,4 +1,5 @@
 /// A web server that keeps an inventory of salts. SQLite has the data, a stylesheet makes the pages.
+/// In this folder:
 ///
 ///     blood run cellar.main              # http://localhost:8080/
 ///     blood run cellar.main -- 9000 my.db

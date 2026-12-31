@@ -7,6 +7,7 @@ of them can be started from anywhere.
 | --- | --- | --- |
 | `sh tools/build.sh` | builds the [command line program](CLI.md): `build/bloodsalt` | 5 s |
 | `sh tools/dev.sh` | builds everything, then runs both [W3C suites](SUITE.md) and the unit tests | 15 s |
+| `sh tools/cellar.sh test cellar` | tests the [cellar](CELLAR.md) with the engine as it is here, and not at the commit in its `package.lock`. `run cellar.main` instead starts it | 8 s |
 | `python tools/differential.py` | runs the same transformations with Bloodsalt and Saxon | 15 s |
 | `blood run torture.main` | tries to break the program: endless recursion, deep nesting, explosions | 10 s |
 | `blood run examples.page.main` | puts the code and output of the examples into [EXAMPLES.md](EXAMPLES.md) and [CELLAR.md](CELLAR.md) | 2 s |

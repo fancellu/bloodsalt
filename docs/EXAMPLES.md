@@ -1104,5 +1104,6 @@ All examples so far end after a few milliseconds. This one goes on until you sto
 draws the jars. It has a page of its own, [CELLAR.md](CELLAR.md).
 
 ```sh
+cd examples/cellar                    # it has a workspace of its own
 blood run cellar.main                 # http://localhost:8080/
 ```
