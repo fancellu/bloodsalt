@@ -37,7 +37,7 @@ layer Memory(move files: Vec<(salt.SourceUri, str)>): salt.Outside {
 | `collection(uri)` | the URIs in a collection; `salt.SourceUri.NOWHERE` is the default one |
 | `message(text)` | nothing: it shows a line to the user, from `xsl:message`, `fn:trace` or a warning. `attempt` has those of `xsl:message` after the run |
 | `env(name)`, `env_names()` | environment variables |
-| `now()` | nanoseconds since 1970, for `fn:transform`; without it, 0 |
+| `now()` | the time, in nanoseconds since 1970: `std.sys.Clock.wall().ns`. Without it, `current-dateTime()` says 1970 |
 
 ### Texts and places
 
@@ -93,68 +93,51 @@ let sum = prices.call_function(salt.Name.of("total", "urn:example:prices"), ("9.
 
 `books.attempt(BOOKS)` never fails: it gives a `result`, which is the text or the error, and the `messages` of `xsl:message` until then.
 
-For a result as a value, get a world for one run:
-
-```
-let w = mine.to_world()
-let html = w.transform(BOOKS)?
-```
-
-`transform` is short for these:
-
-```
-let doc = w.load_doc(BOOKS)?                                  // or parse_doc(text)
-let result = w.run_sheet(context: doc)?                       // a value: a document, or a map, or what it is
-let html = w.write_result(result)?
-```
-
 [Mistakes](#mistakes-before-it-runs) in texts can be found while your program is built.
 
-* **A `World` is one run.** It holds everything and frees it together. `transform` and its like take it with them, so that Blood refuses to use it again, and a second
-  `run_sheet` is an error.
-* **Settings for compiling**, such as static parameters, packages and those below, are told to a world without a stylesheet: `let w = salt.World.new()`, then `w.param(..)` and
-  so on, and `w.stylesheet(SHEET)?` makes the `Stylesheet`.
-* **`salt.Run`** says how to start, and all of it is optional. Its fields can be given by name, to `transform` and `run_sheet`, as in `transform(SHEET, BOOKS, mode: CSV)`: `template`, `mode`, `select`,
-  `function` with `args`, `passed` for the initial template, `context`, and `base_out`, the URI that results are relative to. `raw` gives the items without a
-  document around them.
-* **Values in a world:** `w.val(x)` makes one of what Blood has, by the same rules, and `w.param_val(name, value)` sets a parameter to one.
-* **Files:** `transform_to(sheet, source, out)` stores the result and those of `xsl:result-document` with `Outside.store`, and says where they are. After a
-  `run_sheet` of your own, `w.store_results()` does that for the latter.
 * **Names** of modes, templates and functions are a `salt.Name`: `Name.of("csv")`, `Name.of("total", uri)` with a namespace, and `Name.parse(text)?` for one from
   outside, which can be `Q{uri}local`. `Name.UNNAMED` is the mode without a name.
-* **`w.write_result` gives text.** For a file you want bytes, in the encoding that the stylesheet asked for: `w.write_bytes(result, w.main_props())`.
-* **Packages** for `xsl:use-package`: `w.add_package(uri)`, before compiling.
+* **Without a document** it starts with `xsl:initial-template`: `books.transform()?`. Another template is `template: salt.Name.of("start")`.
+* **Files:** `transform_to` writes with `Outside.store`, in the encoding that the stylesheet asks for, and says where everything is.
 
-Set these on the `World` before anything is read:
+### XPath without a stylesheet
 
-| Field | At first | Meaning |
+A `salt.XPath` is a document and questions about it. Each says which type the answer is to have:
+
+```
+let books = salt.XPath.load(BOOKS)?                           // or parse(text), or none() without a document
+let total = books.number("sum(//price)")?
+for book in books.each("//book")? { titles.push(books.text("title", book)?) }
+```
+
+| Question | Answer |
+| --- | --- |
+| `text` | the first thing found, as text; empty when there is none |
+| `number` | the same as an `f64`; NaN when it is none |
+| `integer` | an `Option<i64>`, for expressions that give an integer |
+| `holds` | is it true, or is there something? |
+| `each` | everything that is found, one by one, to ask further questions about |
+| `json` | JSON, for `std.json.decode` |
+| `show` | any value as text, for people |
+
+A second argument is what to start from, as `book` above; without it, that is the document. What `each` gives means nothing to another `XPath`.
+
+Values of your own are variables, by the same rules as parameters: `books.variable("max", 9.0f64)`, and then `//book[price < $max]`. The prefixes `fn`, `xs`, `math`, `map`, `array` and
+`err` are there, and `books.prefix("my", uri)` adds one. An expression is compiled once, however often it is asked.
+
+### How things are loaded
+
+`load`, `parse` and `none` take these by name, as in `salt.Stylesheet.load(SHEET, packages: [PACKAGE], xinclude: true)`:
+
+| Name | At first | Meaning |
 | --- | --- | --- |
+| `packages` | none | where the packages for `xsl:use-package` are |
+| `statics` | none | static parameters, as texts: `[("debug", "true")]` |
 | `external` | `true` | read external entities and DTDs |
 | `xinclude` | `false` | expand `xi:include` |
 | `assertions` | `true` | check `xsl:assert` |
-| `now`, `tz` | 1970, UTC | what `current-dateTime()` says, the first set with `w.set_now(std.sys.Clock.wall().ns)`, and the implicit time zone in minutes. Set `tz` before `set_now` |
+| `tz` | 0 | the implicit time zone, in minutes |
 | `language` | `en` | what `default-language()` says |
-
-### An XPath expression
-
-```
-let w = salt.World.new()
-let doc = w.load_doc(uri)?
-for price in w.each(w.xpath("//price", doc)?)? { total += w.to_number(price)? }
-```
-
-The second argument is what the expression starts from, and can be left out. The prefixes `fn`, `xs`, `math`, `map`, `array` and `err` are declared. Values of your
-own go in as arguments: let the expression be a `function($a) { .. }`, and call it with `w.call`. The answer is a `Val`, any number of items, and
-[EXAMPLES.md](EXAMPLES.md#the-words) has a table of how each type goes into Blood and back.
-
-For other prefixes, and to run an expression more than once, there are the parts:
-
-```
-let c = w.xpath_context()
-w.bind(mut c, "my", "urn:mine")
-let e = w.compile(mut c, "count(//my:book)")?
-let n = w.run_xpath(c, e, doc)?
-```
 
 ### Errors
 
@@ -182,13 +165,13 @@ sequences, and the steps of a regular expression. There is no limit on time or o
 ### The stack
 
 Deep recursion in a stylesheet is deep recursion in the engine. It counts how deep it is, and stops with `XPDY0130` before the
-stack is full. For that it has to know how big the stack is: `World.new()` takes it to be 8 MB, the usual size, which is enough for
+stack is full. For that it has to know how big the stack is. It takes it to be 8 MB, the usual size, which is enough for
 about 200 calls of a function in one another. For more, run it on a thread with a bigger stack and say so:
 
 ```blood
 let t = std.sys.Thread.spawn(job, std.sys.Thread.Options { stack_bytes: .Some(1024 * 1024 * 1024) }, { move job => run(job) })
 
-let html = books.on_stack(1024 * 1024 * 1024).transform(BOOKS)?       // in `run`; for XPath, `w.on_stack(..)`
+let html = books.on_stack(1024 * 1024 * 1024).transform(BOOKS)?       // in `run`; `XPath` has it too
 ```
 
 That is address space, not memory: it is only used when it is needed. The command line program does this, and gets to about 25,000
@@ -231,10 +214,10 @@ optimizing, give a smaller number than the stack really has.
 | `xsl_body` | instructions become operations |
 | `xsl_pattern` | match patterns |
 | `xsl_run`, `xsl_loops`, `xsl_number`, `xsl_dyn` | running them |
-| `stylesheet` | one that is compiled, for many runs |
+| `stylesheet`, `xpath_api`, `setup` | `Stylesheet` and `XPath`, which programs use, and how they are loaded |
 | `xsl_api` | compiling and running a stylesheet, and `fn:transform` |
 | `checked` | texts that the Blood compiler checks |
-| `embed` | shortcuts for programs: texts instead of files, values into and out of XPath |
+| `embed` | what those two are made of: texts instead of files, values in and out |
 | **Writing** | |
 | `serialize` | all output methods, indented as Saxon does it |
 

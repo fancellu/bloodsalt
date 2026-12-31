@@ -9,24 +9,28 @@ namespace salt
 pub struct Stylesheet { priv ready: World }
 
 /// Reads and compiles a stylesheet.
-pub fn Stylesheet.load(uri: SourceUri) -> Stylesheet needs { Outside } fails { Err } { World.new().stylesheet(uri)? }
+pub fn Stylesheet.load(uri: SourceUri, how: Setup = Setup {}) -> Stylesheet needs { Outside } fails { Err } { World.with(how)?.stylesheet(uri)? }
 
 /// The same for one in a text. `uri` is what `xsl:import` and the like start from.
-pub fn Stylesheet.parse(text: str, uri: SourceUri = SourceUri.NOWHERE) -> Stylesheet needs { Outside } fails { Err } {
-    let w = World.new()
+pub fn Stylesheet.parse(text: str, uri: SourceUri = SourceUri.NOWHERE, how: Setup = Setup {}) -> Stylesheet needs { Outside } fails { Err } {
+    let w = World.with(how)?
     w.compile_text(text, uri)?
     Stylesheet { ready: w }
 }
 
-/// The same with what a world has been told before: static parameters, packages, the size of the stack. All runs have that too.
-pub fn World.stylesheet(move w: World, uri: SourceUri) -> Stylesheet needs { Outside } fails { Err } {
+/// The same with what a world has been told before.
+fn World.stylesheet(move w: World, uri: SourceUri) -> Stylesheet needs { Outside } fails { Err } {
     let w = w
     w.compile_sheet(uri)?
     Stylesheet { ready: w }
 }
 
-/// A world for one run, with the stylesheet in it, for a look at the result as a value.
-pub fn Stylesheet.to_world(s: Stylesheet) -> World { s.ready.clone() }
+/// A world for one run, with the stylesheet in it. The time is that of the run.
+fn Stylesheet.to_world(s: Stylesheet) -> World needs { Outside } {
+    let w = s.ready.clone()
+    w.set_clock()
+    w
+}
 
 /// Sets a parameter, for all runs from here on: `books.param("title", "Old & red").transform(BOOKS)?`. A text becomes what the stylesheet declares, be it a
 /// string, a number or a date. Anything else goes by the rules of [[Value]]. The name can be `Q{uri}local`, for one in a namespace. This takes the stylesheet
@@ -45,10 +49,16 @@ pub fn Stylesheet.on_stack(move s: Stylesheet, bytes: u64) -> Stylesheet {
 }
 
 /// Applies it to a document. Without one it starts with `xsl:initial-template`. The rest of [[Run]] can be given by name.
-pub fn Stylesheet.transform(s: Stylesheet, source: SourceUri = SourceUri.NOWHERE, run: Run = Run {}) -> str needs { Outside } fails { Err } { s.to_world().transform(source, run)? }
+pub fn Stylesheet.transform(s: Stylesheet, source: SourceUri = SourceUri.NOWHERE, run: Run = Run {}) -> str needs { Outside } fails { Err } { s.attempt(source, run).result? }
 
 /// The same for a document in a text.
-pub fn Stylesheet.transform_text(s: Stylesheet, source: str, run: Run = Run {}) -> str needs { Outside } fails { Err } { s.to_world().transform_text(source, run)? }
+pub fn Stylesheet.transform_text(s: Stylesheet, source: str, run: Run = Run {}) -> str needs { Outside } fails { Err } {
+    let w = s.to_world()
+    let run = run.clone()
+    run.context = w.parse_doc(source)?
+    let v = w.run_sheet(run)?
+    w.write_result(v)?
+}
 
 /// The same when you want to know what it said on the way, whether it went well or not.
 pub fn Stylesheet.attempt(s: Stylesheet, source: SourceUri = SourceUri.NOWHERE, run: Run = Run {}) -> Attempt needs { Outside } {
@@ -65,7 +75,20 @@ pub struct Attempt { pub result: Result<str, Err>, pub messages: Vec<str> }
 
 /// Applies it to a document and stores the results: that of the stylesheet itself at `out`, and those of `xsl:result-document` next to it.
 /// `Outside.store` does the writing. The answer is where everything is.
-pub fn Stylesheet.transform_to(s: Stylesheet, source: SourceUri, out: DestinationUri, run: Run = Run {}) -> Vec<DestinationUri> needs { Outside } fails { Err } { s.to_world().transform_to(source, out, run)? }
+pub fn Stylesheet.transform_to(s: Stylesheet, source: SourceUri, out: DestinationUri, run: Run = Run {}) -> Vec<DestinationUri> needs { Outside } fails { Err } {
+    let w = s.to_world()
+    let run = run.clone()
+    run.base_out = out.clone()
+    let v = w.run_on(source, run)?
+    let list: Vec<DestinationUri> = []
+    // A stylesheet that writes all of it with xsl:result-document has nothing else to say.
+    if w.pr.results.len() == 0 || !w.is_blank(v) {
+        Outside.store(out, w.write_bytes(v, w.main_props())?)?
+        list.push(out.clone())
+    }
+    list.append_move(w.store_results()?)
+    list
+}
 
 /// Calls a public function: `prices.call_function(TOTAL, ("9.95", 3i64, "NL"))?.to_text()?`. The arguments go by the same rules as parameters: a text becomes what
 /// the function declares.

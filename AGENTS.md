@@ -104,8 +104,8 @@ every file.
 * `unparsed-text-2002` and `2003` read pages from w3.org. Without a network they show up as `LOST`.
 
 * **What an example needs often belongs in the library.** When two examples do the same three lines, `salt/embed.blood` lacks a function. An
-  example that is longer than a page is a sign too. Names from inside the engine (`Xc`, `Comp`) have no place in one. There is one way in, `Stylesheet`, and a `World` is only for
-  what goes in or comes out: do not add a second way to do the same.
+  example that is longer than a page is a sign too. Names from inside the engine (`Xc`, `Comp`) have no place in one. There are two ways in, `Stylesheet` and `XPath`, and `World` is
+  inside: do not add another way to do the same.
 * **An example needs tests with numbers worked out elsewhere.** `docs/EXAMPLES.md` shows whatever comes out, also when it is wrong.
 * **Examples find what tests do not.** The first ones showed that indented JSON, doubles in JSON, and `($found, error())[1]` were not as
   with Saxon, while all 30,000 W3C tests passed. Write what people would write, and compare.

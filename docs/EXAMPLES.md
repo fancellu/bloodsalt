@@ -58,39 +58,37 @@ stylesheets and print the same.
 | --- | --- |
 | `Processor`, `XsltCompiler` | nothing: `Stylesheet.load` does it |
 | `XsltExecutable` | `Stylesheet` |
-| `load30()`, `Xslt30Transformer` | `to_world()`, `World` |
-| `XdmItem`, `XdmValue` | `Val`, for both |
-| `applyTemplates`, `callTemplate` | `transform`, `transform_text`, `transform_to`, or `run_sheet` for the value |
+| `load30()`, `Xslt30Transformer` | nothing: each `transform` is a run of its own |
+| `XPathCompiler`, `XPathSelector` | `XPath` |
+| `declareVariable`, `setVariable` | `variable` |
+| `applyTemplates`, `callTemplate` | `transform`, `transform_text`, `transform_to` |
 | `callFunction` | `call_function` |
 | `QName`, `setInitialMode` | `Name`, `mode:` |
 | `setStylesheetParameters` | `param` |
-| `Serializer` | `write_result`; `main_props` and `write` for bytes |
+| `Serializer` | `transform`, or `transform_to` for files |
 | `ResourceResolver`, `UnparsedTextURIResolver` | `Outside.fetch` |
 | `setResultDocumentHandler` | `Outside.store` |
-| `setErrorList`, `setMessageHandler` | `salt.mistakes` or `w.reported`, `attempt` or `Outside.message` |
+| `setErrorList`, `setMessageHandler` | `salt.mistakes`, `attempt` or `Outside.message` |
 
 ## The words
 
 * **`Stylesheet`** is where to begin: `salt.Stylesheet.load(SHEET)?` reads and compiles one, `parse(text)` does it with a text. It is for as many runs as you like: `param`
   sets a parameter, `transform` gives the result, `transform_to` writes it, and `call_function` calls a function in it.
-* **`World`** holds everything of one run. You only need one for XPath without a stylesheet: `salt.World.new()`. What you get
-  from it means nothing in another one, and as it runs once, the compiler refuses to transform with it twice.
+* **`XPath`** is a document and questions about it, without a stylesheet: `salt.XPath.load(BOOKS)?`, and then `text`, `number`, `each` and so on, by the type of the answer.
 * **`SourceUri`** is where something is to be read, and **`DestinationUri`** where a result is to be written: `salt.SourceUri.of("app:/books.xsl")`, best as a
   constant, as the compiler then checks it. A text with XML in it is a `str`. None of the three can be taken for another, so a mistake does not compile.
   `salt.read_text(uri)?` gives the text at a source.
 * **`Name`** is what a mode, a template or a function is called: `salt.Name.of("csv")`, or with a namespace `salt.Name.of("total", "urn:example:prices")`.
-* **`Val`** is a value of XPath: any number of items, also none. Results are one, when you do not want text. Parameters are plain Blood values: a text, a
-  number, a `Vec`, or a struct with `@derive(salt.Value)`.
 
-| In XPath | Blood makes it with | Blood reads it with |
-| --- | --- | --- |
-| a text, a number, a truth value | `w.val("text")`, `w.val(n)` for an `i64` or `f64`, `w.val(true)` | `w.to_text(v)?`, `w.to_number(v)?`, `w.to_integer(v)` |
-| a decimal or a date | `w.untyped("9.95")`, where the stylesheet declares one | `w.to_text(v)?`, which is exact |
-| a document | `w.load_doc(uri)?`, `w.parse_doc(text)?` | `w.to_text(v)?` for the text in it |
-| a map | `w.map_of([("key", v)])` | `w.xpath("?key", v)?` |
-| an array | `w.array_of([v, v])` | `w.each(w.xpath("?*", v)?)?` |
-| a sequence | `w.seq_of([v, v])`, `salt.Val {}` for an empty one | `w.each(v)?` |
-| whatever it is | | `w.show(v)?`, for people |
+Parameters, arguments and variables are plain Blood values, by the rules of JSON:
+
+| Blood | In the stylesheet |
+| --- | --- |
+| a `str` | what is declared for a parameter: a string, a number, a date. Elsewhere a string |
+| `i64`, `u32` and so on, `f64`, `bool` | an integer, a double, a boolean |
+| a `Vec` | an array |
+| a struct with `@derive(salt.Value)` | a map with its fields |
+| `.None` | nothing |
 
 ## hello: a text in, a text out
 
@@ -184,33 +182,39 @@ Package {
 
 ## xpath: values instead of text
 
-`w.xpath(expression, on)` gives a `Val`. `on` is what the expression starts from, and can be left out. Here a list of structs is made of a document:
+An `XPath` has a document, and answers questions with the type that you ask for. `each` finds things, and further questions can start from them:
 
 <!-- code examples/xpath.blood: fn read_books -->
 ```blood
-/// The books as structs: one expression finds them, the others start from each.
-fn read_books(mut w: salt.World, doc: salt.Val) -> Vec<Book> needs { salt.Outside } fails { salt.Err } {
+/// The books as structs: one question finds them, the others start from each.
+fn read_books(mut books: salt.XPath) -> Vec<Book> needs { salt.Outside } fails { salt.Err } {
     let list: Vec<Book> = []
-    for book in w.each(w.xpath("//book", doc)?)? {
-        let title = w.xpath("title", book)?
-        let year = w.xpath("xs:integer(year)", book)?
-        let price = w.xpath("price", book)?
+    for b in books.each("//book")? {
         // What is not there is an empty text, no integer, and as a number NaN.
-        list.push(Book { title: w.to_text(title)?, year: w.to_integer(year) ?? 0, price: w.to_number(price)? })
+        list.push(Book { title: books.text("title", b)?, year: books.integer("xs:integer(year)", b)? ?? 0, price: books.number("price", b)? })
     }
     list
 }
 ```
 
-Values of your own go in as arguments:
+A value of your own is a variable:
 
-<!-- code examples/xpath.blood: fn cheaper -->
+<!-- code examples/xpath.blood: fn run -->
 ```blood
-/// The titles of the books that cost less. The price goes in as the argument of a function. Never put values into the text of an
-/// expression: they could change it.
-fn cheaper(mut w: salt.World, doc: salt.Val, max: f64) -> salt.Val needs { salt.Outside } fails { salt.Err } {
-    let f = w.xpath("function($$doc, $$max) { $$doc//book[price < $$max]/string(title) }")?
-    w.call(f, [doc, w.val(max)])?
+fn run() -> str needs { std.sys.Fs, std.sys.Stdio } fails { salt.Err } {
+    provide { examples.Folder("examples") } {
+        let books = salt.XPath.load(BOOKS)?
+        let out = "sum: ${books.text("sum(1 to 10)")?}\n"
+        for b in read_books(mut books)? { out.push("${b.year}  ${b.title}\n") }
+        out.push("all together: ${books.number("sum(//price)")?}\n")
+
+        // A value of your own is a variable. Never put it into the text, where it could change the question.
+        books.variable("max", 9.0f64)
+        // `show` writes whatever it is.
+        out.push("cheap: ${books.show("//book[price < $$max]/string(title)")?}\n")
+        out.push("genres: ${books.show("array { distinct-values(//@genre) }")?}\n")
+        out
+    }
 }
 ```
 

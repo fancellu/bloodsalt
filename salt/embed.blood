@@ -3,40 +3,6 @@ namespace salt
 // Shortcuts for programs that use the library: texts instead of files, and values that go into and come out of XPath.
 
 // ---- One run ---------------------------------------------------------------------------------------------------------
-//
-// For a world that [[Stylesheet.to_world]] gives. It runs once, so these take it with them, and the compiler refuses to use it again.
-
-/// Applies the stylesheet to a document: see [[Stylesheet.transform]].
-pub fn World.transform(move w: World, source: SourceUri = SourceUri.NOWHERE, run: Run = Run {}) -> str needs { Outside } fails { Err } {
-    let w = w
-    let v = w.run_on(source, run)?
-    w.write_result(v)?
-}
-
-/// The same for a document in a text.
-pub fn World.transform_text(move w: World, source: str, run: Run = Run {}) -> str needs { Outside } fails { Err } {
-    let w = w
-    let run = run.clone()
-    run.context = w.parse_doc(source)?
-    let v = w.run_sheet(run)?
-    w.write_result(v)?
-}
-
-/// The same, but it stores the results: see [[Stylesheet.transform_to]].
-pub fn World.transform_to(move w: World, source: SourceUri, out: DestinationUri, run: Run = Run {}) -> Vec<DestinationUri> needs { Outside } fails { Err } {
-    let w = w
-    let run = run.clone()
-    run.base_out = out.clone()
-    let v = w.run_on(source, run)?
-    let list: Vec<DestinationUri> = []
-    // A stylesheet that writes all of it with xsl:result-document has nothing else to say.
-    if w.pr.results.len() == 0 || !w.is_blank(v) {
-        Outside.store(out, w.write_bytes(v, w.main_props())?)?
-        list.push(out.clone())
-    }
-    list.append_move(w.store_results()?)
-    list
-}
 
 /// Runs the compiled stylesheet on a document, if there is one.
 fn World.run_on(mut w: World, source: SourceUri, run: Run) -> Val needs { Outside } fails { Err } {
@@ -164,12 +130,14 @@ pub fn World.bind(mut w: World, mut c: Comp, prefix: str, uri: str) {
 }
 
 /// The value of an expression that `compile` made with `c`. The first item of `on` is the context item: `.`.
-pub fn World.run_xpath(mut w: World, c: Comp, e: u32, on: Val = Val {}) -> Val needs { Outside } fails { Err } {
+pub fn World.run_xpath(mut w: World, c: Comp, e: u32, on: Val = Val {}) -> Val needs { Outside } fails { Err } { w.run_slots(e, c.frames[0].slots, on)? }
+
+fn World.run_slots(mut w: World, e: u32, slots: u32, on: Val) -> Val needs { Outside } fails { Err } {
     let m = w.save()
     let old = w.cx
     w.cx = match w.first(on) { .Some(it) => Focus { it, has: true }, .None => Focus {} }
     let b = w.st.len()
-    let r = try { w.run_expr(e, c.frames[0].slots)? }
+    let r = try { w.run_expr(e, slots)? }
     // After an error everything is put back, so that the next expression can run.
     if r is .Err(q) { w.restore(m) }
     w.cx = old

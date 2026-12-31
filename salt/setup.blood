@@ -1,0 +1,39 @@
+namespace salt
+
+/// What can be said when something is loaded, by name: `Stylesheet.load(SHEET, packages: [PACKAGE], xinclude: true)`.
+pub struct Setup {
+    /// Packages that `xsl:use-package` can find, by the name and version that they say they have.
+    pub packages: Vec<SourceUri> = []
+    /// Static parameters, as texts.
+    pub statics: Vec<(str, str)> = []
+    /// Check `xsl:assert`.
+    pub assertions: bool = true
+    /// Expand `xi:include` in documents.
+    pub xinclude: bool = false
+    /// Read external entities and DTDs of documents.
+    pub external: bool = true
+    /// The implicit time zone, in minutes.
+    pub tz: i16 = 0
+    /// What `default-language()` says.
+    pub language: str = "en"
+}
+
+/// A world that is set up like that.
+fn World.with(how: Setup) -> World needs { Outside } fails { Err } {
+    let w = World.new()
+    w.assertions = how.assertions
+    w.xinclude = how.xinclude
+    w.external = how.external
+    w.tz = how.tz
+    w.language = how.language.clone()
+    w.set_clock()
+    for s in how.statics { w.param(s.0, s.1) }
+    for p in how.packages { w.add_package(p)? }
+    w
+}
+
+/// Sets the time to that of [[Outside]], if it has one.
+fn World.set_clock(mut w: World) needs { Outside } {
+    let ns = Outside.now()
+    w.set_now(std.num.max(ns, 0))
+}

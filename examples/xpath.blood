@@ -5,66 +5,47 @@ const BOOKS: salt.SourceUri = salt.SourceUri.of("app:/data/books.xml")
 
 struct Book { title: str, year: i64, price: f64 }
 
-/// The books as structs: one expression finds them, the others start from each.
-fn read_books(mut w: salt.World, doc: salt.Val) -> Vec<Book> needs { salt.Outside } fails { salt.Err } {
+/// The books as structs: one question finds them, the others start from each.
+fn read_books(mut books: salt.XPath) -> Vec<Book> needs { salt.Outside } fails { salt.Err } {
     let list: Vec<Book> = []
-    for book in w.each(w.xpath("//book", doc)?)? {
-        let title = w.xpath("title", book)?
-        let year = w.xpath("xs:integer(year)", book)?
-        let price = w.xpath("price", book)?
+    for b in books.each("//book")? {
         // What is not there is an empty text, no integer, and as a number NaN.
-        list.push(Book { title: w.to_text(title)?, year: w.to_integer(year) ?? 0, price: w.to_number(price)? })
+        list.push(Book { title: books.text("title", b)?, year: books.integer("xs:integer(year)", b)? ?? 0, price: books.number("price", b)? })
     }
     list
 }
 
-/// The titles of the books that cost less. The price goes in as the argument of a function. Never put values into the text of an
-/// expression: they could change it.
-fn cheaper(mut w: salt.World, doc: salt.Val, max: f64) -> salt.Val needs { salt.Outside } fails { salt.Err } {
-    let f = w.xpath("function($$doc, $$max) { $$doc//book[price < $$max]/string(title) }")?
-    w.call(f, [doc, w.val(max)])?
-}
-
 fn run() -> str needs { std.sys.Fs, std.sys.Stdio } fails { salt.Err } {
     provide { examples.Folder("examples") } {
-        let w = salt.World.new()
-        let out = "sum: ${w.to_text(w.xpath("sum(1 to 10)")?)?}\n"
+        let books = salt.XPath.load(BOOKS)?
+        let out = "sum: ${books.text("sum(1 to 10)")?}\n"
+        for b in read_books(mut books)? { out.push("${b.year}  ${b.title}\n") }
+        out.push("all together: ${books.number("sum(//price)")?}\n")
 
-        let doc = w.load_doc(BOOKS)?
-        let total: f64 = 0.0
-        for b in read_books(mut w, doc)? {
-            out.push("${b.year}  ${b.title}\n")
-            total += b.price
-        }
-        out.push("all together: $total\n")
-
-        // `show` writes any value, whatever it is.
-        out.push("cheap: ${w.show(cheaper(mut w, doc, 9.0)?)?}\n")
-        out.push("genres: ${w.show(w.xpath("array { distinct-values(//@genre) }", doc)?)?}\n")
+        // A value of your own is a variable. Never put it into the text, where it could change the question.
+        books.variable("max", 9.0f64)
+        // `show` writes whatever it is.
+        out.push("cheap: ${books.show("//book[price < $$max]/string(title)")?}\n")
+        out.push("genres: ${books.show("array { distinct-values(//@genre) }")?}\n")
         out
     }
 }
 
 pub fn main() -> u8 fails { std.sys.IoError } { provide { std.sys.Host } { examples.show(try run())? } }
 
-test "values come out as they should" {
+test "answers come out as they should" {
     provide { salt.Outside.Nothing } {
-        let w = salt.World.new()
-        let sum = w.xpath("sum(1 to 10)")?
-        assert w.to_number(sum)? == 55.0
-        assert w.to_text(sum)? == "55"
-        // Nothing is no number, and an empty text.
-        let none = w.xpath("()")?
-        assert w.to_number(none)?.is_nan()
-        assert w.to_text(none)? == ""
+        let x = salt.XPath.none()?
+        assert x.number("sum(1 to 10)")? == 55.0
+        assert x.text("sum(1 to 10)")? == "55"
+        assert x.number("()")?.is_nan() && x.text("()")? == ""
     }
 }
 
 test "books become structs" {
     provide { salt.Outside.Nothing } {
-        let w = salt.World.new()
-        let doc = w.parse_doc("<books><book><title>A &amp; B</title><year>1897</year><price>9.5</price></book><book><title>C</title><price>1</price></book></books>")?
-        let books = read_books(mut w, doc)?
+        let x = salt.XPath.parse("<books><book><title>A &amp; B</title><year>1897</year><price>9.5</price></book><book><title>C</title><price>1</price></book></books>")?
+        let books = read_books(mut x)?
         assert books.len() == 2
         assert books[0].title == "A & B" && books[0].year == 1897 && books[0].price == 9.5
         // One without a year.
@@ -72,11 +53,10 @@ test "books become structs" {
     }
 }
 
-test "a value cannot change the expression" {
+test "a value cannot change the question" {
     provide { salt.Outside.Nothing } {
-        let w = salt.World.new()
-        let same = w.xpath("function($$a) { $$a = 'x' }")?
-        let r = w.call(same, [w.val("y' or 'x' = 'x")])?
-        assert w.first(r) is .Some(.Bool(false))
+        let x = salt.XPath.none()?
+        x.variable("a", "y' or 'x' = 'x")
+        assert !x.holds("$$a = 'x'")?
     }
 }
