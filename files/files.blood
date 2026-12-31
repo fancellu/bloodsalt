@@ -30,6 +30,8 @@ pub fn from_uri<T: salt.Location>(at: T) -> Option<str> {
     let uri = at.text()
     if !std.text.ascii_lower_str(uri).starts_with("file:/") { return .None }
     let rest: str = salt.own(uri[5..])
+    // `file://localhost/a` is the same as `file:///a`.
+    if std.text.ascii_lower_str(rest).starts_with("//localhost/") { rest = salt.own(rest[11..]) }
     if rest.starts_with("///") { rest = salt.own(rest[2..]) } else if rest.starts_with("//") { return .None }
     if (try rest.find("?")).ok() is .Some(i) { rest = salt.own(rest[..i]) }
     if (try rest.find("#")).ok() is .Some(i) { rest = salt.own(rest[..i]) }

@@ -2,11 +2,13 @@ namespace salt
 
 /// What can be said when something is loaded, by name: `Stylesheet.load(SHEET, packages: [PACKAGE], xinclude: true)`.
 pub struct Setup {
-    /// Packages that `xsl:use-package` can find, by the name and version that they say they have.
+    /// How much of the stack may be used, in bytes, for compiling and running. See SALT.md.
+    pub stack: u64 = 0
+    /// For stylesheets: packages that `xsl:use-package` can find, by the name and version that they say they have.
     pub packages: Vec<SourceUri> = []
-    /// Static parameters, as texts.
+    /// For stylesheets: static parameters, as texts.
     pub statics: Vec<(str, str)> = []
-    /// Check `xsl:assert`.
+    /// For stylesheets: check `xsl:assert`.
     pub assertions: bool = true
     /// Expand `xi:include` in documents.
     pub xinclude: bool = false
@@ -21,6 +23,7 @@ pub struct Setup {
 /// A world that is set up like that.
 fn World.with(how: Setup) -> World needs { Outside } fails { Err } {
     let w = World.new()
+    if how.stack > 0 { w.on_stack(how.stack) }
     w.assertions = how.assertions
     w.xinclude = how.xinclude
     w.external = how.external

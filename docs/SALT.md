@@ -91,7 +91,7 @@ Public functions of a stylesheet can be called. The arguments are a tuple, `(x,)
 let sum = prices.call_function(salt.Name.of("total", "urn:example:prices"), ("9.95", 3i64, "NL"))?.to_text()?
 ```
 
-`books.attempt(BOOKS)` never fails: it gives a `result`, which is the text or the error, and the `messages` of `xsl:message` until then.
+`transform_to` stores nothing when one of its results cannot be written as it should. `books.attempt(BOOKS)` never fails: it gives a `result`, which is the text or the error, and the `messages` of `xsl:message` until then.
 
 [Mistakes](#mistakes-before-it-runs) in texts can be found while your program is built.
 
@@ -120,10 +120,12 @@ for book in books.each("//book")? { titles.push(books.text("title", book)?) }
 | `json` | JSON, for `std.json.decode` |
 | `show` | any value as text, for people |
 
-A second argument is what to start from, as `book` above; without it, that is the document. What `each` gives means nothing to another `XPath`.
+A second argument is what to start from, as `book` above; without it, that is the document. What `each` finds belongs to this `XPath`, and another one refuses it. Relative URIs in
+questions start from the document, and `current-dateTime()` is the time of the question.
 
 Values of your own are variables, by the same rules as parameters: `books.variable("max", 9.0f64)`, and then `//book[price < $max]`. The prefixes `fn`, `xs`, `math`, `map`, `array` and
-`err` are there, and `books.prefix("my", uri)` adds one. An expression is compiled once, however often it is asked.
+`err` are there, and `books.prefix("my", uri)` adds one. An expression is compiled once, however often it is asked. Answers take no room once you have them, but what an expression makes on the way (maps, trees, long
+texts) stays until the `XPath` goes. For a loop without end, take a new one now and then.
 
 ### How things are loaded
 
@@ -131,13 +133,14 @@ Values of your own are variables, by the same rules as parameters: `books.variab
 
 | Name | At first | Meaning |
 | --- | --- | --- |
-| `packages` | none | where the packages for `xsl:use-package` are |
-| `statics` | none | static parameters, as texts: `[("debug", "true")]` |
+| `stack` | 4 MB | how much of the stack may be used, in bytes: see [below](#the-stack) |
 | `external` | `true` | read external entities and DTDs |
 | `xinclude` | `false` | expand `xi:include` |
-| `assertions` | `true` | check `xsl:assert` |
 | `tz` | 0 | the implicit time zone, in minutes |
 | `language` | `en` | what `default-language()` says |
+| `packages` | none | only for stylesheets: where the packages for `xsl:use-package` are |
+| `statics` | none | only for stylesheets: static parameters, as texts, `[("debug", "true")]` |
+| `assertions` | `true` | only for stylesheets: check `xsl:assert` |
 
 ### Errors
 
@@ -165,18 +168,17 @@ sequences, and the steps of a regular expression. There is no limit on time or o
 ### The stack
 
 Deep recursion in a stylesheet is deep recursion in the engine. It counts how deep it is, and stops with `XPDY0130` before the
-stack is full. For that it has to know how big the stack is. It takes it to be 8 MB, the usual size, which is enough for
-about 200 calls of a function in one another. For more, run it on a thread with a bigger stack and say so:
+stack is full. For that it has to know how big the stack is. The usual size is 8 MB, and it uses 4 MB of that, because a program that is not optimized, as `blood run` and `blood test` make it, takes
+about twice as much as it counts. That is enough for about 100 calls of a function in one another. For more, run it on a thread with a bigger stack and say so when you load:
 
 ```blood
 let t = std.sys.Thread.spawn(job, std.sys.Thread.Options { stack_bytes: .Some(1024 * 1024 * 1024) }, { move job => run(job) })
 
-let html = books.on_stack(1024 * 1024 * 1024).transform(BOOKS)?       // in `run`; `XPath` has it too
+let books = salt.Stylesheet.load(SHEET, stack: 1024 * 1024 * 1024)?       // in `run`. `XPath.load` takes it too
 ```
 
 That is address space, not memory: it is only used when it is needed. The command line program does this, and gets to about 25,000
-calls. `main` in [cli/main.blood](../cli/main.blood) shows how. With less than that, and in programs that are built without
-optimizing, give a smaller number than the stack really has.
+calls. Without optimizing, say half of what there is, or less.
 
 ## Where things are
 

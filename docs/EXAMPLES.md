@@ -93,7 +93,7 @@ Parameters, arguments and variables are plain Blood values, by the rules of JSON
 | a `str` | what is declared for a parameter: a string, a number, a date. Elsewhere a string |
 | `i64`, `u32` and so on, `f64`, `bool` | an integer, a double, a boolean |
 | a `Vec` | an array: `as="array(*)"`. For texts and numbers `as="xs:string*"` and so on will do as well |
-| a struct with `@derive(salt.Value)` | a map with its fields |
+| a struct with `@derive(salt.Value)`, a `Map<str, T>` | a map |
 | `.Some(x)`, `.None` | the same as `x`, and nothing |
 
 [SALT.md](SALT.md#a-transformation) has the whole list of what they can do.
@@ -1033,14 +1033,14 @@ public static void main(String[] args) throws SaxonApiException {
 
 ## deep: room for recursion
 
-The engine counts how deep a stylesheet is in itself, and stops before the stack is full. For more, give it a bigger stack:
+The engine counts how deep a stylesheet is in itself, and stops before the stack is full. For more, give it a bigger stack, and say so when you load the stylesheet:
 
 <!-- code examples/deep.blood: fn sum -->
 ```blood
 /// Runs it with what the engine may use of the stack.
 fn sum(n: i64, stack: u64) -> str {
     provide { salt.Outside.Nothing } {
-        let result = try { salt.Stylesheet.parse(Texts {}.sum)?.on_stack(stack).param("n", n).transform()? }
+        let result = try { salt.Stylesheet.parse(Texts {}.sum, salt.SourceUri.NONE, stack: stack)?.param("n", n).transform()? }
         match result { .Ok(s) => s, .Err(e) => e.show() }
     }
 }
@@ -1049,7 +1049,7 @@ fn sum(n: i64, stack: u64) -> str {
 <!-- code examples/deep.blood: fn run -->
 ```blood
 fn run() -> str needs { std.sys.Threads } {
-    let out = "5,000 calls on the usual stack: ${sum(5000, 3 * MB)}\n"
+    let out = "5,000 calls on the usual stack: ${sum(5000, 4 * MB)}\n"
     // It says 256 MB of the 1 GB that there is, because a program that is not optimized takes more than the engine counts. With --release it can say all of it.
     // It is address space, and costs nothing until it is used.
     let options = std.sys.Thread.Options { stack_bytes: .Some(1024 * MB) }

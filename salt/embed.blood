@@ -11,13 +11,12 @@ fn World.run_on(mut w: World, source: SourceUri, run: Run) -> Val needs { Outsid
     w.run_sheet(run)?
 }
 
-/// Stores what `xsl:result-document` wrote. The answer is where it is.
-pub fn World.store_results(mut w: World) -> Vec<DestinationUri> needs { Outside } fails { Err } {
-    let list: Vec<DestinationUri> = []
-    for i in 0..w.pr.results.len() {
-        let uri = DestinationUri { text: w.pr.results[i].uri.clone() }
-        Outside.store(uri, w.write_bytes(w.pr.results[i].val, w.pr.results[i].props.clone())?)?
-        list.push(uri)
+/// What `xsl:result-document` wrote, and where it goes. All of it is ready before anything is stored, so that an error in one leaves no others behind.
+pub fn World.result_files(mut w: World) -> Vec<(DestinationUri, Vec<u8>)> fails { Err } {
+    let list: Vec<(DestinationUri, Vec<u8>)> = []
+    for r in w.pr.results.clone() {
+        let uri = DestinationUri.parse(r.uri) catch { _ => { fail err("XTDE1460", "cannot write to ${show_short(r.uri)}: that is not an absolute URI") } }
+        list.push((uri, w.write_bytes(r.val, r.props)?))
     }
     list
 }
@@ -33,7 +32,8 @@ pub fn World.param<T: Value>(mut w: World, name: str, x: T) { w.param_val(name, 
 
 /// The same with a value of this world.
 pub fn World.param_val(mut w: World, name: str, v: Val) {
-    let n = w.number_of(Name.read(name))
+    let q = Name.read(name)
+    let n = w.name_in(q.ns, q.local)
     w.params.insert(n, v)
 }
 
@@ -90,11 +90,21 @@ pub fn World.to_number(mut w: World, v: Val) -> f64 fails { Err } {
 }
 
 /// The first item as an integer, when it is one that an `i64` can hold.
-pub fn World.to_integer(mut w: World, v: Val) -> Option<i64> {
+pub fn World.to_integer(mut w: World, v: Val) -> Option<i64> fails { Err } {
     let x = w.first(v) ?? { return .None }
-    if x is .Int { v: n, .. } { return .Some(n) }
-    // The text of a node, or a number without a fraction.
-    (try std.num.parse_i64(trim_ws(w.string_fn(x) ?? { return .None }))).ok()
+    w.integer_of(x)?
+}
+
+/// A number without a fraction, or the text of one.
+fn World.integer_of(mut w: World, x: Item) -> Option<i64> fails { Err } {
+    match x {
+        .Int { v, .. } => .Some(v),
+        .Dbl(_) | .Flt(_) => {
+            let d = w.to_dbl(x)
+            if d == d.trunc() && d.abs() < 9.2e18 { .Some(d.to_i64()) } else { .None }
+        },
+        _ => (try std.num.parse_i64(trim_ws(w.string_fn(x)?))).ok(),
+    }
 }
 
 // ---- The parts ------------------------------------------------------------------------------------------------------
@@ -138,17 +148,25 @@ pub fn World.bind(mut w: World, mut c: Comp, prefix: str, uri: str) {
 pub fn World.run_xpath(mut w: World, c: Comp, e: u32, on: Val = Val {}) -> Val needs { Outside } fails { Err } { w.run_slots(e, c.frames[0].slots, on)? }
 
 fn World.run_slots(mut w: World, e: u32, slots: u32, on: Val) -> Val needs { Outside } fails { Err } {
+    let b = w.st.len()
+    w.push_slots(e, slots, on)?
+    w.keep(b)
+}
+
+/// The same, and leaves it on the stack.
+fn World.push_slots(mut w: World, e: u32, slots: u32, on: Val) needs { Outside } fails { Err } {
     let m = w.save()
     let old = w.cx
     w.cx = match w.first(on) { .Some(it) => Focus { it, has: true }, .None => Focus {} }
-    let b = w.st.len()
     let r = try { w.run_expr(e, slots)? }
     // After an error everything is put back, so that the next expression can run.
     if r is .Err(q) { w.restore(m) }
     w.cx = old
     r?
-    w.keep(b)
 }
+
+/// Is this value one of those in the heap?
+fn World.is_kept(w: World, v: Val) -> bool { v.at >= HEAP && (v.at - HEAP).to_u64() + v.n.to_u64() <= w.heap.len() }
 
 /// Calls a function that an expression gave: `w.xpath("function($$a) { .. }")`. This is how values of a program get into an
 /// expression. Putting them into its text would let them change what it does.
@@ -197,8 +215,8 @@ pub fn World.set_now(mut w: World, ns: i64) {
 
 /// What is wrong with a stylesheet, a line for each mistake, or nothing at all. For tests: `assert salt.mistakes(SHEET) == ""`.
 /// `uri` is what `xsl:import` starts from. See [[Xslt]] for having the compiler do it.
-pub fn mistakes(text: str, uri: SourceUri = SourceUri.NONE) -> str needs { Outside } {
-    let w = World.new()
+pub fn mistakes(text: str, uri: SourceUri = SourceUri.NONE, how: Setup = Setup {}) -> str needs { Outside } {
+    let w = World.with(how) catch { e => { return "${e.show()}\n" } }
     let r = try { w.compile_text(text, uri)? }
     let .Err(first) = r else { return "" }
     // What is not even XML, or no stylesheet, is not in that list.

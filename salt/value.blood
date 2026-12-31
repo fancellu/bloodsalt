@@ -3,7 +3,7 @@ namespace salt
 // Blood values that a stylesheet can have, as parameters or as arguments.
 
 /// What can become a value of XPath, by the rules of JSON: a `str` becomes a string, integers and `f64` numbers, a `Vec` an array, `.None` an empty sequence, and
-/// a struct a map with its fields:
+/// a struct or a `Map` a map:
 ///
 ///     @derive(salt.Value)
 ///     struct Order { id: i64, customer: str, books: Vec<str> }
@@ -21,15 +21,28 @@ impl Value for str {
 }
 impl Value for i64 { fn val(v: i64, mut w: World) -> Val { w.keep_one(int(v)) } }
 impl Value for i32 { fn val(v: i32, mut w: World) -> Val { w.keep_one(int(v.to_i64())) } }
+impl Value for i8 { fn val(v: i8, mut w: World) -> Val { w.keep_one(int(v.to_i64())) } }
+impl Value for i16 { fn val(v: i16, mut w: World) -> Val { w.keep_one(int(v.to_i64())) } }
 impl Value for u8 { fn val(v: u8, mut w: World) -> Val { w.keep_one(int(v.to_i64())) } }
 impl Value for u16 { fn val(v: u16, mut w: World) -> Val { w.keep_one(int(v.to_i64())) } }
 impl Value for u32 { fn val(v: u32, mut w: World) -> Val { w.keep_one(int(v.to_i64())) } }
 /// Integers of XPath have no limit, so the big ones fit too.
 impl Value for u64 { fn val(v: u64, mut w: World) -> Val { w.keep_one(w.cast(w.str("$v"), .Int, 0) ?? int(0)) } }
 impl Value for f64 { fn val(v: f64, mut w: World) -> Val { w.keep_one(.Dbl(v)) } }
+impl Value for f32 { fn val(v: f32, mut w: World) -> Val { w.keep_one(.Flt(v)) } }
 impl Value for bool { fn val(v: bool, mut w: World) -> Val { w.keep_one(.Bool(v)) } }
 impl<T: Value> Value for Vec<T> { fn val(v: Vec<T>, mut w: World) -> Val { w.array_of([T.val(x, mut w) for x in v]) } }
-impl<T: Value> Value for Option<T> { fn val(v: Option<T>, mut w: World) -> Val { match v { .Some(x) => T.val(x, mut w), .None => Val {} } } }
+impl<T: Value> Value for Option<T> {
+    fn val(v: Option<T>, mut w: World) -> Val { match v { .Some(x) => T.val(x, mut w), .None => Val {} } }
+    fn given(v: Option<T>, mut w: World) -> Val { match v { .Some(x) => T.given(x, mut w), .None => Val {} } }
+}
+impl<T: Value> Value for Map<str, T> {
+    fn val(v: Map<str, T>, mut w: World) -> Val {
+        let list: Vec<(str, Val)> = []
+        for k in v.keys_view() { if v.get_view(k) is .Some(x) { list.push((k.clone(), T.val(x, mut w))) } }
+        w.map_of(list)
+    }
+}
 
 /// The arguments of a function: a tuple with up to six, `(x,)` for one and `()` for none.
 pub trait Arguments { fn vals(v: Self, mut w: World) -> Vec<Val> }

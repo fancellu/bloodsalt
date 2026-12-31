@@ -24,8 +24,8 @@ pub fn SourceUri.of(text: str) -> SourceUri {
 
 pub fn SourceUri.parse(text: str) -> SourceUri fails { Err } { SourceUri { text: absolute(text)? } }
 
-/// What a relative reference means from here: `SourceUri.of("app:/a/b.xml").join("c.xml")` is `app:/a/c.xml`.
-pub fn SourceUri.join(u: SourceUri, rel: str) -> SourceUri { SourceUri { text: resolve_uri(u.text, rel) } }
+/// What a relative reference means from here. An error when that is no place, as from `NONE`: `SourceUri.of("app:/a/b.xml").join("c.xml")` is `app:/a/c.xml`.
+pub fn SourceUri.join(u: SourceUri, rel: str) -> SourceUri fails { Err } { SourceUri.parse(resolve_uri(u.text, rel))? }
 
 impl Location for SourceUri { fn text(u: SourceUri) -> str { u.text.clone() } }
 impl std.Show for SourceUri { fn show(x: SourceUri, mut s: str) { s.push(x.text) } }
@@ -48,8 +48,8 @@ pub fn DestinationUri.of(text: str) -> DestinationUri {
 
 pub fn DestinationUri.parse(text: str) -> DestinationUri fails { Err } { DestinationUri { text: absolute(text)? } }
 
-/// What a relative reference means from here: as `href` in `xsl:result-document`.
-pub fn DestinationUri.join(u: DestinationUri, rel: str) -> DestinationUri { DestinationUri { text: resolve_uri(u.text, rel) } }
+/// What a relative reference means from here. An error when that is no place, as from `NONE`: as `href` in `xsl:result-document`.
+pub fn DestinationUri.join(u: DestinationUri, rel: str) -> DestinationUri fails { Err } { DestinationUri.parse(resolve_uri(u.text, rel))? }
 
 impl Location for DestinationUri { fn text(u: DestinationUri) -> str { u.text.clone() } }
 impl std.Show for DestinationUri { fn show(x: DestinationUri, mut s: str) { s.push(x.text) } }

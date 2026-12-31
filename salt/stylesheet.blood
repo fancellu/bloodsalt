@@ -41,15 +41,11 @@ pub fn Stylesheet.param<T: Value>(s: Stylesheet, name: str, x: T) -> Stylesheet 
     s
 }
 
-/// How much of the stack a run may use, in bytes: more for deep recursion. It has to be there, so this goes with a thread of that size. See [[World.on_stack]].
-pub fn Stylesheet.on_stack(s: Stylesheet, bytes: u64) -> Stylesheet {
-    let s = s.clone()
-    s.ready.on_stack(bytes)
-    s
-}
-
 /// Applies it to a document. Without one it starts with `xsl:initial-template`. The rest of [[Run]] can be given by name.
-pub fn Stylesheet.transform(s: Stylesheet, source: SourceUri = SourceUri.NONE, run: Run = Run {}) -> str needs { Outside } fails { Err } { s.attempt(source, run).result? }
+pub fn Stylesheet.transform(s: Stylesheet, source: SourceUri = SourceUri.NONE, run: Run = Run {}) -> str needs { Outside } fails { Err } {
+    let w = s.to_world()
+    w.text_from(source, run)?
+}
 
 /// The same for a document in a text.
 pub fn Stylesheet.transform_text(s: Stylesheet, source: str, run: Run = Run {}) -> str needs { Outside } fails { Err } {
@@ -63,10 +59,7 @@ pub fn Stylesheet.transform_text(s: Stylesheet, source: str, run: Run = Run {}) 
 /// The same when you want to know what it said on the way, whether it went well or not.
 pub fn Stylesheet.attempt(s: Stylesheet, source: SourceUri = SourceUri.NONE, run: Run = Run {}) -> Attempt needs { Outside } {
     let w = s.to_world()
-    let result = try {
-        let v = w.run_on(source, run)?
-        w.write_result(v)?
-    }
+    let result = try { w.text_from(source, run)? }
     Attempt { result, messages: w.messages() }
 }
 
@@ -80,14 +73,17 @@ pub fn Stylesheet.transform_to(s: Stylesheet, source: SourceUri, out: Destinatio
     let run = run.clone()
     run.base_out = out.clone()
     let v = w.run_on(source, run)?
-    let list: Vec<DestinationUri> = []
+    let list: Vec<(DestinationUri, Vec<u8>)> = []
     // A stylesheet that writes all of it with xsl:result-document has nothing else to say.
-    if w.pr.results.len() == 0 || !w.is_blank(v) {
-        Outside.store(out, w.write_bytes(v, w.main_props())?)?
-        list.push(out.clone())
-    }
-    list.append_move(w.store_results()?)
-    list
+    if w.pr.results.len() == 0 || !w.is_blank(v) { list.push((out.clone(), w.write_bytes(v, w.main_props())?)) }
+    list.append_move(w.result_files()?)
+    for f in list { Outside.store(f.0, f.1)? }
+    [f.0.clone() for f in list]
+}
+
+fn World.text_from(mut w: World, source: SourceUri, run: Run) -> str needs { Outside } fails { Err } {
+    let v = w.run_on(source, run)?
+    w.write_result(v)?
 }
 
 /// Calls a public function: `prices.call_function(TOTAL, ("9.95", 3i64, "NL"))?.to_text()?`. The arguments go by the same rules as parameters: a text becomes what
@@ -114,13 +110,19 @@ pub fn Answer.to_number(move a: Answer) -> f64 fails { Err } {
 }
 
 /// The first item as an integer, when it is one that an `i64` can hold.
-pub fn Answer.to_integer(move a: Answer) -> Option<i64> {
+pub fn Answer.to_integer(move a: Answer) -> Option<i64> fails { Err } {
     let a = a
-    a.w.to_integer(a.v)
+    a.w.to_integer(a.v)?
 }
 
 /// A map, an array or a single value, written as JSON: for `std.json.decode`.
 pub fn Answer.to_json(move a: Answer) -> str fails { Err } {
     let a = a
     a.w.write(a.v, OutProps { method: "json" })?
+}
+
+/// All of it, whatever it is, for people.
+pub fn Answer.show(move a: Answer) -> str fails { Err } {
+    let a = a
+    a.w.show(a.v)?
 }

@@ -14,8 +14,9 @@ const MAX_STEPS: u64 = 2_147_483_647
 /// we know of takes about half of it. `tools/torture` tries them all.
 const STEP_BYTES: u64 = 7_000
 
-/// Says how big the stack is that this runs on, which decides how deep things may nest. Without this it is taken to be 8 MB,
-/// the usual size: enough for about 200 calls in one another. The programs here run on a thread with 1 GB.
+/// Says how big the stack is that this runs on, which decides how deep things may nest. Without this it is taken to be 4 MB: half
+/// of the usual size, as a program that is not optimized takes about twice as much as is counted here. That is enough for about 100 calls in one another.
+/// The programs here run on a thread with 1 GB.
 pub fn World.on_stack(mut w: World, bytes: u64) { w.max_depth = std.num.min((bytes - bytes / 8) / STEP_BYTES, 1_000_000).to_u32() }
 
 /// One step deeper. Everything that can nest without end counts here, and takes 1 from `depth` when it is done. An error
@@ -716,7 +717,10 @@ pub fn World.string_fn(mut w: World, x: Item) -> str fails { Err } {
 /// `fn:number` of one item.
 pub fn World.number_fn(mut w: World, x: Item) -> f64 fails { Err } {
     let base = w.st.len()
-    w.push_atoms(x)?
+    if (try w.push_atoms(x)) is .Err(e) {
+        w.st.truncate(base)
+        fail e.clone()
+    }
     if w.st.len() != base + 1 {
         w.st.truncate(base)
         return std.f64.NAN

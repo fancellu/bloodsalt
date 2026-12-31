@@ -109,6 +109,8 @@ every file.
 * **An example needs tests with numbers worked out elsewhere.** `docs/EXAMPLES.md` shows whatever comes out, also when it is wrong.
 * **Try big things that others wrote, through the library and not only the command line.** DocBook did not load with the default stack, because operators in all patterns were counted
   together. All tests passed, as the programs run on 1 GB.
+* **`XPath` lives on after an error, a run does not.** What works for a program that ends (leaving the stack, `depth` or the heap as they are when something fails) breaks the next question.
+  Everything that `XPath` calls has to put back what it found, and answers that are not kept take no room: see the tests of `XPath`.
 * **Examples find what tests do not.** The first ones showed that indented JSON, doubles in JSON, and `($found, error())[1]` were not as
   with Saxon, while all 30,000 W3C tests passed. Write what people would write, and compare.
 * **`(a, b)[1]`, `head`, `exists` and `empty`** stop as soon as they know (`World.eval_nth`). `for`, `!`, `=` and `some` still work out all of

@@ -540,7 +540,7 @@ fn World.read_module(mut w: World, mut x: Xc, n: u32, mut lv: Level, uri: str, h
     for i in n..w.nodes[n].end {
         while ends.len() > 0 && ends[ends.len() - 1] <= i { ends.truncate(ends.len() - 1) }
         if w.nodes[i].kind is .Elem { ends.push(w.nodes[i].end) }
-        if ends.len() > std.num.min(MAX_NESTED, w.max_depth.to_u64() / 10) { fail w.at_node("XTSE0010", n, "the elements of the stylesheet are nested too deeply") }
+        if ends.len() > std.num.min(MAX_NESTED, w.max_depth.to_u64() / 5) { fail w.at_node("XTSE0010", n, "the elements of the stylesheet are nested too deeply") }
     }
     if !w.in_xsl(n) {
         // A literal result element as a stylesheet: one template for the document node.

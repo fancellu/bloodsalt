@@ -115,8 +115,9 @@ pub fn World.run_sheet(mut w: World, r: Run = Run {}) -> Val needs { Outside } f
         if !w.item_is(w.gcx.it, w.stys[t].it) { fail err("XTTE0590", "the global context item must be ${w.show_sty(t)}, not ${w.show_kind(w.gcx.it)}") }
     }
     for i in 0..w.pr.pkgs.len() { if i.to_u32() != p && w.pr.pkgs[i].gci_use == "required" { fail err("XTTE0590", "the package ${w.pr.pkgs[i].name} needs a global context item, but only the package at the top has one") } }
-    let given: Vec<(u32, Val)> = [(k, w.params.get_cloned(k) ?? Val {}) for k in w.params.keys_view()]
-    for q in r.params { given.push((w.number_of(q.name), q.val)) }
+    // The first one counts, and what is said for this run comes before what the stylesheet had already.
+    let given: Vec<(u32, Val)> = [(w.number_of(q.name), q.val) for q in r.params]
+    for k in w.params.keys_view() { given.push((k, w.params.get_cloned(k) ?? Val {})) }
     for q in given {
         let c = w.pr.pkgs[p].comps.get_cloned(CKey { kind: .Variable, name: q.0 }) ?? continue
         if !w.globals[c.at].param { continue }
@@ -277,6 +278,9 @@ pub fn World.write_bytes(mut w: World, v: Val, how: OutProps) -> Vec<u8> fails {
 
 /// Serializes a value.
 pub fn World.write(mut w: World, v: Val, p: OutProps) -> str fails { Err } {
+    // An error may leave anything behind, and there may be another question.
+    let m = w.save()
+    errdefer w.restore(m)
     let b = w.st.len()
     w.load(v)
     let s = w.serialize(b, p)?

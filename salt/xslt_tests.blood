@@ -887,8 +887,8 @@ test "values go in and come out" {
         let n: i64 = 5
         let m = w.map_of([("a", w.val(n)), ("b", w.seq_of([w.val("x"), w.val(true)])), ("c", w.array_of([w.untyped("1.50"), Val {}]))])
         assert w.show(m)? == "map{\"a\":5,\"b\":(\"x\",true()),\"c\":[\"1.50\",()]}"
-        assert w.to_integer(w.xpath("?a", m)?) == .Some(5)
-        assert w.to_integer(w.xpath("?b", m)?) is .None
+        assert w.to_integer(w.xpath("?a", m)?)? == .Some(5)
+        assert w.to_integer(w.xpath("?b", m)?)? is .None
         assert w.each(w.xpath("?b", m)?)?.len() == 2
         assert w.to_number(w.xpath("?c?1", m)?)? == 1.5
         assert w.to_text(Val {})? == "" && w.to_number(Val {})?.is_nan()
@@ -950,12 +950,12 @@ test "results are stored" {
 test "URIs" {
     let u = SourceUri.of("app:/a/b.xml")
     assert u.text() == "app:/a/b.xml" && "$u" == "app:/a/b.xml"
-    assert u.join("../c.xml?x=1") == SourceUri.of("app:/c.xml?x=1") && u.join("http://x/y") == SourceUri.of("http://x/y")
+    assert u.join("../c.xml?x=1")? == SourceUri.of("app:/c.xml?x=1") && u.join("http://x/y")? == SourceUri.of("http://x/y")
     // A path is not one, with a drive or without.
     for s in ["", "b.xml", "/a/b.xml", "C:/a/b.xml", "C:\\a\\b.xml", "<a/>"] { assert (try SourceUri.parse(s)) is .Err(Err { code: "FODC0005", .. }) }
     assert SourceUri.parse("file:///C:/a.xml")? != u
-    assert SourceUri.NONE.text().is_empty()
-    assert DestinationUri.of("mem:/out/a.html").join("b/c.html").text() == "mem:/out/b/c.html"
+    assert SourceUri.NONE.text().is_empty() && (try SourceUri.NONE.join("r.xml")).is_err() && (try u.join("C:/x")).is_err()
+    assert DestinationUri.of("mem:/out/a.html").join("b/c.html")?.text() == "mem:/out/b/c.html"
     assert (try DestinationUri.parse("C:/a.html")) is .Err(Err { code: "FODC0005", .. })
 }
 
@@ -1047,7 +1047,7 @@ test "calling functions" {
     provide { Outside.Nothing } {
         let s = Stylesheet.parse(sheet.replace(" select=\"()\"/>", "/>"))?
         assert s.call_function(Name.of("none", "urn:f"), ())?.to_text()? == ""
-        assert s.call_function(Name.of("next", "urn:f"), ("2026-12-31",))?.to_integer() == .Some(1)
+        assert s.call_function(Name.of("next", "urn:f"), ("2026-12-31",))?.to_integer()? == .Some(1)
         let two: i64 = 2
         let json = s.call_function(Name.of("pair", "urn:f"), (Piece { name: "a", price: .None }, two))?.to_json()?
         assert json == "{\"name\":\"A\",\"price\":3}"
@@ -1095,4 +1095,72 @@ test "many patterns are no long one" {
     let body: str = ""
     for i in 0..400 { body.push("<xsl:template match=\"a$i|b$i|c$i\"/>") }
     assert one("$body<xsl:template match=\"/\"><x/></xsl:template>", "<a/>") == "<x/>"
+}
+
+test "an XPath stays good, and knows what is its own" {
+    provide { Outside.Nothing } {
+        let a = XPath.parse("<a><x/><y/><z/></a>")?
+        let b = XPath.parse("<b/>")?
+        let all = a.each("//*")?
+        assert a.text("name(.)", all[3])? == "z" && (try b.text("name(.)", all[3])).is_err() && (try b.each("*", all[0])).is_err()
+        // An error in writing or converting leaves nothing behind.
+        let (depth, top) = (a.w.depth, a.w.st.len())
+        for _ in 0..30 {
+            assert (try a.json("[xs:double('NaN')]")).is_err() && (try a.json("1, 2")).is_err() && (try a.show("fold-left(1 to 600, 1, function($$a, $$i) { [$$a] })")).is_err()
+            assert (try a.number("array { 1, map {} }")).is_err() && (try a.text("map {}")).is_err() && (try a.integer("map {}")).is_err() && (try a.holds("1, 2")).is_err()
+            assert (try a.text("error()")).is_err()
+        }
+        assert a.w.depth == depth && a.w.st.len() == top
+        // Answers that are not kept take no room.
+        let heap = a.w.heap.len()
+        for _ in 0..50 { assert a.text("name((//*)[1])")? == "a" && a.integer("count(//*)")? == .Some(4) && a.holds("//x")? }
+        assert a.w.heap.len() == heap
+        assert a.integer("1e6")? == .Some(1000000) && a.integer("1.5")? is .None && a.integer("2.0")? == .Some(2) && a.integer("' 7 '")? == .Some(7) && a.integer("1e300")? is .None
+    }
+}
+
+test "questions have the place of the document, and a time of their own" {
+    provide { Files([("mem:/d/a.xml", "<a/>"), ("mem:/d/b.xml", "<b>there</b>")]) } {
+        let x = XPath.load(SourceUri.of("mem:/d/a.xml"))?
+        assert x.text("static-base-uri()")? == "mem:/d/a.xml" && x.text("doc('b.xml')")? == "there"
+        let y = XPath.parse("<a/>", SourceUri.of("mem:/d/none.xml"))?
+        assert y.text("doc('b.xml')")? == "there"
+    }
+}
+
+test "optional texts and maps as parameters" {
+    let sheet = "$HEAD<xsl:output method=\"text\"/><xsl:param name=\"d\" as=\"xs:date?\"/><xsl:param name=\"m\" select=\"()\"/><xsl:template name=\"xsl:initial-template\"><xsl:value-of select=\"$$d, $$m?k\"/></xsl:template></xsl:stylesheet>"
+    provide { Outside.Nothing } {
+        let s = Stylesheet.parse(sheet)?
+        let some: Option<str> = .Some("2026-12-31")
+        let none: Option<str> = .None
+        assert s.param("d", some).transform()? == "2026-12-31" && s.param("d", none).transform()? == ""
+        let m: Map<str, i16> = Map.new()
+        m.insert("k", 3)
+        assert s.param("m", m).transform()? == "3"
+        // Names that are none do no harm, and do not get in each other's way.
+        assert s.param("", "x").param("#unnamed", "y").param("a b", "z").transform()? == ""
+    }
+}
+
+test "nothing is stored when one result is wrong" {
+    let bad = "<a/><xsl:result-document href=\"b.xml\"><b/></xsl:result-document><xsl:result-document href=\"c.json\" method=\"json\"><xsl:sequence select=\"xs:double('NaN')\"/></xsl:result-document>"
+    assert stored(bad) == "SERE0020"
+    // The layer refuses this one, but it is not even asked, as the other one cannot be written.
+    assert stored("<a/><xsl:result-document href=\"no/x.xml\"><b/></xsl:result-document><xsl:result-document href=\"c.json\" method=\"json\"><xsl:sequence select=\"xs:double('NaN')\"/></xsl:result-document>") == "SERE0020"
+    assert stored("<a/><xsl:result-document href=\"C:/x.xml\"><b/></xsl:result-document>") == "XTDE1460"
+}
+
+test "more stack from the beginning" {
+    // Too much for the usual limit, in one expression and in elements.
+    let deep: str = "1"
+    for _ in 0..200 { deep = "($deep)" }
+    provide { Outside.Nothing } {
+        let x = XPath.none()?
+        assert (try x.text(deep)) is .Err(Err { code: "XPDY0130", .. })
+        // Only the limit is tested: there is no more stack here, so this must not go on.
+        let how = Setup { stack: 1_000_000 }
+        let y = XPath.none(how)?
+        assert (try y.text("((((((((((((((((((((((((((((((((((((((((1))))))))))))))))))))))))))))))))))))))))")).is_err()
+    }
 }

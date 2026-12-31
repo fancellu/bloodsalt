@@ -154,7 +154,7 @@ fn bind(mut w: salt.World, mut c: salt.Comp, name: str, v: salt.Val) {
 
 /// The URI that a catalog gives a file, or else that of the file.
 fn source_uri(cat: salt.World, n: u32, dir: str, f: str) -> salt.SourceUri {
-    match attr(cat, n, "uri") { .Some(u) => files.source("$dir/x").join(u), .None => files.source(std.path.join(dir, f)) }
+    match attr(cat, n, "uri") { .Some(u) => files.source("$dir/x").join(u) ?? salt.SourceUri.NONE, .None => files.source(std.path.join(dir, f)) }
 }
 
 /// Where a file of a catalog really is.
@@ -169,7 +169,7 @@ fn places_of(cat: salt.World, env: u32, dir: str) -> Places {
     for c in elems(cat, env, "collection") {
         let name = attr(cat, c, "uri") ?? ""
         // Without a name it is the default one.
-        let uri = if name.is_empty() { salt.SourceUri.NONE } else { files.source("$dir/x").join(name) }
+        let uri = if name.is_empty() { salt.SourceUri.NONE } else { files.source("$dir/x").join(name) ?? salt.SourceUri.NONE }
         p.known.push(uri.clone())
         for s in elems(cat, c, "source") {
             let f = attr(cat, s, "file") ?? continue
@@ -180,7 +180,7 @@ fn places_of(cat: salt.World, env: u32, dir: str) -> Places {
     }
     for n in list {
         let f = attr(cat, n, "file") ?? continue
-        if attr(cat, n, "uri") is .Some(u) { p.uris.push((files.source("$dir/x").join(u), place(dir, f))) }
+        if attr(cat, n, "uri") is .Some(u) { p.uris.push((files.source("$dir/x").join(u) ?? salt.SourceUri.NONE, place(dir, f))) }
     }
     p
 }

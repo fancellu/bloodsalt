@@ -66,7 +66,7 @@ bytes -> XML parser -> nodes -+
 * **Maps** are persistent treaps in an arena keyed by hash (O(log n) `map:put`), carrying insertion order. **Arrays** are
   flat ranges.
 * **Outside world**: a service, `salt.Outside`, with `fetch(uri)`, `message(text)`, `env(name)` and so on. The library has
-  `caps: []`. Result documents are returned, and the CLI writes them. The clock is a parameter of the run.
+  `caps: []`. It also has `store(uri, bytes)` for results, and `now()`, which is asked once for each run.
 * **Packages** (`xsl:use-package`): a use *with overrides* compiles its own instance of the used package, with the
   overrides bound in place, all the way down. Uses without overrides share one instance, so a diamond has one set of
   global variables. No run-time indirection is needed.

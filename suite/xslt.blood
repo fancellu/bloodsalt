@@ -133,7 +133,7 @@ fn perform(cat: salt.World, t: u32, env: u32, dir: str, set_uri: salt.SourceUri,
                             let q = text.byte(k + 5)
                             let e = k + 6
                             while e < text.len() && text.byte(e) != q { e += 1 }
-                            if main.text().is_empty() { main = u.join(salt.own(text[k + 6..e])) }
+                            if main.text().is_empty() { main = u.join(salt.own(text[k + 6..e]))? }
                         }
                     }
                     i = w.next_sibling(i)
@@ -152,7 +152,7 @@ fn perform(cat: salt.World, t: u32, env: u32, dir: str, set_uri: salt.SourceUri,
         let role = attr(cat, s, "role") ?? ""
         if role != "." || r.context.n > 0 { continue }
         let d = match attr(cat, s, "file") {
-            .Some(f) => w.load_doc(match attr(cat, s, "uri") { .Some(u) => set_uri.join(u), .None => files.source(std.path.join(dir, f)) })?,
+            .Some(f) => w.load_doc(match attr(cat, s, "uri") { .Some(u) => set_uri.join(u)?, .None => files.source(std.path.join(dir, f)) })?,
             .None => {
                 let body = elem(cat, s, "content")
                 if body == salt.NONE && attr(cat, s, "select") is .Some(_) {
@@ -188,12 +188,12 @@ fn perform(cat: salt.World, t: u32, env: u32, dir: str, set_uri: salt.SourceUri,
     }
     // What is selected from the source is only for the initial mode.
     if !r.template.is_none() && r.select is .Some(v) { r.context = v }
-    r.base_out = salt.DestinationUri.of(set_uri.join("results/output.xml").text())
+    r.base_out = salt.DestinationUri.of(set_uri.join("results/output.xml")?.text())
     let out = elem(cat, t, "output")
     if out == salt.NONE && env != salt.NONE { out = elem(cat, env, "output") }
     let text = out != salt.NONE && (attr(cat, out, "serialize") ?? "no") == "yes"
     if out != salt.NONE && (attr(cat, out, "tree") ?? "yes") == "no" { r.raw = true }
-    if out != salt.NONE && attr(cat, out, "file") is .Some(f) { r.base_out = salt.DestinationUri.of(set_uri.join(f).text()) }
+    if out != salt.NONE && attr(cat, out, "file") is .Some(f) { r.base_out = salt.DestinationUri.of(set_uri.join(f)?.text()) }
     let v = w.run_sheet(r)?
     if !r.raw && !text && !(v.n == 1 && w.val_at(v, 0) is .Node(n) && w.nodes[n].kind is .Doc) {
         // The catalog wants a tree, whatever the output method is.

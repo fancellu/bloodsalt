@@ -1,6 +1,6 @@
 Package {
     name: "files"
-    version: "0.9.0"
+    version: "0.10.0"
     src: "."
     deps: [Dep { name: "salt" }]
 }

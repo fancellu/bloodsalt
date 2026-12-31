@@ -111,6 +111,7 @@ fn read_options(args: Vec<str>) -> Options fails { salt.Err } {
             let k = equals_at(a) ?? { fail salt.err("", "I do not understand $a") }
             let c = a.byte(0)
             let how: u8 = if c == '?' || c == '+' || c == '!' { c } else { '=' }
+            if k == (if how == '=' { 0 } else { 1 }) { fail salt.err("", "the parameter $a has no name") }
             o.params.push((how, salt.own(a[(if how == '=' { 0 } else { 1 })..k]), salt.own(a[k + 1..])))
             continue
         }
@@ -155,6 +156,7 @@ test "parameters" {
 fn on_share(o: Options) -> bool needs { std.sys.FsSys } {
     for p in [o.xsl.clone(), o.source.clone(), o.out.clone(), o.baseout.clone()] { if !p.is_empty() && files.is_remote(source(p)) { return true } }
     for p in o.libs { if files.is_remote(source(p)) { return true } }
+    for p in o.params { if p.0 == '+' && files.is_remote(source(p.2)) { return true } }
     files.is_remote(source("x"))
 }
 
@@ -177,7 +179,7 @@ fn uri_of(path: str) -> str needs { std.sys.FsSys } {
     // Resolving takes out `.` and `..`. The path of a share would look like the name of a computer there.
     let u = files.source(full)
     let rest = salt.own(u.text()[7..])
-    if rest.starts_with("//") { u.text() } else { u.join(rest).text() }
+    if rest.starts_with("//") { u.text() } else { salt.resolve_uri(u.text(), rest) }
 }
 
 test "dots in paths" {
@@ -259,6 +261,8 @@ fn run(o: Options, stack: u64) needs { salt.Outside, std.sys.Fs, std.sys.FsSys, 
         // Before anything is compiled, as it may be static.
         w.param_val(p.1, v)
     }
+    // Documents that are parameters keep their whitespace. When the source is one of them, it is read again, and loses what the stylesheet strips.
+    w.loaded.clear()
     w.compile_sheet(main) catch {
         e => {
             // All that is wrong with the stylesheet, not only the first thing.
@@ -269,15 +273,16 @@ fn run(o: Options, stack: u64) needs { salt.Outside, std.sys.Fs, std.sys.FsSys, 
         },
     }
     if !o.source.is_empty() { r.context = read_source(mut w, o.source)? }
-    if o.template is .Some(t) { r.template = salt.Name.parse(t)? }
-    if o.mode is .Some(m) { r.mode = if m == "#unnamed" { salt.Name.UNNAMED } else { salt.Name.parse(m)? } }
+    if o.template is .Some(t) { r.template = salt.Name.parse(t) catch { e => { fail salt.err("XTDE0040", e.msg) } } }
+    if o.mode is .Some(m) { r.mode = if m == "#unnamed" { salt.Name.UNNAMED } else { salt.Name.parse(m) catch { e => { fail salt.err("XTDE0045", e.msg) } } } }
     r.base_out = destination(if !o.baseout.is_empty() { o.baseout } else if !o.out.is_empty() { o.out } else { "x" })
     let v = w.run_sheet(r)?
     let p = w.main_props()
     for q in o.params { if q.0 == '!' { w.set_param(mut p, q.1, q.2, 0, true, "SEPM0016")? } }
     let bytes = w.write_bytes(v, p)?
+    let others = w.result_files()?
     if o.out.is_empty() { print(bytes)? } else { salt.Outside.store(destination(o.out), bytes)? }
-    let _ = w.store_results()?
+    for f in others { salt.Outside.store(f.0, f.1)? }
 }
 
 fn print(bytes: [u8]) needs { std.sys.Stdio } fails { salt.Err } {

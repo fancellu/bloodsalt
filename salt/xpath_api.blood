@@ -12,29 +12,37 @@ pub struct XPath {
     priv w: World
     priv c: Comp
     priv doc: Val
+    /// Which one this is: see [[Found]].
+    priv id: u64
     /// Compiled expressions, and how many slots each needs.
     priv seen: Map<str, (u32, u32)>
 }
 
-/// With the document at a URI.
+/// Something that an `XPath` found, for further questions to the same one. Another refuses it.
+@derive(Copy)
+pub struct Found { priv val: Val = Val {}, priv of: u64 = 0 }
+
+/// With the document at a URI, which is also where relative URIs in questions start from.
 pub fn XPath.load(uri: SourceUri, how: Setup = Setup {}) -> XPath needs { Outside } fails { Err } {
-    let x = XPath.none(how)?
+    let x = XPath.at(uri, how)?
     x.doc = x.w.load_doc(uri)?
     x
 }
 
 /// With the document in a text. `uri` is what relative references in it start from.
 pub fn XPath.parse(text: str, uri: SourceUri = SourceUri.NONE, how: Setup = Setup {}) -> XPath needs { Outside } fails { Err } {
-    let x = XPath.none(how)?
+    let x = XPath.at(uri, how)?
     x.doc = x.w.parse_doc(text, uri)?
     x
 }
 
 /// Without a document.
-pub fn XPath.none(how: Setup = Setup {}) -> XPath needs { Outside } fails { Err } {
+pub fn XPath.none(how: Setup = Setup {}) -> XPath needs { Outside } fails { Err } { XPath.at(SourceUri.NONE, how)? }
+
+fn XPath.at(base: SourceUri, how: Setup) -> XPath needs { Outside } fails { Err } {
     let w = World.with(how)?
-    let c = w.xpath_context()
-    XPath { w, c, doc: Val {}, seen: Map.new() }
+    let c = w.xpath_context(base)
+    XPath { w, c, doc: Val {}, id: std.sync.next_unique_id(), seen: Map.new() }
 }
 
 /// Declares a prefix for all questions from here on. The empty one is for elements without a prefix.
@@ -47,7 +55,8 @@ pub fn XPath.prefix(mut x: XPath, prefix: str, uri: str) {
 /// becomes is what [[Value]] says.
 pub fn XPath.variable<T: Value>(mut x: XPath, name: str, value: T) {
     let v = T.val(value, mut x.w)
-    let n = x.w.number_of(Name.read(name))
+    let q = Name.read(name)
+    let n = x.w.name_in(q.ns, q.local)
     if x.c.globals.get_cloned(n) is .Some(g) {
         x.w.globals[g].val = v
         return
@@ -58,11 +67,9 @@ pub fn XPath.variable<T: Value>(mut x: XPath, name: str, value: T) {
     x.seen.clear()
 }
 
-/// How much of the stack may be used, in bytes: see [[Stylesheet.on_stack]].
-pub fn XPath.on_stack(mut x: XPath, bytes: u64) { x.w.on_stack(bytes) }
-
-/// The value of an expression, to start others from.
-pub fn XPath.value(mut x: XPath, text: str, on: Val = Val {}) -> Val needs { Outside } fails { Err } {
+/// Puts the answer on the stack, and says from where on it is there. The time is that of the question.
+fn XPath.ask(mut x: XPath, text: str, on: Found) -> u64 needs { Outside } fails { Err } {
+    if on.of != 0 && (on.of != x.id || on.val.n > 0 && !x.w.is_kept(on.val)) { fail err("", "what a question starts from was found by another XPath") }
     let (e, slots) = x.seen.get_cloned(text) ?? {
         // Compiling changes it, and may leave it anywhere after a mistake.
         let c = x.c.clone()
@@ -71,33 +78,65 @@ pub fn XPath.value(mut x: XPath, text: str, on: Val = Val {}) -> Val needs { Out
         x.seen.insert(text.clone(), made)
         made
     }
-    x.w.run_slots(e, slots, if on.n == 0 { x.doc } else { on })?
+    x.w.set_clock()
+    let b = x.w.st.len()
+    x.w.push_slots(e, slots, if on.of == 0 { x.doc } else { on.val })?
+    b
+}
+
+/// The first item of an answer, which leaves the stack.
+fn XPath.first(mut x: XPath, text: str, on: Found) -> Option<Item> needs { Outside } fails { Err } {
+    let b = x.ask(text, on)?
+    if x.w.st.len() == b { return .None }
+    let it = x.w.nth_from(b, 0)
+    x.w.st.truncate(b)
+    .Some(it)
 }
 
 /// Everything that an expression finds, one by one.
-pub fn XPath.each(mut x: XPath, text: str, on: Val = Val {}) -> Vec<Val> needs { Outside } fails { Err } { x.w.each(x.value(text, on)?)? }
+pub fn XPath.each(mut x: XPath, text: str, on: Found = Found {}) -> Vec<Found> needs { Outside } fails { Err } {
+    let b = x.ask(text, on)?
+    let m = x.w.save()
+    let r = try { x.w.expand(b)? }
+    if r is .Err(_) {
+        x.w.restore(m)
+        x.w.st.truncate(b)
+    }
+    r?
+    let v = x.w.keep(b)
+    [Found { val: Val { at: v.at + i, n: 1 }, of: x.id } for i in 0..v.n]
+}
 
 /// The first item as text, and an empty text when there is none.
-pub fn XPath.text(mut x: XPath, text: str, on: Val = Val {}) -> str needs { Outside } fails { Err } { x.w.to_text(x.value(text, on)?)? }
+pub fn XPath.text(mut x: XPath, text: str, on: Found = Found {}) -> str needs { Outside } fails { Err } { match x.first(text, on)? { .Some(it) => x.w.string_fn(it)?, .None => "" } }
 
 /// The first item as a number, and NaN when it is none.
-pub fn XPath.number(mut x: XPath, text: str, on: Val = Val {}) -> f64 needs { Outside } fails { Err } { x.w.to_number(x.value(text, on)?)? }
+pub fn XPath.number(mut x: XPath, text: str, on: Found = Found {}) -> f64 needs { Outside } fails { Err } { match x.first(text, on)? { .Some(it) => x.w.number_fn(it)?, .None => std.f64.NAN } }
 
 /// The first item as an integer, when it is one that an `i64` can hold.
-pub fn XPath.integer(mut x: XPath, text: str, on: Val = Val {}) -> Option<i64> needs { Outside } fails { Err } { x.w.to_integer(x.value(text, on)?) }
+pub fn XPath.integer(mut x: XPath, text: str, on: Found = Found {}) -> Option<i64> needs { Outside } fails { Err } { match x.first(text, on)? { .Some(it) => x.w.integer_of(it)?, .None => .None } }
 
 /// Is it true? By the rules of `boolean()`: something that is found is.
-pub fn XPath.holds(mut x: XPath, text: str, on: Val = Val {}) -> bool needs { Outside } fails { Err } {
-    let v = x.value(text, on)?
-    let b = x.w.st.len()
-    x.w.load(v)
+pub fn XPath.holds(mut x: XPath, text: str, on: Found = Found {}) -> bool needs { Outside } fails { Err } {
+    let b = x.ask(text, on)?
     let r = try { x.w.ebv(b)? }
     x.w.st.truncate(b)
     r?
 }
 
 /// As JSON, for `std.json.decode`: a map, an array, or a single value.
-pub fn XPath.json(mut x: XPath, text: str, on: Val = Val {}) -> str needs { Outside } fails { Err } { x.w.write(x.value(text, on)?, OutProps { method: "json" })? }
+pub fn XPath.json(mut x: XPath, text: str, on: Found = Found {}) -> str needs { Outside } fails { Err } { x.written(text, on, "json")? }
 
 /// Whatever it is, for people: maps with braces, texts with quotes, nodes as XML.
-pub fn XPath.show(mut x: XPath, text: str, on: Val = Val {}) -> str needs { Outside } fails { Err } { x.w.show(x.value(text, on)?)? }
+pub fn XPath.show(mut x: XPath, text: str, on: Found = Found {}) -> str needs { Outside } fails { Err } { x.written(text, on, "adaptive")? }
+
+fn XPath.written(mut x: XPath, text: str, on: Found, method: str) -> str needs { Outside } fails { Err } {
+    let m = x.w.save()
+    let r = try {
+        let b = x.ask(text, on)?
+        x.w.serialize(b, OutProps { method: method.clone() })?
+    }
+    // Also after an error, which may leave anything behind.
+    x.w.restore(m)
+    r?
+}
