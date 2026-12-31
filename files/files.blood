@@ -2,8 +2,14 @@ namespace files
 
 // Files and URIs, for the programs that give the engine its view of the world outside.
 
+/// The file with an absolute path, to read.
+pub fn source(path: str) -> salt.SourceUri { salt.SourceUri.of(uri_text(path)) }
+
+/// The file with an absolute path, to write.
+pub fn destination(path: str) -> salt.DestinationUri { salt.DestinationUri.of(uri_text(path)) }
+
 /// The `file:` URI of an absolute path.
-pub fn to_uri(path: str) -> salt.Uri {
+fn uri_text(path: str) -> str {
     let p = path.replace("\\", "/")
     let out: str = if p.starts_with("/") { "file://" } else { "file:///" }
     let b: [u8] = p
@@ -16,11 +22,11 @@ pub fn to_uri(path: str) -> salt.Uri {
             out.push(std.text.from_utf8_slice(x) ?? "")
         } else { out.push(p[i..i + 1]) }
     }
-    salt.Uri.of(out)
+    out
 }
 
 /// The path of a `file:` URI.
-pub fn from_uri(at: salt.Uri) -> Option<str> {
+pub fn from_uri<T: salt.Location>(at: T) -> Option<str> {
     let uri = at.text()
     if !std.text.ascii_lower_str(uri).starts_with("file:/") { return .None }
     let rest: str = salt.own(uri[5..])
@@ -35,23 +41,23 @@ pub fn from_uri(at: salt.Uri) -> Option<str> {
 }
 
 /// Is a `file:` URI on another computer? Windows connects to it, and says who the user is, as soon as such a file is opened.
-pub fn is_remote(uri: salt.Uri) -> bool {
+pub fn is_remote<T: salt.Location>(uri: T) -> bool {
     let .Some(path) = from_uri(uri) else { return false }
     let b: [u8] = path
     b.len() > 1 && (b[0] == '/' || b[0] == '\\') && (b[1] == '/' || b[1] == '\\')
 }
 
 test "files on other computers" {
-    assert is_remote(salt.Uri.of("file:////host/share/a.xml"))
-    assert is_remote(salt.Uri.of("file:///%2Fhost/share/a.xml"))
-    assert is_remote(salt.Uri.of("file:///%5Chost%5Cshare"))
-    assert !is_remote(salt.Uri.of("file:///C:/a.xml"))
-    assert !is_remote(salt.Uri.of("file:/a/b.xml"))
-    assert from_uri(salt.Uri.of("FILE:///C:/a%20b.xml")) == .Some("C:/a b.xml")
+    assert is_remote(salt.SourceUri.of("file:////host/share/a.xml"))
+    assert is_remote(salt.SourceUri.of("file:///%2Fhost/share/a.xml"))
+    assert is_remote(salt.SourceUri.of("file:///%5Chost%5Cshare"))
+    assert !is_remote(salt.SourceUri.of("file:///C:/a.xml"))
+    assert !is_remote(salt.SourceUri.of("file:/a/b.xml"))
+    assert from_uri(salt.SourceUri.of("FILE:///C:/a%20b.xml")) == .Some("C:/a b.xml")
 }
 
 /// The files in a directory whose names fit a pattern, as URIs: `dir?select=*.xml`.
-pub fn collection(at: salt.Uri) -> Vec<salt.Uri> needs { std.sys.Fs } fails { salt.Err } {
+pub fn collection(at: salt.SourceUri) -> Vec<salt.SourceUri> needs { std.sys.Fs } fails { salt.Err } {
     let uri = at.text()
     let .Some(path) = from_uri(at) else { fail salt.err("FODC0002", "there is no collection $uri") }
     let glob: str = "*"
@@ -61,18 +67,18 @@ pub fn collection(at: salt.Uri) -> Vec<salt.Uri> needs { std.sys.Fs } fails { sa
     let list = std.sys.Fs.list(path) catch { std.sys.IoError { .. } => { fail salt.err("FODC0002", "$path is not a directory") } }
     let names: Vec<str> = [e.name.clone() for e in list if !(e.kind is .Dir) && salt.glob_fits(e.name, glob)]
     names.sort()
-    [to_uri(std.path.join(path, n)) for n in names]
+    [source(std.path.join(path, n)) for n in names]
 }
 
 /// Writes a file, and makes the folders that are missing.
-pub fn write(uri: salt.Uri, bytes: Vec<u8>) needs { std.sys.Fs } fails { salt.Err } {
+pub fn write(uri: salt.DestinationUri, bytes: Vec<u8>) needs { std.sys.Fs } fails { salt.Err } {
     let .Some(path) = from_uri(uri) else { fail salt.err("XTDE1460", "cannot write to $uri: only files can be written") }
     if (try std.path.parent(path)).ok() is .Some(dir) && !dir.is_empty() { let _ = try std.sys.Fs.make_dir_all(dir) }
     std.sys.Fs.write(path, bytes) catch { std.sys.IoError { .. } => { fail salt.err("SENR0001", "cannot write $path") } }
 }
 
 /// What is in a file.
-pub fn read(uri: salt.Uri) -> Vec<u8> needs { std.sys.Fs } fails { salt.Err } {
+pub fn read(uri: salt.SourceUri) -> Vec<u8> needs { std.sys.Fs } fails { salt.Err } {
     let .Some(path) = from_uri(uri) else { fail salt.err("FODC0002", "cannot read $uri: only files can be read") }
     std.sys.Fs.read(path) catch { std.sys.IoError { .. } => { fail salt.err("FODC0002", "cannot read $path") } }
 }

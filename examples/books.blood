@@ -1,8 +1,8 @@
 /// Files instead of texts, and parameters: XML to HTML.
 namespace examples.books
 
-const SHEET: salt.Uri = salt.Uri.of("app:/sheets/books.xsl")
-const BOOKS: salt.Uri = salt.Uri.of("app:/data/books.xml")
+const SHEET: salt.SourceUri = salt.SourceUri.of("app:/sheets/books.xsl")
+const BOOKS: salt.SourceUri = salt.SourceUri.of("app:/data/books.xml")
 
 fn run() -> str needs { std.sys.Fs, std.sys.Stdio } fails { salt.Err } {
     provide { examples.Folder("examples") } {

@@ -1,7 +1,7 @@
 /// Structs of your own into a stylesheet, as maps and arrays: no XML and no JSON on the way. The result is TSV.
 namespace examples.orders
 
-const SHEET: salt.Uri = salt.Uri.of("app:/sheets/orders.xsl")
+const SHEET: salt.SourceUri = salt.SourceUri.of("app:/sheets/orders.xsl")
 
 struct Line { book: str, copies: i64 }
 struct Order { id: i64, customer: str, express: bool, lines: Vec<Line> }

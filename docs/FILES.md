@@ -1,12 +1,12 @@
 # files: disk, URIs and the web
 
 The [engine](SALT.md) only knows URIs and asks its program for the bytes. `files/` is what the two programs share to answer
-that. A path is a `str` and a URI a `salt.Uri`, so they cannot be mixed up. It is a library because a Blood program cannot depend on another program. It depends on `salt` for errors and
+that. A path is a `str`, and a URI a `salt.SourceUri` or `salt.DestinationUri`, so they cannot be mixed up. It is a library because a Blood program cannot depend on another program. It depends on `salt` for errors and
 encodings.
 
 | Function | What it does |
 | --- | --- |
-| `files.to_uri(path)` | the `file:` URI of an absolute path, with `%20` for a space and so on |
+| `files.source(path)`, `files.destination(path)` | the `file:` URI of an absolute path, to read or to write, with `%20` for a space and so on |
 | `files.from_uri(uri)` | the path of a `file:` URI, or nothing |
 | `files.read(uri)` | the bytes of a file |
 | `files.write(uri, bytes)` | writes a file, and makes the folders that are missing |

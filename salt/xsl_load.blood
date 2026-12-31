@@ -3,7 +3,7 @@ namespace salt
 // Reading a stylesheet: its modules, `use-when`, static variables, shadow attributes, import precedence and packages.
 
 /// A package that `xsl:use-package` can find.
-pub struct PkgSource { pub name: str, pub version: str, pub uri: Uri, pub node: u32 = NONE }
+pub struct PkgSource { pub name: str, pub version: str, pub uri: SourceUri, pub node: u32 = NONE }
 
 /// A module with all that it includes. Its imports are levels of their own, below it.
 struct Level { imports: Vec<Level> = [], decls: Vec<u32> = [] }

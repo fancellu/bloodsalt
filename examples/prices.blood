@@ -1,34 +1,25 @@
 /// A stylesheet as a library: Blood calls its functions. It is compiled once, and used many times.
 namespace examples.prices
 
-const SHEET: salt.Uri = salt.Uri.of("app:/sheets/prices.xsl")
+const SHEET: salt.SourceUri = salt.SourceUri.of("app:/sheets/prices.xsl")
+const TOTAL: salt.Name = salt.Name.of("total", "urn:example:prices")
 
-/// A stylesheet that is compiled and has not run.
-struct Rules { ready: salt.World }
-
-fn load() -> Rules needs { salt.Outside } fails { salt.Err } {
-    let w = salt.World.new()
-    w.compile_sheet(SHEET)?
-    Rules { ready: w }
-}
-
-/// Calls `p:total`. A world runs once, so each call has a copy. That takes a few microseconds.
-fn Rules.total(r: Rules, price: str, copies: i64, country: str) -> str needs { salt.Outside } fails { salt.Err } {
-    let w = r.ready.clone()
+/// Calls `p:total`. Each call is a run of its own.
+fn total(rules: salt.Stylesheet, price: str, copies: i64, country: str) -> str needs { salt.Outside } fails { salt.Err } {
+    let w = rules.start()
     // Untyped, so that the text becomes the decimal that the function wants. With an f64, 0.1 would not be 0.1 any more.
-    let args = [w.untyped(price), w.val(copies), w.val(country)]
-    let total = w.call_function(w.name_in("urn:example:prices", "total"), args.to_vec())?
-    w.to_text(total)?
+    let v = w.call_function(TOTAL, [w.untyped(price), w.val(copies), w.val(country)])?
+    w.to_text(v)?
 }
 
 fn run() -> str needs { std.sys.Fs, std.sys.Stdio } fails { salt.Err } {
     provide { examples.Folder("examples") } {
-        let rules = load()?
+        let rules = salt.Stylesheet.load(SHEET)?
         let out: str = ""
         let questions: Vec<(str, i64, str)> = [("9.95", 1, "NL"), ("9.95", 10, "NL"), ("31.40", 2, "DE"), ("24.00", 1, "XX")]
         for q in questions {
-            let total = rules.total(q.0, q.1, q.2) catch { e => "${e.msg} (${e.code})" }
-            out.push("${q.1} x ${q.0} to ${q.2}: $total\n")
+            let sum = total(rules, q.0, q.1, q.2) catch { e => "${e.msg} (${e.code})" }
+            out.push("${q.1} x ${q.0} to ${q.2}: $sum\n")
         }
         out
     }
@@ -38,7 +29,7 @@ pub fn main() -> u8 fails { std.sys.IoError } { provide { std.sys.Host } { examp
 
 test "each thread can have a copy" {
     provide { std.sys.Host, std.sys.Threads.Live, examples.Folder("examples") } {
-        let rules = load()?
+        let rules = salt.Stylesheet.load(SHEET)?
         let options = std.sys.Thread.Options { stack_bytes: .Some(16 * 1024 * 1024) }
         match std.sys.Thread.spawn(rules.clone(), options, { move r => in_thread(r, 2) }) {
             .Ok(other) => {
@@ -51,16 +42,16 @@ test "each thread can have a copy" {
     }
 }
 
-fn in_thread(r: Rules, n: i64) -> str { provide { salt.Outside.Nothing } { r.total("9.95", n, "NL") catch { e => e.msg } } }
+fn in_thread(r: salt.Stylesheet, n: i64) -> str { provide { salt.Outside.Nothing } { total(r, "9.95", n, "NL") catch { e => e.msg } } }
 
 test "prices, worked out by hand" {
     provide { std.sys.Host, examples.Folder("examples") } {
-        let rules = load()?
+        let rules = salt.Stylesheet.load(SHEET)?
         // 99.50, less 10%, and 9% on top: 97.6095.
-        assert rules.total("9.95", 10, "NL")? == "97.61"
+        assert total(rules, "9.95", 10, "NL")? == "97.61"
         // No discount below ten: 89.55 and 9%.
-        assert rules.total("9.95", 9, "NL")? == "97.61"
-        assert rules.total("10", 1, "IE")? == "10"
-        assert (try rules.total("1", 1, "XX")) is .Err(salt.Err { code: "country", .. })
+        assert total(rules, "9.95", 9, "NL")? == "97.61"
+        assert total(rules, "10", 1, "IE")? == "10"
+        assert (try total(rules, "1", 1, "XX")) is .Err(salt.Err { code: "country", .. })
     }
 }

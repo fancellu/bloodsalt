@@ -1,0 +1,43 @@
+namespace salt
+
+/// A stylesheet that is compiled, for as many runs as you like, also in several threads: each has a world of its own, and a copy of the compiled
+/// stylesheet, which is quick to make.
+///
+///     let books = salt.Stylesheet.load(SHEET)?
+///     let html = books.transform(BOOKS)?
+///     let csv = books.transform(BOOKS, mode: CSV)?
+pub struct Stylesheet { priv ready: World }
+
+/// Reads and compiles a stylesheet.
+pub fn Stylesheet.load(uri: SourceUri) -> Stylesheet needs { Outside } fails { Err } { World.new().stylesheet(uri)? }
+
+/// The same for one in a text. `uri` is what `xsl:import` and the like start from.
+pub fn Stylesheet.parse(text: str, uri: SourceUri = SourceUri.NOWHERE) -> Stylesheet needs { Outside } fails { Err } {
+    let w = World.new()
+    w.compile_text(text, uri)?
+    Stylesheet { ready: w }
+}
+
+/// The same with what a world has been told before: static parameters, packages, the size of the stack. All runs have that too.
+pub fn World.stylesheet(move w: World, uri: SourceUri) -> Stylesheet needs { Outside } fails { Err } {
+    let w = w
+    w.compile_sheet(uri)?
+    Stylesheet { ready: w }
+}
+
+/// A world for one run, with the stylesheet in it: for parameters, functions, or a look at the result as a value.
+pub fn Stylesheet.start(s: Stylesheet) -> World { s.ready.clone() }
+
+/// Applies it to a document. Without one it starts with `xsl:initial-template`. The rest of [[Run]] can be given by name.
+pub fn Stylesheet.transform(s: Stylesheet, source: SourceUri = SourceUri.NOWHERE, run: Run = Run {}) -> str needs { Outside } fails { Err } {
+    let w = s.start()
+    let v = w.run_on(source, run)?
+    w.write_result(v)?
+}
+
+/// Applies it to a document and stores the results: that of the stylesheet itself at `out`, and those of `xsl:result-document` next to it.
+/// `Outside.store` does the writing. The answer is where everything is.
+pub fn Stylesheet.transform_to(s: Stylesheet, source: SourceUri, out: DestinationUri, run: Run = Run {}) -> Vec<DestinationUri> needs { Outside } fails { Err } {
+    let w = s.start()
+    w.run_to(source, out, run)?
+}

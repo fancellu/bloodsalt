@@ -26,7 +26,7 @@ struct Texts {
 }
 
 fn run() -> str fails { salt.Err } {
-    provide { salt.Outside.Nothing } { salt.transform_text(Texts {}.sheet, Texts {}.books)? }
+    provide { salt.Outside.Nothing } { salt.World.new().transform_text(Texts {}.sheet, Texts {}.books)? }
 }
 
 pub fn main() -> u8 fails { std.sys.IoError } { provide { std.sys.Host } { examples.show(try run())? } }
@@ -37,7 +37,7 @@ test "nothing is wrong with the stylesheet" {
 
 test "the oldest comes first" {
     provide { salt.Outside.Nothing } {
-        let html = salt.transform_text(Texts {}.sheet, "<books><book><title>B</title><year>2</year></book><book><title>A &amp; C</title><year>1</year></book></books>")?
+        let html = salt.World.new().transform_text(Texts {}.sheet, "<books><book><title>B</title><year>2</year></book><book><title>A &amp; C</title><year>1</year></book></books>")?
         assert html == "<ul>\n   <li>A &amp; C (1)</li>\n   <li>B (2)</li>\n</ul>"
     }
 }

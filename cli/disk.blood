@@ -4,7 +4,7 @@ namespace bloodsalt
 /// `https:` can be read too, and `shares` that files on other computers can. `vars` is the environment, as `name=value`: a
 /// thread cannot ask for that itself.
 pub layer Disk(net: bool, shares: bool, move vars: Vec<str>): salt.Outside needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock } {
-    fn fetch(uri: salt.Uri) -> Vec<u8> fails { salt.Err } {
+    fn fetch(uri: salt.SourceUri) -> Vec<u8> fails { salt.Err } {
         if !files.is_web(uri) {
             if !shares { check_near(uri)? }
             return files.read(uri)?
@@ -12,12 +12,12 @@ pub layer Disk(net: bool, shares: bool, move vars: Vec<str>): salt.Outside needs
         if !net { fail salt.err("FODC0002", "cannot read $uri: reading from the web needs -net:on") }
         files.web_get(uri)?
     }
-    fn collection(uri: salt.Uri) -> Vec<salt.Uri> fails { salt.Err } {
-        if uri.is_nowhere() { fail salt.err("FODC0002", "there is no default collection") }
+    fn collection(uri: salt.SourceUri) -> Vec<salt.SourceUri> fails { salt.Err } {
+        if uri.text().is_empty() { fail salt.err("FODC0002", "there is no default collection") }
         if !shares { check_near(uri)? }
         files.collection(uri)?
     }
-    fn store(uri: salt.Uri, bytes: Vec<u8>) -> () fails { salt.Err } {
+    fn store(uri: salt.DestinationUri, bytes: Vec<u8>) -> () fails { salt.Err } {
         if !shares { check_near(uri)? }
         files.write(uri, bytes)?
     }
@@ -47,6 +47,6 @@ test "variables" {
 }
 
 /// Refuses a file on another computer.
-pub fn check_near(uri: salt.Uri) fails { salt.Err } {
-    if files.is_remote(uri) { fail salt.err("FODC0002", "cannot use $uri: files on other computers need -net:on") }
+pub fn check_near<T: salt.Location>(uri: T) fails { salt.Err } {
+    if files.is_remote(uri) { fail salt.err("FODC0002", "cannot use ${uri.text()}: files on other computers need -net:on") }
 }

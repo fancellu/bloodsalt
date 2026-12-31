@@ -1,7 +1,7 @@
 /// XPath without a stylesheet, and its values in Blood: numbers, strings, and a list of structs.
 namespace examples.xpath
 
-const BOOKS: salt.Uri = salt.Uri.of("app:/data/books.xml")
+const BOOKS: salt.SourceUri = salt.SourceUri.of("app:/data/books.xml")
 
 struct Book { title: str, year: i64, price: f64 }
 

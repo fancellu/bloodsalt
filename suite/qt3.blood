@@ -42,12 +42,12 @@ fn dir_of(path: str) -> str {
 }
 
 /// The text of a file that a catalog names.
-fn file_text(dir: str, f: str) -> str needs { salt.Outside } fails { salt.Err } { salt.read_text(files.to_uri(std.path.join(dir, f)))? }
+fn file_text(dir: str, f: str) -> str needs { salt.Outside } fails { salt.Err } { salt.read_text(files.source(std.path.join(dir, f)))? }
 
 /// Reads a catalog file into its own world.
 fn read_catalog(mut w: salt.World, path: str) -> u32 needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { salt.Err } {
     provide { Disk(Places {}) } {
-        let uri = files.to_uri(path)
+        let uri = files.source(path)
         w.parse_xml(salt.read_text(uri)?, salt.XmlOpts { base: uri.text() })?
     }
 }
@@ -153,12 +153,12 @@ fn bind(mut w: salt.World, mut c: salt.Comp, name: str, v: salt.Val) {
 }
 
 /// The URI that a catalog gives a file, or else that of the file.
-fn source_uri(cat: salt.World, n: u32, dir: str, f: str) -> salt.Uri {
-    match attr(cat, n, "uri") { .Some(u) => files.to_uri("$dir/x").join(u), .None => files.to_uri(std.path.join(dir, f)) }
+fn source_uri(cat: salt.World, n: u32, dir: str, f: str) -> salt.SourceUri {
+    match attr(cat, n, "uri") { .Some(u) => files.source("$dir/x").join(u), .None => files.source(std.path.join(dir, f)) }
 }
 
 /// Where a file of a catalog really is.
-fn place(dir: str, f: str) -> salt.Uri { if f.starts_with("http") { salt.Uri.of(f) } else { files.to_uri(std.path.join(dir, f)) } }
+fn place(dir: str, f: str) -> salt.SourceUri { if f.starts_with("http") { salt.SourceUri.of(f) } else { files.source(std.path.join(dir, f)) } }
 
 /// The files that an environment gives names to.
 fn places_of(cat: salt.World, env: u32, dir: str) -> Places {
@@ -169,7 +169,7 @@ fn places_of(cat: salt.World, env: u32, dir: str) -> Places {
     for c in elems(cat, env, "collection") {
         let name = attr(cat, c, "uri") ?? ""
         // Without a name it is the default one.
-        let uri = if name.is_empty() { salt.Uri.NOWHERE } else { files.to_uri("$dir/x").join(name) }
+        let uri = if name.is_empty() { salt.SourceUri.NOWHERE } else { files.source("$dir/x").join(name) }
         p.known.push(uri.clone())
         for s in elems(cat, c, "source") {
             let f = attr(cat, s, "file") ?? continue
@@ -180,7 +180,7 @@ fn places_of(cat: salt.World, env: u32, dir: str) -> Places {
     }
     for n in list {
         let f = attr(cat, n, "file") ?? continue
-        if attr(cat, n, "uri") is .Some(u) { p.uris.push((files.to_uri("$dir/x").join(u), place(dir, f))) }
+        if attr(cat, n, "uri") is .Some(u) { p.uris.push((files.source("$dir/x").join(u), place(dir, f))) }
     }
     p
 }
@@ -368,7 +368,7 @@ fn run_case(cat: salt.World, t: u32, env: u32, env_dir: str, dir: str, set_file:
         let w = engine()
         set_clock(mut w)
         let c = salt.Comp {}
-        c.sc.base = w.sym(files.to_uri(set_file).text())
+        c.sc.base = w.sym(files.source(set_file).text())
         let o = Outcome {}
         let q = elem(cat, t, "test")
         let m = w.save()
@@ -453,7 +453,7 @@ fn run_shared(top: salt.World, env: u32, root: str, cat: salt.World, t: u32, dir
         let w = engine()
         set_clock(mut w)
         let c = salt.Comp {}
-        c.sc.base = w.sym(files.to_uri(file).text())
+        c.sc.base = w.sym(files.source(file).text())
         let o = Outcome {}
         let q = elem(cat, t, "test")
         let m = w.save()

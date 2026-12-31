@@ -1,22 +1,19 @@
 /// FpML 5.14: the payments of an interest rate swap, as a page for people and as CSV for a spreadsheet.
 namespace examples.swap
 
-const SHEET: salt.Uri = salt.Uri.of("app:/sheets/swap.xsl")
-const TRADE: salt.Uri = salt.Uri.of("app:/data/swap.xml")
-const PAGE: salt.Uri = salt.Uri.of("app:/swap.html")
-
-/// For a spreadsheet: the stylesheet starts in the mode `csv`.
-fn csv() -> str needs { salt.Outside } fails { salt.Err } {
-    let w = salt.World.new()
-    w.transform(SHEET, TRADE, mode: .Some(w.name_of("csv")))?
-}
+const SHEET: salt.SourceUri = salt.SourceUri.of("app:/sheets/swap.xsl")
+const TRADE: salt.SourceUri = salt.SourceUri.of("app:/data/swap.xml")
+/// The mode for spreadsheets.
+const CSV: salt.Name = salt.Name.of("csv")
+const PAGE: salt.DestinationUri = salt.DestinationUri.of("app:/swap.html")
 
 fn run() -> str needs { std.sys.Fs, std.sys.Stdio } fails { salt.Err } {
     provide { examples.Folder("examples") } {
-        // For people: a page, straight into a file.
-        let w = salt.World.new()
-        let files = w.transform_to(SHEET, TRADE, PAGE)?
-        "${csv()?}\nIn ${examples.OUT}: ${files[0]}\n"
+        // Compiled once, for two runs.
+        let swap = salt.Stylesheet.load(SHEET)?
+        let files = swap.transform_to(TRADE, PAGE)?
+        let csv = swap.transform(TRADE, mode: CSV)?
+        "$csv\nIn ${examples.OUT}: ${files[0]}\n"
     }
 }
 
@@ -24,7 +21,7 @@ pub fn main() -> u8 fails { std.sys.IoError } { provide { std.sys.Host } { examp
 
 test "payments, worked out without the stylesheet" {
     provide { std.sys.Host, examples.Folder("examples") } {
-        let csv = csv()?
+        let csv = salt.World.new().transform(SHEET, TRADE, mode: CSV)?
         // 10 million at 2.85% for 360 of 360 days, and for the 362 days until Monday 28 May 2029.
         assert csv.contains("2026-05-26,2027-05-26,365,,EUR,285000\n")
         assert csv.contains("2028-05-26,2029-05-28,367,,EUR,286583.33\n")

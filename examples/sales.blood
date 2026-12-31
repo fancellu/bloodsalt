@@ -1,7 +1,7 @@
 /// CSV to JSON. There is no source document, and the result is not only text: Blood reads the map that the stylesheet made.
 namespace examples.sales
 
-const SHEET: salt.Uri = salt.Uri.of("app:/sheets/sales.xsl")
+const SHEET: salt.SourceUri = salt.SourceUri.of("app:/sheets/sales.xsl")
 
 fn run() -> str needs { std.sys.Fs, std.sys.Stdio } fails { salt.Err } {
     provide { examples.Folder("examples") } {

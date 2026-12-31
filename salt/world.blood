@@ -50,16 +50,16 @@ pub fn Err.show(e: Err) -> str {
 pub fn err(code: str, msg: str) -> Err { Err { code: code.clone(), msg: msg.clone() } }
 
 /// What `system-property('xsl:product-version')` and `bloodsalt -version` say. The same as in every `package.blood`.
-pub const VERSION: str = "0.5.0"
+pub const VERSION: str = "0.6.0"
 
 /// Everything outside the engine.
 pub service Outside {
-    /// The bytes at a URI.
-    fn fetch(uri: Uri) -> Vec<u8> fails { Err };
-    /// The URIs in a collection. `Uri.NOWHERE` means the default collection.
-    fn collection(uri: Uri) -> Vec<Uri> fails { Err };
+    /// The bytes of a source.
+    fn fetch(uri: SourceUri) -> Vec<u8> fails { Err };
+    /// The sources in a collection. `SourceUri.NOWHERE` means the default collection.
+    fn collection(uri: SourceUri) -> Vec<SourceUri> fails { Err };
     /// Writes a result: `transform_to` and `store_results` ask for it. `href` in a stylesheet can be anything, so look at it.
-    fn store(uri: Uri, bytes: Vec<u8>) -> () fails { Err } {
+    fn store(uri: DestinationUri, bytes: Vec<u8>) -> () fails { Err } {
         let _ = bytes
         fail err("XTDE1460", "this program does not write files, so not $uri")
     }
@@ -73,8 +73,8 @@ pub service Outside {
 
 /// Nothing outside: for tests and closed programs.
 pub layer Outside.Nothing: Outside {
-    fn fetch(uri: Uri) -> Vec<u8> fails { Err } { fail err("FODC0002", "cannot read $uri") }
-    fn collection(uri: Uri) -> Vec<Uri> fails { Err } { fail err("FODC0002", "no collection $uri") }
+    fn fetch(uri: SourceUri) -> Vec<u8> fails { Err } { fail err("FODC0002", "cannot read $uri") }
+    fn collection(uri: SourceUri) -> Vec<SourceUri> fails { Err } { fail err("FODC0002", "no collection $uri") }
     fn message(text: str) -> () {}
     fn env(name: str) -> Option<str> { .None }
     fn env_names() -> Vec<str> { [] }
@@ -217,7 +217,7 @@ pub struct Node {
 }
 
 @derive(Copy, Eq, Hash)
-pub struct Name {
+pub struct NamePair {
     pub ns: u32
     pub loc: u32
 }
@@ -283,8 +283,8 @@ pub struct Focus {
 pub struct World {
     pub syms: Vec<str> = []
     pub sym_ix: Map<str, u32> = Map.new()
-    pub names: Vec<Name> = []
-    pub name_ix: Map<Name, u32> = Map.new()
+    pub names: Vec<NamePair> = []
+    pub name_ix: Map<NamePair, u32> = Map.new()
     /// All characters: text nodes, attributes and strings are ranges of it.
     pub text: str = ""
     pub bin: Vec<u8> = []
@@ -473,7 +473,7 @@ pub fn World.symv(w: World, i: u32) -> view str { w.syms[i] }
 
 /// The number of an expanded name.
 pub fn World.name(mut w: World, ns: u32, loc: u32) -> u32 {
-    let n = Name { ns, loc }
+    let n = NamePair { ns, loc }
     if w.name_ix.get_view(n) is .Some(i) { return i }
     let i = w.names.len().to_u32()
     w.names.push(n)

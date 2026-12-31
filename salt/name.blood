@@ -1,0 +1,46 @@
+namespace salt
+
+/// The name of a mode, a template or a function in a stylesheet.
+///
+///     const CSV: salt.Name = salt.Name.of("csv")
+///     const TOTAL: salt.Name = salt.Name.of("total", "urn:example:prices")
+@derive(Eq, Hash)
+pub struct Name { priv local: str = "", priv ns: str = "" }
+
+/// Nothing is said: the default mode, or no template and no function.
+pub const Name.NONE: Name = Name {}
+
+/// The mode without a name, when the stylesheet has another default.
+pub const Name.UNNAMED: Name = Name { local: "#unnamed" }
+
+/// A name that is written in the program, and the URI of its namespace, if it has one. As a constant, the compiler refuses what is no name. Elsewhere
+/// that is a trap, so use [[Name.parse]] for what comes from outside.
+pub fn Name.of(local: str, ns: str = "") -> Name {
+    assert is_ncname(local)
+    Name { local: local.clone(), ns: ns.clone() }
+}
+
+/// A name from outside: `local`, or `Q{uri}local`.
+pub fn Name.parse(text: str) -> Name fails { Err } {
+    let n = Name.read(text)
+    if !is_ncname(n.local) { fail err("FOCA0002", "${show_short(text)} is not a name") }
+    n
+}
+
+fn Name.read(text: str) -> Name {
+    if text.starts_with("Q{") && (try text.find("}")).ok() is .Some(i) { return Name { local: own(text[i + 1..]), ns: own(text[2..i]) } }
+    Name { local: text.clone() }
+}
+
+pub fn Name.is_none(n: Name) -> bool { n.local.is_empty() }
+
+impl std.Show for Name { fn show(x: Name, mut s: str) { s.push(if x.ns.is_empty() { x.local.clone() } else { "Q{${x.ns}}${x.local}" }) } }
+
+/// The number that the engine has for a name; [[NONE]] for the two that are none.
+fn World.number_of(mut w: World, n: Name) -> u32 { if n.is_none() || n == Name.UNNAMED { NONE } else { w.name_in(n.ns, n.local) } }
+
+/// The name behind a number.
+pub fn World.name_at(w: World, n: u32) -> Name { if n == NONE { Name.UNNAMED } else { Name { local: own(w.local(n)), ns: own(w.uri(n)) } } }
+
+/// A value for a parameter.
+pub struct Given { pub name: Name, pub val: Val, pub tunnel: bool = false }

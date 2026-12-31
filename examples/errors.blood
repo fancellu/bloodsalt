@@ -24,7 +24,7 @@ fn attempt(body: str) -> str needs { salt.Outside } {
     let w = salt.World.new()
     let result = try {
         // The URI is made up. Errors name it, so with files it is that of the file.
-        w.compile_text("$START$body$END", salt.Uri.of("app:/my.xsl"))?
+        w.compile_text("$START$body$END", salt.SourceUri.of("app:/my.xsl"))?
         w.write_result(w.run_sheet(context: w.parse_doc("<books/>")?)?)?
     }
     // The messages are there after an error too.

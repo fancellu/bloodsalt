@@ -4,17 +4,17 @@ namespace salt
 // what they do not: limits, input that nobody should trust, and mistakes that were made once.
 
 layer Files(move files: Vec<(str, str)>): Outside {
-    fn fetch(uri: Uri) -> Vec<u8> fails { Err } {
+    fn fetch(uri: SourceUri) -> Vec<u8> fails { Err } {
         for f in files { if f.0 == uri.text { return std.bytes.of_str(f.1) } }
         fail err("FODC0002", "cannot read $uri")
     }
-    fn collection(uri: Uri) -> Vec<Uri> fails { Err } { fail err("FODC0002", "no collection $uri") }
+    fn collection(uri: SourceUri) -> Vec<SourceUri> fails { Err } { fail err("FODC0002", "no collection $uri") }
     fn message(text: str) -> () { let _ = text }
     fn env(name: str) -> Option<str> { let _ = name; .None }
     fn env_names() -> Vec<str> { [] }
 }
 
-const MAIN: Uri = Uri.of("mem:/main.xsl")
+const MAIN: SourceUri = SourceUri.of("mem:/main.xsl")
 
 const HEAD: str = "<xsl:stylesheet version=\"3.0\" xmlns:xsl=\"http://www.w3.org/1999/XSL/Transform\" xmlns:xs=\"http://www.w3.org/2001/XMLSchema\" xmlns:f=\"urn:f\" xmlns:m=\"urn:m\" exclude-result-prefixes=\"#all\"><xsl:output omit-xml-declaration=\"yes\"/>"
 
@@ -33,7 +33,7 @@ fn xslt(body: str, source: str, files: Vec<(str, str)>) -> str {
     provide { Files(move all) } {
         let r: Result<str, Err> = try {
             let w = small()
-            w.transform(MAIN, if source == "" { Uri.NOWHERE } else { Uri.of("mem:/source.xml") })?
+            w.transform(MAIN, if source == "" { SourceUri.NOWHERE } else { SourceUri.of("mem:/source.xml") })?
         }
         match r { .Ok(s) => s, .Err(e) => e.code }
     }
@@ -355,7 +355,7 @@ fn wrongs(body: str, files: Vec<(str, str)>) -> str {
     all.push(("mem:/main.xsl", own(body)))
     provide { Files(move all) } {
         let w = World.new()
-        for p in ["a", "b"] { w.library.push(PkgSource { name: "urn:$p", version: "1", uri: Uri.of("mem:/$p.xsl") }) }
+        for p in ["a", "b"] { w.library.push(PkgSource { name: "urn:$p", version: "1", uri: SourceUri.of("mem:/$p.xsl") }) }
         let r = try {
             w.compile_sheet(MAIN)?
         }
@@ -561,9 +561,9 @@ test "a compiled stylesheet runs once" {
     provide { Files([("mem:/main.xsl", "$HEAD<xsl:template name=\"xsl:initial-template\">1</xsl:template></xsl:stylesheet>")]) } {
         let w = World.new()
         w.compile_sheet(MAIN)?
-        let start = w.name_in(NS_XSL, "initial-template")
-        let _ = w.run_sheet(Run { template: start })?
-        assert (try w.run_sheet(Run { template: start })).is_err()
+        let start = Name.of("initial-template", NS_XSL)
+        let _ = w.run_sheet(Run { template: start.clone() })?
+        assert (try w.run_sheet(Run { template: start.clone() })).is_err()
     }
 }
 
@@ -863,7 +863,7 @@ test "packages and static parameters are set on the world" {
     let used = "<xsl:package name=\"urn:p\" version=\"3.0\" xmlns:xsl=\"http://www.w3.org/1999/XSL/Transform\" xmlns:p=\"urn:p\"><xsl:function name=\"p:two\" visibility=\"public\"><xsl:sequence select=\"2\"/></xsl:function></xsl:package>"
     provide { Files([("mem:/p.xsl", used)]) } {
         let w = small()
-        w.library.push(PkgSource { name: "urn:p", version: "1", uri: Uri.of("mem:/p.xsl") })
+        w.library.push(PkgSource { name: "urn:p", version: "1", uri: SourceUri.of("mem:/p.xsl") })
         let n = w.name_of("n")
         let v = w.keep_one(int(40))
         w.params.insert(n, v)
@@ -914,12 +914,12 @@ test "parameters stay with their stylesheet" {
 
 /// Says no to one place, and to nothing else.
 layer Shelf(move files: Vec<(str, str)>): Outside {
-    fn fetch(uri: Uri) -> Vec<u8> fails { Err } {
+    fn fetch(uri: SourceUri) -> Vec<u8> fails { Err } {
         for f in files { if f.0 == uri.text { return std.bytes.of_str(f.1) } }
         fail err("FODC0002", "no $uri")
     }
-    fn store(uri: Uri, bytes: Vec<u8>) -> () fails { Err } { if uri.text.contains("/no/") || bytes.is_empty() { fail err("XTDE1460", "not $uri") } }
-    fn collection(uri: Uri) -> Vec<Uri> fails { Err } { [] }
+    fn store(uri: DestinationUri, bytes: Vec<u8>) -> () fails { Err } { if uri.text.contains("/no/") || bytes.is_empty() { fail err("XTDE1460", "not $uri") } }
+    fn collection(uri: SourceUri) -> Vec<SourceUri> fails { Err } { [] }
     fn message(text: str) -> () { let _ = text }
     fn env(name: str) -> Option<str> { let _ = name; .None }
     fn env_names() -> Vec<str> { [] }
@@ -928,7 +928,7 @@ layer Shelf(move files: Vec<(str, str)>): Outside {
 fn stored(body: str) -> str {
     provide { Shelf([("mem:/s.xsl", "$HEAD<xsl:template name=\"xsl:initial-template\">$body</xsl:template></xsl:stylesheet>")]) } {
         let w = small()
-        let r = try { w.transform_to(Uri.of("mem:/s.xsl"), Uri.NOWHERE, Uri.of("mem:/out/index.xml"))? }
+        let r = try { w.transform_to(SourceUri.of("mem:/s.xsl"), SourceUri.NOWHERE, DestinationUri.of("mem:/out/index.xml"))? }
         match r { .Ok(list) => std.text.join([u.text() for u in list], " "), .Err(e) => e.code }
     }
 }
@@ -942,26 +942,66 @@ test "results are stored" {
     // Who says nothing about storing does not want it.
     provide { Files([("mem:/s.xsl", "$HEAD<xsl:template name=\"xsl:initial-template\"><a/></xsl:template></xsl:stylesheet>")]) } {
         let w = small()
-        assert (try w.transform_to(Uri.of("mem:/s.xsl"), Uri.NOWHERE, Uri.of("mem:/out.xml"))) is .Err(Err { code: "XTDE1460", .. })
+        assert (try w.transform_to(SourceUri.of("mem:/s.xsl"), SourceUri.NOWHERE, DestinationUri.of("mem:/out.xml"))) is .Err(Err { code: "XTDE1460", .. })
     }
 }
 
 test "URIs" {
-    let u = Uri.of("app:/a/b.xml")
+    let u = SourceUri.of("app:/a/b.xml")
     assert u.text() == "app:/a/b.xml" && "$u" == "app:/a/b.xml"
-    assert u.join("../c.xml?x=1") == Uri.of("app:/c.xml?x=1") && u.join("http://x/y") == Uri.of("http://x/y")
+    assert u.join("../c.xml?x=1") == SourceUri.of("app:/c.xml?x=1") && u.join("http://x/y") == SourceUri.of("http://x/y")
     // A path is not one, with a drive or without.
-    for s in ["", "b.xml", "/a/b.xml", "C:/a/b.xml", "C:\\a\\b.xml", "<a/>"] { assert (try Uri.parse(s)) is .Err(Err { code: "FODC0005", .. }) }
-    assert Uri.parse("file:///C:/a.xml")? != u
-    assert Uri.NOWHERE.is_nowhere() && !u.is_nowhere()
+    for s in ["", "b.xml", "/a/b.xml", "C:/a/b.xml", "C:\\a\\b.xml", "<a/>"] { assert (try SourceUri.parse(s)) is .Err(Err { code: "FODC0005", .. }) }
+    assert SourceUri.parse("file:///C:/a.xml")? != u
+    assert SourceUri.NOWHERE.text().is_empty()
+    assert DestinationUri.of("mem:/out/a.html").join("b/c.html").text() == "mem:/out/b/c.html"
+    assert (try DestinationUri.parse("C:/a.html")) is .Err(Err { code: "FODC0005", .. })
 }
 
 test "reading a text, and what has no place" {
     provide { Files([("mem:/a.txt", "caf\u{e9}\r\n")]) } {
-        assert read_text(Uri.of("mem:/a.txt"))? == "caf\u{e9}\n"
-        assert (try read_text(Uri.of("mem:/b.txt"))) is .Err(Err { code: "FODC0002", .. })
+        assert read_text(SourceUri.of("mem:/a.txt"))? == "caf\u{e9}\n"
+        assert (try read_text(SourceUri.of("mem:/b.txt"))) is .Err(Err { code: "FODC0002", .. })
         // Relative to nothing: the layer is not even asked.
         let w = small()
         assert (try w.compile_text("$HEAD<xsl:import href=\"a.xsl\"/></xsl:stylesheet>")) is .Err(Err { code: "XTSE0165", .. })
+    }
+}
+
+test "names of modes, templates and functions" {
+    let t = Name.of("total", "urn:p")
+    assert "$t" == "Q{urn:p}total" && Name.parse("Q{urn:p}total")? == t && Name.parse("total")? == Name.of("total")
+    for bad in ["", "a b", "p:a", "1a", "Q{urn:p}", "#unnamed"] { assert (try Name.parse(bad)).is_err() }
+    assert Name.NONE.is_none() && !Name.UNNAMED.is_none()
+    let sheet = "$HEAD<xsl:output method=\"text\"/><xsl:param name=\"f:x\"/><xsl:template match=\"/\" mode=\"csv\">csv <xsl:value-of select=\"$$f:x\"/></xsl:template><xsl:template match=\"/\">page</xsl:template><xsl:template name=\"f:t\"><xsl:param name=\"p\"/>t <xsl:value-of select=\"$$p\"/></xsl:template></xsl:stylesheet>"
+    provide { Outside.Nothing } {
+        assert World.new().transform_text(sheet, "<a/>")? == "page"
+        assert World.new().transform_text(sheet, "<a/>", mode: Name.UNNAMED)? == "page"
+        let w = small()
+        w.param("Q{urn:f}x", "5")
+        assert w.transform_text(sheet, "<a/>", mode: Name.of("csv"))? == "csv 5"
+        assert (try World.new().transform_text(sheet, "<a/>", mode: Name.of("tsv"))) is .Err(Err { code: "XTDE0045", .. })
+        let w = small()
+        let five: i64 = 5
+        let p = w.val(five)
+        assert w.transform_text(sheet, "", template: Name.of("t", "urn:f"), passed: [Given { name: Name.of("p"), val: p }])? == "t 5"
+    }
+}
+
+test "one stylesheet, many runs" {
+    let sheet = "$HEAD<xsl:output method=\"text\"/><xsl:param name=\"p\" select=\"0\"/><xsl:variable name=\"v\" select=\"count(//b)\"/><xsl:template match=\"/\"><xsl:value-of select=\"$$v, $$p\"/></xsl:template><xsl:template match=\"/\" mode=\"m\"><xsl:result-document href=\"r.txt\">r</xsl:result-document></xsl:template></xsl:stylesheet>"
+    provide { Shelf([("mem:/s.xsl", sheet), ("mem:/1.xml", "<a><b/></a>"), ("mem:/2.xml", "<a><b/><b/></a>")]) } {
+        let s = small().stylesheet(SourceUri.of("mem:/s.xsl"))?
+        // Nothing of a run is left for the next one: no variables, no parameters, no results.
+        assert s.transform(SourceUri.of("mem:/1.xml"))? == "1 0"
+        let w = s.start()
+        w.param("p", "7")
+        let v = w.run_sheet(context: w.load_doc(SourceUri.of("mem:/2.xml"))?)?
+        assert w.write_result(v)? == "2 7"
+        assert s.transform(SourceUri.of("mem:/2.xml"))? == "2 0"
+        let out = DestinationUri.of("mem:/o/i.txt")
+        assert s.transform_to(SourceUri.of("mem:/1.xml"), out, mode: Name.of("m"))?.len() == 1
+        assert s.transform_to(SourceUri.of("mem:/1.xml"), out)? == [out]
+        assert (try Stylesheet.parse("$HEAD<xsl:nope/></xsl:stylesheet>")).is_err()
     }
 }

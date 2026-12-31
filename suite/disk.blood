@@ -3,11 +3,11 @@ namespace suite
 /// Where the bytes of a URI really are, on the disk or on the web.
 @derive(Default)
 pub struct Places {
-    pub uris: Vec<(salt.Uri, salt.Uri)> = []
+    pub uris: Vec<(salt.SourceUri, salt.SourceUri)> = []
     /// Collections: a URI and one of its documents.
-    pub members: Vec<(salt.Uri, salt.Uri)> = []
+    pub members: Vec<(salt.SourceUri, salt.SourceUri)> = []
     /// Collections that are there, even with nothing in them.
-    pub known: Vec<salt.Uri> = []
+    pub known: Vec<salt.SourceUri> = []
 }
 
 /// The only pages on the web that tests get, apart from those that a catalog has as a resource. Others name web pages too, but want to see that they cannot be read, or do
@@ -18,13 +18,13 @@ const WEB: [str; 2] = [
 
 /// The outside world of a test: its environment first, then the disk.
 pub layer Disk(move places: Places): salt.Outside needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
-    fn fetch(uri: salt.Uri) -> Vec<u8> fails { salt.Err } {
+    fn fetch(uri: salt.SourceUri) -> Vec<u8> fails { salt.Err } {
         for p in places.uris { if p.0 == uri { return get(p.1)? } }
         if files.is_web(uri) && !salt.in_list(uri.text(), WEB) { fail salt.err("FODC0002", "tests do not read $uri") }
         get(uri)?
     }
-    fn collection(uri: salt.Uri) -> Vec<salt.Uri> fails { salt.Err } {
-        let out: Vec<salt.Uri> = [p.1.clone() for p in places.members if p.0 == uri]
+    fn collection(uri: salt.SourceUri) -> Vec<salt.SourceUri> fails { salt.Err } {
+        let out: Vec<salt.SourceUri> = [p.1.clone() for p in places.members if p.0 == uri]
         if out.len() > 0 || places.known.contains(uri) { return out }
         // A directory is a collection of its files.
         if uri.text().contains("?select=") || uri.text().ends_with("/") { return files.collection(uri)? }
@@ -37,4 +37,4 @@ pub layer Disk(move places: Places): salt.Outside needs { std.sys.Fs, std.sys.Pr
 }
 
 /// What is on the disk or on the web.
-fn get(uri: salt.Uri) -> Vec<u8> needs { std.sys.Fs, std.sys.Process } fails { salt.Err } { if files.is_web(uri) { files.web_get(uri)? } else { files.read(uri)? } }
+fn get(uri: salt.SourceUri) -> Vec<u8> needs { std.sys.Fs, std.sys.Process } fails { salt.Err } { if files.is_web(uri) { files.web_get(uri)? } else { files.read(uri)? } }

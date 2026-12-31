@@ -1,38 +1,64 @@
 namespace salt
 
-/// Where something is: a stylesheet, a document, a result. It is absolute, as in `file:///C:/books.xml`, or with a scheme of your own, as in
-/// `app:/books.xml`: what it means is up to [[Outside]]. A path is no URI, and neither is a text with XML in it, so they are other types.
+// Where things are. A URI is absolute, as in `file:///C:/books.xml`, or with a scheme of your own, as in `app:/books.xml`: what it means is up to
+// [[Outside]]. The type says what for: to read, or to write. A path is no URI, and neither is a text with XML in it.
+
+/// What both kinds have.
+pub trait Location { fn text(u: Self) -> str }
+
+/// Where something is to be read: a stylesheet, a document, a text. It should be there.
 ///
-///     const SHEET: salt.Uri = salt.Uri.of("app:/sheets/books.xsl")
-///
-/// [[Uri.NOWHERE]] is for what has no place.
+///     const SHEET: salt.SourceUri = salt.SourceUri.of("app:/sheets/books.xsl")
 @derive(Eq, Hash)
-pub struct Uri { priv text: str = "" }
+pub struct SourceUri { priv text: str = "" }
 
-/// No place: a stylesheet or document that is only a text, or no source at all.
-pub const Uri.NOWHERE: Uri = Uri {}
+/// No place: for a stylesheet or document that is only a text, and for no document at all.
+pub const SourceUri.NOWHERE: SourceUri = SourceUri {}
 
-/// A URI that is written in the program. As a constant, the compiler refuses one that is not absolute. Elsewhere it is a trap, so use
-/// [[Uri.parse]] for what comes from outside.
-pub fn Uri.of(text: str) -> Uri {
+/// One that is written in the program. As a constant, the compiler refuses it when it is not absolute. Elsewhere that is a trap, so use
+/// `parse` for what comes from outside.
+pub fn SourceUri.of(text: str) -> SourceUri {
     assert is_absolute(text)
-    Uri { text: text.clone() }
+    SourceUri { text: text.clone() }
 }
 
-/// A URI from outside.
-pub fn Uri.parse(text: str) -> Uri fails { Err } {
+pub fn SourceUri.parse(text: str) -> SourceUri fails { Err } { SourceUri { text: absolute(text)? } }
+
+/// What a relative reference means from here: `SourceUri.of("app:/a/b.xml").join("c.xml")` is `app:/a/c.xml`.
+pub fn SourceUri.join(u: SourceUri, rel: str) -> SourceUri { SourceUri { text: resolve_uri(u.text, rel) } }
+
+impl Location for SourceUri { fn text(u: SourceUri) -> str { u.text.clone() } }
+impl std.Show for SourceUri { fn show(x: SourceUri, mut s: str) { s.push(x.text) } }
+
+/// Where a result is to be written. It need not be there, and what is there is replaced.
+///
+///     const PAGE: salt.DestinationUri = salt.DestinationUri.of("app:/books.html")
+@derive(Eq, Hash)
+pub struct DestinationUri { priv text: str = "" }
+
+/// No place: for a result that is not written.
+pub const DestinationUri.NOWHERE: DestinationUri = DestinationUri {}
+
+/// One that is written in the program. As a constant, the compiler refuses it when it is not absolute. Elsewhere that is a trap, so use
+/// `parse` for what comes from outside.
+pub fn DestinationUri.of(text: str) -> DestinationUri {
+    assert is_absolute(text)
+    DestinationUri { text: text.clone() }
+}
+
+pub fn DestinationUri.parse(text: str) -> DestinationUri fails { Err } { DestinationUri { text: absolute(text)? } }
+
+/// What a relative reference means from here: as `href` in `xsl:result-document`.
+pub fn DestinationUri.join(u: DestinationUri, rel: str) -> DestinationUri { DestinationUri { text: resolve_uri(u.text, rel) } }
+
+impl Location for DestinationUri { fn text(u: DestinationUri) -> str { u.text.clone() } }
+impl std.Show for DestinationUri { fn show(x: DestinationUri, mut s: str) { s.push(x.text) } }
+
+/// The text, when it is an absolute URI.
+fn absolute(text: str) -> str fails { Err } {
     if !is_absolute(text) { fail err("FODC0005", "${show_short(text)} is not an absolute URI") }
-    Uri { text: text.clone() }
+    text.clone()
 }
-
-/// What a relative reference means from here: `Uri.of("app:/a/b.xml").join("c.xml")` is `app:/a/c.xml`.
-pub fn Uri.join(u: Uri, rel: str) -> Uri { Uri { text: resolve_uri(u.text, rel) } }
-
-pub fn Uri.text(u: Uri) -> str { u.text.clone() }
-
-pub fn Uri.is_nowhere(u: Uri) -> bool { u.text.is_empty() }
-
-impl std.Show for Uri { fn show(x: Uri, mut s: str) { s.push(x.text) } }
 
 /// Has it a scheme? One letter is a drive of Windows: `C:/books.xml` is a path.
 fn is_absolute(text: str) -> bool { UriParts.split(text).scheme.len() > 1 }
@@ -40,14 +66,14 @@ fn is_absolute(text: str) -> bool { UriParts.split(text).scheme.len() > 1 }
 /// The bytes at a URI that the engine has worked out from others.
 fn fetch_at(uri: str) -> Vec<u8> needs { Outside } fails { Err } {
     if !is_absolute(uri) { fail err("FODC0002", "cannot read ${show_short(uri)}: it is relative, and there is nothing that it is relative to") }
-    Outside.fetch(Uri { text: uri.clone() })?
+    Outside.fetch(SourceUri { text: uri.clone() })?
 }
 
 /// The same as text, in the encoding that it says it has, or else UTF-8.
 fn text_at(uri: str) -> str needs { Outside } fails { Err } { decode_xml(fetch_at(uri)?)? }
 
 /// The text at a URI: what [[Outside]] has there, decoded. An XML declaration or a byte order mark says how, otherwise it is UTF-8.
-pub fn read_text(uri: Uri) -> str needs { Outside } fails { Err } { text_at(uri.text)? }
+pub fn read_text(uri: SourceUri) -> str needs { Outside } fails { Err } { text_at(uri.text)? }
 
 // ---- URIs (RFC 3986) ------------------------------------------------------------------------------------------------
 

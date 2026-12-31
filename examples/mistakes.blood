@@ -59,7 +59,7 @@ test "all five, and where they are" {
 test "nothing is wrong with the stylesheets of the examples" {
     provide { std.sys.Host, examples.Folder("examples") } {
         for f in std.sys.Fs.list(examples.at("examples/sheets"))? {
-            let sheet = salt.Uri.of("app:/sheets/${f.name}")
+            let sheet = salt.SourceUri.of("app:/sheets/${f.name}")
             assert salt.mistakes(salt.read_text(sheet)?, sheet) == ""
         }
     }

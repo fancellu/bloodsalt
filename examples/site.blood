@@ -1,14 +1,13 @@
 /// One document in, several files out: xsl:result-document.
 namespace examples.site
 
-const SHEET: salt.Uri = salt.Uri.of("app:/sheets/site.xsl")
-const BOOKS: salt.Uri = salt.Uri.of("app:/data/books.xml")
-const INDEX: salt.Uri = salt.Uri.of("app:/site/index.html")
+const SHEET: salt.SourceUri = salt.SourceUri.of("app:/sheets/site.xsl")
+const BOOKS: salt.SourceUri = salt.SourceUri.of("app:/data/books.xml")
+const INDEX: salt.DestinationUri = salt.DestinationUri.of("app:/site/index.html")
 
 fn run() -> str needs { std.sys.Fs, std.sys.Stdio } fails { salt.Err } {
     provide { examples.Folder("examples") } {
-        let w = salt.World.new()
-        let files = w.transform_to(SHEET, BOOKS, INDEX)?
+        let files = salt.World.new().transform_to(SHEET, BOOKS, INDEX)?
         "In ${examples.OUT}:\n${std.text.join([f.text() for f in files], "\n")}\n"
     }
 }
@@ -26,8 +25,7 @@ test "a page for each author" {
 test "a stylesheet cannot write elsewhere" {
     provide { std.sys.Host, examples.Folder("examples") } {
         for uri in ["app:/../elsewhere.html", "file:///C:/elsewhere.html"] {
-            let w = salt.World.new()
-            assert (try w.transform_to(SHEET, BOOKS, salt.Uri.of(uri))) is .Err(salt.Err { code: "XTDE1460", .. })
+            assert (try salt.World.new().transform_to(SHEET, BOOKS, salt.DestinationUri.of(uri))) is .Err(salt.Err { code: "XTDE1460", .. })
         }
     }
 }

@@ -53,8 +53,9 @@ every file.
   heap (`keep`). When in doubt, `keep`.
 * **`w.tree`** says where instructions write: to the builder on top, or as items on the stack. Whoever changes it puts
   it back. `w.xc.temp` says that this is a temporary output state, where `xsl:result-document` is an error.
-* **Places and texts are different types.** What users see takes `Uri`, which is absolute, or `str` for a text, never `str` for both. Inside, a URI is a symbol or a
-  `str` that `resolve_uri` made, and `fetch_at` turns it into a `Uri` for `Outside`. New public functions follow this.
+* **Types say what is meant.** What users see takes a `SourceUri` for something to read, a `DestinationUri` for something to write, a `Name` for a mode,
+  a template or a function, or a `str` for a text. Never a `str` for a place, or a `u32` for anything. Inside, a URI is a symbol or a `str` that `resolve_uri` made, and `fetch_at` turns it into a `SourceUri` for `Outside`. New public functions
+  follow this.
 * **Errors.** `w.save()` and `w.restore(m)` put the stacks back; only code that catches an error needs them. Code between
   the two may leave everything in disorder. An error gets its line from the innermost instruction (`World.placed`).
 * **Static errors** are collected in `w.reported`: `World.content` goes on after a bad instruction, and `compile_package`

@@ -58,21 +58,26 @@ stylesheets and print the same.
 | --- | --- |
 | `Processor`, `XsltCompiler`, `Xslt30Transformer` | `World`, for all of it |
 | `compile` | `compile_sheet` for a URI, `compile_text` for a text |
-| `XsltExecutable`, used many times | a `World` that is compiled, and `clone()` for each run |
+| `XsltExecutable`, used many times | `Stylesheet`, and `start()` where Saxon has `load30()` |
 | `XdmItem`, `XdmValue` | `Val`, for both |
-| `applyTemplates`, `callTemplate` | `transform`, or `run_sheet` for the value |
+| `applyTemplates`, `callTemplate` | `transform`, `transform_text`, `transform_to`, or `run_sheet` for the value |
 | `callFunction` | `call_function` |
+| `QName`, `setInitialMode` | `Name`, `mode:` |
 | `setStylesheetParameters` | `param`, `param_val` |
 | `Serializer` | `write_result`; `main_props` and `write` for bytes |
 | `ResourceResolver`, `UnparsedTextURIResolver` | `Outside.fetch` |
 | `setResultDocumentHandler` | `Outside.store` |
 | `setErrorList`, `setMessageHandler` | `salt.mistakes` or `w.reported`, `w.messages()` or `Outside.message` |
 
-## Three words
+## The words
 
-* **`World`** holds everything of one run: documents, stylesheet, results. What you get from it means nothing in another one.
-* **`Uri`** is where something is: a stylesheet, a document, a result. `salt.Uri.of("app:/books.xsl")`, best as a constant, as the compiler then checks it. A text with XML
-  in it is a `str`. The two cannot be mixed up: where one is wanted, the other does not compile. `salt.read_text(uri)?` gets from the first to the second.
+* **`World`** holds everything of one run: documents, stylesheet, results. What you get from it means nothing in another one. The functions that do a whole
+  transformation take it with them, so the compiler sees to it that none is used twice.
+* **`Stylesheet`** is one that is compiled, for as many runs as you like: `salt.Stylesheet.load(SHEET)?`. Each run has a world of its own.
+* **`SourceUri`** is where something is to be read, and **`DestinationUri`** where a result is to be written: `salt.SourceUri.of("app:/books.xsl")`, best as a
+  constant, as the compiler then checks it. A text with XML in it is a `str`. None of the three can be taken for another, so a mistake does not compile.
+  `salt.read_text(uri)?` gives the text at a source.
+* **`Name`** is what a mode, a template or a function is called: `salt.Name.of("csv")`, or with a namespace `salt.Name.of("total", "urn:example:prices")`.
 * **`Val`** is a value of XPath: any number of items, also none. Whatever goes in as a parameter or comes out as a result is one.
 
 | In XPath | Blood makes it with | Blood reads it with |
@@ -92,19 +97,22 @@ The least that you need. `Outside.Nothing` says that the stylesheet can read not
 <!-- code examples/hello.blood: fn run -->
 ```blood
 fn run() -> str fails { salt.Err } {
-    provide { salt.Outside.Nothing } { salt.transform_text(Texts {}.sheet, Texts {}.books)? }
+    provide { salt.Outside.Nothing } { salt.World.new().transform_text(Texts {}.sheet, Texts {}.books)? }
 }
 ```
 
 `transform_text` is a shortcut in the library, and this is all of it. The other examples use these parts when they need something in between:
 
-<!-- code salt/embed.blood: pub fn transform_text -->
+<!-- code salt/embed.blood: pub fn World.transform_text -->
 ```blood
-/// Applies the stylesheet in one text to the document in another. Without a document it starts with `xsl:initial-template`.
-pub fn transform_text(sheet: str, source: str = "") -> str needs { Outside } fails { Err } {
-    let w = World.new()
+/// The same with texts.
+pub fn World.transform_text(move w: World, sheet: str, source: str = "", run: Run = Run {}) -> str needs { Outside } fails { Err } {
+    let w = w
     w.compile_text(sheet)?
-    if source.is_empty() { w.finish_with(Run {})? } else { w.finish_with(Run { context: w.parse_doc(source)? })? }
+    let run = run.clone()
+    if !source.is_empty() { run.context = w.parse_doc(source)? }
+    let v = w.run_sheet(run)?
+    w.write_result(v)?
 }
 ```
 
@@ -264,11 +272,11 @@ part to copy with care**: whatever `fetch` returns, any stylesheet can read, and
 ///
 /// This is the place that decides what a stylesheet can see. It can ask for any URI, so say yes to what you know, and no to the rest.
 pub layer Folder(dir: str): salt.Outside needs { std.sys.Fs, std.sys.Stdio } {
-    fn fetch(uri: salt.Uri) -> Vec<u8> fails { salt.Err } {
+    fn fetch(uri: salt.SourceUri) -> Vec<u8> fails { salt.Err } {
         let path = inside(uri) ?? { fail salt.err("FODC0002", "$uri is not for stylesheets") }
         std.sys.Fs.read("${at(dir)}/$path") catch { std.sys.IoError { .. } => { fail salt.err("FODC0002", "cannot read $uri") } }
     }
-    fn store(uri: salt.Uri, bytes: Vec<u8>) -> () fails { salt.Err } {
+    fn store(uri: salt.DestinationUri, bytes: Vec<u8>) -> () fails { salt.Err } {
         let path = inside(uri) ?? { fail salt.err("XTDE1460", "will not write to $uri") }
         let file = "${at(OUT)}/$path"
         let done = try {
@@ -277,7 +285,7 @@ pub layer Folder(dir: str): salt.Outside needs { std.sys.Fs, std.sys.Stdio } {
         }
         if done is .Err(_) { fail salt.err("SENR0001", "cannot write $file") }
     }
-    fn collection(uri: salt.Uri) -> Vec<salt.Uri> fails { salt.Err } { fail salt.err("FODC0002", "there is no collection $uri") }
+    fn collection(uri: salt.SourceUri) -> Vec<salt.SourceUri> fails { salt.Err } { fail salt.err("FODC0002", "there is no collection $uri") }
     /// What `xsl:message` says.
     fn message(text: str) -> () { std.sys.Stdio.eprintln(text) }
     /// Environment variables often hold passwords.
@@ -290,7 +298,7 @@ pub layer Folder(dir: str): salt.Outside needs { std.sys.Fs, std.sys.Stdio } {
 ```blood
 /// The path of an `app:/` URI, or nothing when it could lead out of the folder. It only looks at the name: a link in the
 /// folder leads where it leads, so do not let strangers make those.
-pub fn inside(uri: salt.Uri) -> Option<str> {
+pub fn inside<T: salt.Location>(uri: T) -> Option<str> {
     let text = uri.text()
     if !text.starts_with("app:/") { return .None }
     let path: str = text[5..].clone()
@@ -303,7 +311,7 @@ pub fn inside(uri: salt.Uri) -> Option<str> {
 }
 ```
 
-`SHEET` and `BOOKS` are constants, `salt.Uri.of("app:/sheets/books.xsl")` and `salt.Uri.of("app:/data/books.xml")`. The first is a file now, and what it imports is found too. `w.param` takes a text
+`SHEET` and `BOOKS` are constants, `salt.SourceUri.of("app:/sheets/books.xsl")` and `salt.SourceUri.of("app:/data/books.xml")`. The first is a file now, and what it imports is found too. `w.param` takes a text
 from outside, as from a form, which becomes what the stylesheet declares. `w.param_val` takes any value:
 
 <!-- code examples/books.blood: fn run -->
@@ -581,14 +589,14 @@ public static void main(String[] args) throws SaxonApiException {
 
 ## site: several files
 
-`transform_to` does the whole job for files: read, transform, and write the result and everything from `xsl:result-document`. It gives you the names:
+`transform_to` takes two sources and a destination, and does the whole job: read, transform, and write the result and everything from `xsl:result-document`. It says
+where it all is:
 
 <!-- code examples/site.blood: fn run -->
 ```blood
 fn run() -> str needs { std.sys.Fs, std.sys.Stdio } fails { salt.Err } {
     provide { examples.Folder("examples") } {
-        let w = salt.World.new()
-        let files = w.transform_to(SHEET, BOOKS, INDEX)?
+        let files = salt.World.new().transform_to(SHEET, BOOKS, INDEX)?
         "In ${examples.OUT}:\n${std.text.join([f.text() for f in files], "\n")}\n"
     }
 }
@@ -602,8 +610,7 @@ The library cannot write files itself. It asks `Outside.store`, as it asks `fetc
 test "a stylesheet cannot write elsewhere" {
     provide { std.sys.Host, examples.Folder("examples") } {
         for uri in ["app:/../elsewhere.html", "file:///C:/elsewhere.html"] {
-            let w = salt.World.new()
-            assert (try w.transform_to(SHEET, BOOKS, salt.Uri.of(uri))) is .Err(salt.Err { code: "XTDE1460", .. })
+            assert (try salt.World.new().transform_to(SHEET, BOOKS, salt.DestinationUri.of(uri))) is .Err(salt.Err { code: "XTDE1460", .. })
         }
     }
 }
@@ -669,20 +676,21 @@ public static void main(String[] args) throws SaxonApiException {
 </xsl:function>
 ```
 
-A `World` runs once. To use a stylesheet again, compile it, keep that `World` as it is, and run copies. That works for whole
-transformations just as well as for functions, and a copy can go to another thread:
+`salt.Stylesheet.load(SHEET)?` compiles it once. `start` gives a world for one run, with the compiled stylesheet in it, which takes far less time than compiling. It can also
+go to another thread:
 
-<!-- code examples/prices.blood: fn Rules.total -->
+<!-- code examples/prices.blood: fn total -->
 ```blood
-/// Calls `p:total`. A world runs once, so each call has a copy. That takes a few microseconds.
-fn Rules.total(r: Rules, price: str, copies: i64, country: str) -> str needs { salt.Outside } fails { salt.Err } {
-    let w = r.ready.clone()
+/// Calls `p:total`. Each call is a run of its own.
+fn total(rules: salt.Stylesheet, price: str, copies: i64, country: str) -> str needs { salt.Outside } fails { salt.Err } {
+    let w = rules.start()
     // Untyped, so that the text becomes the decimal that the function wants. With an f64, 0.1 would not be 0.1 any more.
-    let args = [w.untyped(price), w.val(copies), w.val(country)]
-    let total = w.call_function(w.name_in("urn:example:prices", "total"), args.to_vec())?
-    w.to_text(total)?
+    let v = w.call_function(TOTAL, [w.untyped(price), w.val(copies), w.val(country)])?
+    w.to_text(v)?
 }
 ```
+
+When a run is a whole transformation, `transform` and `transform_to` of the stylesheet do it without `start`, as in [swap](#swap-fpml-514).
 
 <!-- output prices -->
 ```
@@ -719,7 +727,7 @@ fn attempt(body: str) -> str needs { salt.Outside } {
     let w = salt.World.new()
     let result = try {
         // The URI is made up. Errors name it, so with files it is that of the file.
-        w.compile_text("$START$body$END", salt.Uri.of("app:/my.xsl"))?
+        w.compile_text("$START$body$END", salt.SourceUri.of("app:/my.xsl"))?
         w.write_result(w.run_sheet(context: w.parse_doc("<books/>")?)?)?
     }
     // The messages are there after an error too.
@@ -801,7 +809,7 @@ a line for each, and nothing when all is well:
 test "nothing is wrong with the stylesheets of the examples" {
     provide { std.sys.Host, examples.Folder("examples") } {
         for f in std.sys.Fs.list(examples.at("examples/sheets"))? {
-            let sheet = salt.Uri.of("app:/sheets/${f.name}")
+            let sheet = salt.SourceUri.of("app:/sheets/${f.name}")
             assert salt.mistakes(salt.read_text(sheet)?, sheet) == ""
         }
     }
@@ -891,25 +899,17 @@ document is valid by the schema of FpML.
 </xsl:function>
 ```
 
-It has two ways out: a page for people, and a mode for spreadsheets. The mode is chosen in Blood:
-
-<!-- code examples/swap.blood: fn csv -->
-```blood
-/// For a spreadsheet: the stylesheet starts in the mode `csv`.
-fn csv() -> str needs { salt.Outside } fails { salt.Err } {
-    let w = salt.World.new()
-    w.transform(SHEET, TRADE, mode: .Some(w.name_of("csv")))?
-}
-```
+It has two ways out: a page for people, and a mode for spreadsheets. The mode is chosen in Blood, with `const CSV: salt.Name = salt.Name.of("csv")`:
 
 <!-- code examples/swap.blood: fn run -->
 ```blood
 fn run() -> str needs { std.sys.Fs, std.sys.Stdio } fails { salt.Err } {
     provide { examples.Folder("examples") } {
-        // For people: a page, straight into a file.
-        let w = salt.World.new()
-        let files = w.transform_to(SHEET, TRADE, PAGE)?
-        "${csv()?}\nIn ${examples.OUT}: ${files[0]}\n"
+        // Compiled once, for two runs.
+        let swap = salt.Stylesheet.load(SHEET)?
+        let files = swap.transform_to(TRADE, PAGE)?
+        let csv = swap.transform(TRADE, mode: CSV)?
+        "$csv\nIn ${examples.OUT}: ${files[0]}\n"
     }
 }
 ```
@@ -935,12 +935,11 @@ In build/examples/out: app:/swap.html
 <!-- code examples/java/Swap.java: static void transform -->
 ```java
 // Runs the stylesheet on the trade, starting in a mode: null is the default one.
-static void transform(String mode, Processor saxon, Serializer out) throws SaxonApiException {
-    XdmNode doc = saxon.newDocumentBuilder().build(new File("examples/data/swap.xml"));
-    Xslt30Transformer t = saxon.newXsltCompiler().compile(new File("examples/sheets/swap.xsl")).load30();
-    t.setGlobalContextItem(doc);
+static void transform(XsltExecutable swap, XdmNode trade, String mode, Serializer out) throws SaxonApiException {
+    Xslt30Transformer t = swap.load30();
+    t.setGlobalContextItem(trade);
     if (mode != null) t.setInitialMode(new QName(mode));
-    t.applyTemplates(doc, out);
+    t.applyTemplates(trade, out);
 }
 ```
 
@@ -961,11 +960,7 @@ fn sum(n: i64, stack: u64) -> str {
         let w = salt.World.new()
         w.on_stack(stack)
         w.param_val("n", w.val(n))
-        let result = try {
-            w.compile_text(Texts {}.sum)?
-            w.to_text(w.run_sheet()?)?
-        }
-        match result { .Ok(s) => s, .Err(e) => e.show() }
+        match try w.transform_text(Texts {}.sum) { .Ok(s) => s, .Err(e) => e.show() }
     }
 }
 ```

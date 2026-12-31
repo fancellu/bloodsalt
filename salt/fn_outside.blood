@@ -90,7 +90,7 @@ fn World.fn_outside(mut w: World, g: Builtin, sc: u32, a: Args) needs { Outside 
         },
         .Collection | .UriCollection => {
             let uri: str = if a.n == 0 || a.len(0) == 0 { "" } else { w.arg_uri(a, 0, sc, "FODC0004")? }
-            let list = Outside.collection(Uri { text: uri })?
+            let list = Outside.collection(SourceUri { text: uri })?
             for at in list {
                 let u = at.text()
                 if g.f == .UriCollection {

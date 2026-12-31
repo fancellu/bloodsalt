@@ -8,11 +8,11 @@ const OUT: str = "build/examples/out"
 ///
 /// This is the place that decides what a stylesheet can see. It can ask for any URI, so say yes to what you know, and no to the rest.
 pub layer Folder(dir: str): salt.Outside needs { std.sys.Fs, std.sys.Stdio } {
-    fn fetch(uri: salt.Uri) -> Vec<u8> fails { salt.Err } {
+    fn fetch(uri: salt.SourceUri) -> Vec<u8> fails { salt.Err } {
         let path = inside(uri) ?? { fail salt.err("FODC0002", "$uri is not for stylesheets") }
         std.sys.Fs.read("${at(dir)}/$path") catch { std.sys.IoError { .. } => { fail salt.err("FODC0002", "cannot read $uri") } }
     }
-    fn store(uri: salt.Uri, bytes: Vec<u8>) -> () fails { salt.Err } {
+    fn store(uri: salt.DestinationUri, bytes: Vec<u8>) -> () fails { salt.Err } {
         let path = inside(uri) ?? { fail salt.err("XTDE1460", "will not write to $uri") }
         let file = "${at(OUT)}/$path"
         let done = try {
@@ -21,7 +21,7 @@ pub layer Folder(dir: str): salt.Outside needs { std.sys.Fs, std.sys.Stdio } {
         }
         if done is .Err(_) { fail salt.err("SENR0001", "cannot write $file") }
     }
-    fn collection(uri: salt.Uri) -> Vec<salt.Uri> fails { salt.Err } { fail salt.err("FODC0002", "there is no collection $uri") }
+    fn collection(uri: salt.SourceUri) -> Vec<salt.SourceUri> fails { salt.Err } { fail salt.err("FODC0002", "there is no collection $uri") }
     /// What `xsl:message` says.
     fn message(text: str) -> () { std.sys.Stdio.eprintln(text) }
     /// Environment variables often hold passwords.
@@ -31,7 +31,7 @@ pub layer Folder(dir: str): salt.Outside needs { std.sys.Fs, std.sys.Stdio } {
 
 /// The path of an `app:/` URI, or nothing when it could lead out of the folder. It only looks at the name: a link in the
 /// folder leads where it leads, so do not let strangers make those.
-pub fn inside(uri: salt.Uri) -> Option<str> {
+pub fn inside<T: salt.Location>(uri: T) -> Option<str> {
     let text = uri.text()
     if !text.starts_with("app:/") { return .None }
     let path: str = text[5..].clone()
@@ -60,9 +60,9 @@ fn is_device(name: str) -> bool {
 }
 
 test "nothing leads out of the folder" {
-    assert inside(salt.Uri.of("app:/data/books.xml")) == .Some("data/books.xml")
-    assert inside(salt.Uri.of("app:/comics/console.xml")) == .Some("comics/console.xml")
+    assert inside(salt.SourceUri.of("app:/data/books.xml")) == .Some("data/books.xml")
+    assert inside(salt.SourceUri.of("app:/comics/console.xml")) == .Some("comics/console.xml")
     for u in ["file:///etc/passwd", "app:/../secret", "app:/a/../../secret", "app:/C:/secret", "app://host/share", "app:/..\\secret", "app:/%2e%2e/secret", "app:/.. /secret", "app:/", "app:/a/", "app:/a//b", "app:/NUL", "app:/data/con.xml", "app:/COM1", "http://x/"] {
-        assert inside(salt.Uri.of(u)) is .None
+        assert inside(salt.SourceUri.of(u)) is .None
     }
 }

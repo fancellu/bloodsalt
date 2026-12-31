@@ -5,14 +5,14 @@ namespace files
 /// More than this is not read.
 const MAX_BYTES: u64 = 200_000_000
 
-pub fn is_web(uri: salt.Uri) -> bool {
+pub fn is_web(uri: salt.SourceUri) -> bool {
     let s = std.text.ascii_lower_str(uri.text())
     s.starts_with("http://") || s.starts_with("https://")
 }
 
 /// What a web server gives for a URI, after redirects. When the server says which encoding text is in, that counts more
 /// than anything in the text: it comes back as UTF-8 with a byte order mark, which no one can take for something else.
-pub fn web_get(uri: salt.Uri) -> Vec<u8> needs { std.sys.Process } fails { salt.Err } {
+pub fn web_get(uri: salt.SourceUri) -> Vec<u8> needs { std.sys.Process } fails { salt.Err } {
     let cmd = std.sys.command("curl")
     // `-q` comes first, so that a .curlrc changes nothing. It stays with http and https, whatever a server says, and `--url` keeps the URI from being read as an option.
     for a in ["-q", "--silent", "--show-error", "--fail", "--location", "--max-redirs", "10", "--max-time", "60", "--proto", "=http,https",
@@ -42,8 +42,8 @@ fn charset_of(media: str) -> str {
 }
 
 test "web addresses" {
-    assert is_web(salt.Uri.of("HTTPS://example.com/"))
-    assert !is_web(salt.Uri.of("file:///http://"))
+    assert is_web(salt.SourceUri.of("HTTPS://example.com/"))
+    assert !is_web(salt.SourceUri.of("file:///http://"))
 }
 
 test "the encoding in a media type" {

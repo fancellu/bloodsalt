@@ -153,15 +153,21 @@ test "parameters" {
 
 /// Does the user name something on another computer? Then other files there are fine too.
 fn on_share(o: Options) -> bool needs { std.sys.FsSys } {
-    for p in [o.xsl.clone(), o.source.clone(), o.out.clone(), o.baseout.clone()] { if !p.is_empty() && files.is_remote(uri_of(p)) { return true } }
-    for p in o.libs { if files.is_remote(uri_of(p)) { return true } }
-    files.is_remote(uri_of("x"))
+    for p in [o.xsl.clone(), o.source.clone(), o.out.clone(), o.baseout.clone()] { if !p.is_empty() && files.is_remote(source(p)) { return true } }
+    for p in o.libs { if files.is_remote(source(p)) { return true } }
+    files.is_remote(source("x"))
 }
 
+/// What is to be read, as named on the command line.
+fn source(path: str) -> salt.SourceUri needs { std.sys.FsSys } { salt.SourceUri.of(uri_of(path)) }
+
+/// What is to be written.
+fn destination(path: str) -> salt.DestinationUri needs { std.sys.FsSys } { salt.DestinationUri.of(uri_of(path)) }
+
 /// The URI of a file named on the command line. What looks like a URI already is one.
-fn uri_of(path: str) -> salt.Uri needs { std.sys.FsSys } {
+fn uri_of(path: str) -> str needs { std.sys.FsSys } {
     let low = std.text.ascii_lower_str(path)
-    if low.starts_with("http://") || low.starts_with("https://") || low.starts_with("file:") { return salt.Uri.of(path) }
+    if low.starts_with("http://") || low.starts_with("https://") || low.starts_with("file:") { return path.clone() }
     let p = path.replace("\\", "/")
     let b: [u8] = p
     let full: str = if p.starts_with("/") || b.len() > 1 && b[1] == ':' { p.clone() } else {
@@ -169,33 +175,27 @@ fn uri_of(path: str) -> salt.Uri needs { std.sys.FsSys } {
         "${dir.replace("\\", "/")}/$p"
     }
     // Resolving takes out `.` and `..`. The path of a share would look like the name of a computer there.
-    let u = files.to_uri(full)
+    let u = files.source(full)
     let rest = salt.own(u.text()[7..])
-    if rest.starts_with("//") { u } else { u.join(rest) }
+    if rest.starts_with("//") { u.text() } else { u.join(rest).text() }
 }
 
 test "dots in paths" {
     provide { std.sys.FsSys } {
-        assert uri_of("C:/a/./b/../c.xml").text() == "file:///C:/a/c.xml"
-        assert uri_of("//host/share/c.xml").text() == "file:////host/share/c.xml"
+        assert uri_of("C:/a/./b/../c.xml") == "file:///C:/a/c.xml"
+        assert uri_of("//host/share/c.xml") == "file:////host/share/c.xml"
     }
 }
 
-/// A name from the command line: `Q{uri}local`, or in no namespace.
-fn name_of(mut w: salt.World, s: str) -> u32 {
-    if s.starts_with("Q{") && (try s.find("}")).ok() is .Some(i) { return w.name_in(salt.own(s[2..i]), salt.own(s[i + 1..])) }
-    w.name_of(s)
-}
-
 fn read_source(mut w: salt.World, path: str) -> salt.Val needs { salt.Outside, std.sys.Stdio, std.sys.FsSys } fails { salt.Err } {
-    if path != "-" { return w.load_doc(uri_of(path))? }
+    if path != "-" { return w.load_doc(source(path))? }
     let bytes = std.sys.Stdio.read_all_bytes(std.u64.MAX) catch { std.sys.IoError { .. } => { fail salt.err("FODC0002", "cannot read standard input") } }
     w.parse_doc(salt.decode_xml(bytes.into_vec())?)?
 }
 
 /// The value of an XPath expression on the command line.
 fn xpath_value(mut w: salt.World, text: str, on: salt.Val) -> salt.Val needs { salt.Outside, std.sys.FsSys } fails { salt.Err } {
-    let c = w.xpath_context(uri_of("x"))
+    let c = w.xpath_context(source("x"))
     let e = w.compile(mut c, text) catch {
         e => {
             if e.code == "XPST0003" && lost_names(text) { fail salt.Err { msg: "${e.msg}\n  The names after $$ are gone: in double quotes the shell replaces them. Use single quotes.", ..e } }
@@ -245,20 +245,19 @@ fn run(o: Options, stack: u64) needs { salt.Outside, std.sys.Fs, std.sys.FsSys, 
         print("${w.show(v)?}\n")?
         return
     }
-    let main = uri_of(o.xsl)
-    for l in o.libs { w.add_package(uri_of(l))? }
+    let main = source(o.xsl)
+    for l in o.libs { w.add_package(source(l))? }
     let r = salt.Run {}
     for p in o.params {
         if p.0 == '!' { continue }
-        let name = name_of(mut w, p.1)
         let v: salt.Val = match p.0 {
             '?' => xpath_value(mut w, p.2, salt.Val {})?,
-            '+' => w.load_doc(uri_of(p.2))?,
+            '+' => w.load_doc(source(p.2))?,
             // Untyped, so that it becomes whatever the parameter wants.
             _ => w.untyped(p.2),
         }
         // Before anything is compiled, as it may be static.
-        w.params.insert(name, v)
+        w.param_val(p.1, v)
     }
     w.compile_sheet(main) catch {
         e => {
@@ -270,14 +269,14 @@ fn run(o: Options, stack: u64) needs { salt.Outside, std.sys.Fs, std.sys.FsSys, 
         },
     }
     if !o.source.is_empty() { r.context = read_source(mut w, o.source)? }
-    if o.template is .Some(t) { r.template = name_of(mut w, t) }
-    if o.mode is .Some(m) { r.mode = .Some(if m == "#unnamed" { salt.NONE } else { name_of(mut w, m) }) }
-    r.base_out = uri_of(if !o.baseout.is_empty() { o.baseout } else if !o.out.is_empty() { o.out } else { "x" })
+    if o.template is .Some(t) { r.template = salt.Name.parse(t)? }
+    if o.mode is .Some(m) { r.mode = if m == "#unnamed" { salt.Name.UNNAMED } else { salt.Name.parse(m)? } }
+    r.base_out = destination(if !o.baseout.is_empty() { o.baseout } else if !o.out.is_empty() { o.out } else { "x" })
     let v = w.run_sheet(r)?
     let p = w.main_props()
     for q in o.params { if q.0 == '!' { w.set_param(mut p, q.1, q.2, 0, true, "SEPM0016")? } }
     let bytes = w.write_bytes(v, p)?
-    if o.out.is_empty() { print(bytes)? } else { salt.Outside.store(uri_of(o.out), bytes)? }
+    if o.out.is_empty() { print(bytes)? } else { salt.Outside.store(destination(o.out), bytes)? }
     let _ = w.store_results()?
 }
 

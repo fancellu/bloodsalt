@@ -22,11 +22,7 @@ fn sum(n: i64, stack: u64) -> str {
         let w = salt.World.new()
         w.on_stack(stack)
         w.param_val("n", w.val(n))
-        let result = try {
-            w.compile_text(Texts {}.sum)?
-            w.to_text(w.run_sheet()?)?
-        }
-        match result { .Ok(s) => s, .Err(e) => e.show() }
+        match try w.transform_text(Texts {}.sum) { .Ok(s) => s, .Err(e) => e.show() }
     }
 }
 

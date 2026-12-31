@@ -20,6 +20,9 @@ fn cat_name(cat: salt.World, n: u32, s: str, mut w: salt.World) -> u32 {
     w.name_in(cat_uri(cat, n, p), l)
 }
 
+/// The same for the library.
+fn named(cat: salt.World, n: u32, s: str, mut w: salt.World) -> salt.Name { w.name_at(cat_name(cat, n, s, mut w)) }
+
 fn cat_uri(cat: salt.World, n: u32, p: str) -> str {
     if p.is_empty() { return "" }
     if p == "xsl" { return salt.own(salt.NS_XSL) }
@@ -30,7 +33,7 @@ fn cat_uri(cat: salt.World, n: u32, p: str) -> str {
 }
 
 /// A static context for expressions in the catalog.
-fn cat_comp(cat: salt.World, n: u32, base: salt.Uri, mut w: salt.World) -> salt.Comp {
+fn cat_comp(cat: salt.World, n: u32, base: salt.SourceUri, mut w: salt.World) -> salt.Comp {
     let c = w.xpath_context(base)
     c.sc.pkg = w.pr.main
     for b in cat.nsmaps[cat.nodes[n].nsm] {
@@ -44,7 +47,7 @@ fn cat_comp(cat: salt.World, n: u32, base: salt.Uri, mut w: salt.World) -> salt.
 }
 
 /// Evaluates `select` of an element in the catalog, and applies its `as`.
-fn cat_value(cat: salt.World, n: u32, base: salt.Uri, mut w: salt.World, cx: salt.Focus) -> salt.Val needs { salt.Outside } fails { salt.Err } {
+fn cat_value(cat: salt.World, n: u32, base: salt.SourceUri, mut w: salt.World, cx: salt.Focus) -> salt.Val needs { salt.Outside } fails { salt.Err } {
     let c = cat_comp(cat, n, base, mut w)
     let e = w.compile(mut c, attr(cat, n, "select") ?? "()")?
     let old = w.cx
@@ -84,9 +87,9 @@ fn xslt_places(cat: salt.World, t: u32, env: u32, dir: str) -> Places {
 pub struct Made { pub o: Outcome, pub doc: u32 = salt.NONE }
 
 /// Compiles and runs what a test describes.
-fn perform(cat: salt.World, t: u32, env: u32, dir: str, set_uri: salt.Uri, mut w: salt.World) -> Outcome needs { salt.Outside } fails { salt.Err } {
+fn perform(cat: salt.World, t: u32, env: u32, dir: str, set_uri: salt.SourceUri, mut w: salt.World) -> Outcome needs { salt.Outside } fails { salt.Err } {
     // The stylesheet, and packages that it can use.
-    let main = salt.Uri.NOWHERE
+    let main = salt.SourceUri.NOWHERE
     let sheets = elems(cat, t, "stylesheet")
     sheets.append_move(elems(cat, t, "package"))
     if env != salt.NONE {
@@ -96,9 +99,9 @@ fn perform(cat: salt.World, t: u32, env: u32, dir: str, set_uri: salt.Uri, mut w
     for s in sheets {
         let f = attr(cat, s, "file") ?? continue
         let role = attr(cat, s, "role") ?? "principal"
-        let uri = files.to_uri(std.path.join(dir, f))
+        let uri = files.source(std.path.join(dir, f))
         if role == "principal" {
-            if main.is_nowhere() { main = uri.clone() }
+            if main.text().is_empty() { main = uri.clone() }
         }
         if cat.local(cat.nodes[s].name) == "package" {
             let (name, version) = package_id(uri)
@@ -116,10 +119,10 @@ fn perform(cat: salt.World, t: u32, env: u32, dir: str, set_uri: salt.Uri, mut w
     }
     let r = salt.Run {}
     // `<source role="." defines-stylesheet="true">`: the document says which stylesheet it wants.
-    if main.is_nowhere() {
+    if main.text().is_empty() {
         for s in both(cat, t, env, "source") {
             if attr(cat, s, "defines-stylesheet") is .Some(_) {
-                let u = files.to_uri(std.path.join(dir, attr(cat, s, "file") ?? ""))
+                let u = files.source(std.path.join(dir, attr(cat, s, "file") ?? ""))
                 let d = w.load_doc(u)?
                 let .Node(root) = w.val_at(d, 0) else { continue }
                 let i = w.first_child(root)
@@ -130,7 +133,7 @@ fn perform(cat: salt.World, t: u32, env: u32, dir: str, set_uri: salt.Uri, mut w
                             let q = text.byte(k + 5)
                             let e = k + 6
                             while e < text.len() && text.byte(e) != q { e += 1 }
-                            if main.is_nowhere() { main = u.join(salt.own(text[k + 6..e])) }
+                            if main.text().is_empty() { main = u.join(salt.own(text[k + 6..e])) }
                         }
                     }
                     i = w.next_sibling(i)
@@ -141,7 +144,7 @@ fn perform(cat: salt.World, t: u32, env: u32, dir: str, set_uri: salt.Uri, mut w
     w.compile_sheet(main)?
     for p in ps {
         if (attr(cat, p, "static") ?? "no") == "yes" { continue }
-        r.params.push((cat_name(cat, p, attr(cat, p, "name") ?? "", mut w), cat_value(cat, p, set_uri, mut w, salt.Focus {})?))
+        r.params.push(given(cat, p, set_uri, mut w, salt.Focus {})?)
     }
     // The source document, after the stylesheet has said what to strip.
     for s in both(cat, t, env, "source") {
@@ -149,7 +152,7 @@ fn perform(cat: salt.World, t: u32, env: u32, dir: str, set_uri: salt.Uri, mut w
         let role = attr(cat, s, "role") ?? ""
         if role != "." || r.context.n > 0 { continue }
         let d = match attr(cat, s, "file") {
-            .Some(f) => w.load_doc(match attr(cat, s, "uri") { .Some(u) => set_uri.join(u), .None => files.to_uri(std.path.join(dir, f)) })?,
+            .Some(f) => w.load_doc(match attr(cat, s, "uri") { .Some(u) => set_uri.join(u), .None => files.source(std.path.join(dir, f)) })?,
             .None => {
                 let body = elem(cat, s, "content")
                 if body == salt.NONE && attr(cat, s, "select") is .Some(_) {
@@ -170,27 +173,27 @@ fn perform(cat: salt.World, t: u32, env: u32, dir: str, set_uri: salt.Uri, mut w
         if v.n > 0 { r.context = v }
     }
     for i in both(cat, t, env, "initial-template") {
-        if r.template != salt.NONE { continue }
-        r.template = cat_name(cat, i, attr(cat, i, "name") ?? "", mut w)
-        for p in elems(cat, i, "param") { r.passed.push(passed_param(cat, p, set_uri, mut w, cx)?) }
+        if !r.template.is_none() { continue }
+        r.template = named(cat, i, attr(cat, i, "name") ?? "", mut w)
+        for p in elems(cat, i, "param") { r.passed.push(given(cat, p, set_uri, mut w, cx)?) }
     }
     for i in both(cat, t, env, "initial-mode") {
-        if attr(cat, i, "name") is .Some(m) && m == "#default" { r.mode = .Some(w.pr.pkgs[w.pr.main].default_mode) } else if attr(cat, i, "name") is .Some(m) { r.mode = .Some(if m == "#unnamed" { salt.NONE } else { cat_name(cat, i, m, mut w) }) }
+        if attr(cat, i, "name") is .Some(m) && m == "#default" { r.mode = w.name_at(w.pr.pkgs[w.pr.main].default_mode) } else if attr(cat, i, "name") is .Some(m) { r.mode = if m == "#unnamed" { salt.Name.UNNAMED } else { named(cat, i, m, mut w) } }
         if attr(cat, i, "select") is .Some(_) { r.select = .Some(cat_value(cat, i, set_uri, mut w, cx)?) }
-        for p in elems(cat, i, "param") { r.passed.push(passed_param(cat, p, set_uri, mut w, cx)?) }
+        for p in elems(cat, i, "param") { r.passed.push(given(cat, p, set_uri, mut w, cx)?) }
     }
     for i in both(cat, t, env, "initial-function") {
-        r.function = cat_name(cat, i, attr(cat, i, "name") ?? "", mut w)
+        r.function = named(cat, i, attr(cat, i, "name") ?? "", mut w)
         for p in elems(cat, i, "param") { r.args.push(cat_value(cat, p, set_uri, mut w, cx)?) }
     }
     // What is selected from the source is only for the initial mode.
-    if r.template != salt.NONE && r.select is .Some(v) { r.context = v }
-    r.base_out = set_uri.join("results/output.xml")
+    if !r.template.is_none() && r.select is .Some(v) { r.context = v }
+    r.base_out = salt.DestinationUri.of(set_uri.join("results/output.xml").text())
     let out = elem(cat, t, "output")
     if out == salt.NONE && env != salt.NONE { out = elem(cat, env, "output") }
     let text = out != salt.NONE && (attr(cat, out, "serialize") ?? "no") == "yes"
     if out != salt.NONE && (attr(cat, out, "tree") ?? "yes") == "no" { r.raw = true }
-    if out != salt.NONE && attr(cat, out, "file") is .Some(f) { r.base_out = set_uri.join(f) }
+    if out != salt.NONE && attr(cat, out, "file") is .Some(f) { r.base_out = salt.DestinationUri.of(set_uri.join(f).text()) }
     let v = w.run_sheet(r)?
     if !r.raw && !text && !(v.n == 1 && w.val_at(v, 0) is .Node(n) && w.nodes[n].kind is .Doc) {
         // The catalog wants a tree, whatever the output method is.
@@ -209,19 +212,19 @@ fn perform(cat: salt.World, t: u32, env: u32, dir: str, set_uri: salt.Uri, mut w
     o
 }
 
-fn passed_param(cat: salt.World, p: u32, base: salt.Uri, mut w: salt.World, cx: salt.Focus) -> salt.Passed needs { salt.Outside } fails { salt.Err } {
-    salt.Passed { name: cat_name(cat, p, attr(cat, p, "name") ?? "", mut w), val: cat_value(cat, p, base, mut w, cx)?, tunnel: (attr(cat, p, "tunnel") ?? "no") == "yes" }
+fn given(cat: salt.World, p: u32, base: salt.SourceUri, mut w: salt.World, cx: salt.Focus) -> salt.Given needs { salt.Outside } fails { salt.Err } {
+    salt.Given { name: named(cat, p, attr(cat, p, "name") ?? "", mut w), val: cat_value(cat, p, base, mut w, cx)?, tunnel: (attr(cat, p, "tunnel") ?? "no") == "yes" }
 }
 
 /// The name and version that a package gives itself.
-fn package_id(uri: salt.Uri) -> (str, str) needs { salt.Outside } {
+fn package_id(uri: salt.SourceUri) -> (str, str) needs { salt.Outside } {
     let w = engine()
     if (try w.add_package(uri)) is .Err(_) { return ("", "1") }
     (w.library[0].name.clone(), w.library[0].version.clone())
 }
 
 /// Checks an assertion of this suite; the ones it shares with QT3 are in [[check]].
-fn check_xslt(cat: salt.World, n: u32, dir: str, set_uri: salt.Uri, mut w: salt.World, o: Outcome) -> str needs { salt.Outside } {
+fn check_xslt(cat: salt.World, n: u32, dir: str, set_uri: salt.SourceUri, mut w: salt.World, o: Outcome) -> str needs { salt.Outside } {
     let what: str = cat.local(cat.nodes[n].name).to_owned()
     let c = cat_comp(cat, n, set_uri, mut w)
     match what {
@@ -350,13 +353,13 @@ pub fn run_xslt(root: str, set: str, wanted: Set<str>) needs { std.sys.Fs, std.s
                 env = salt.NONE
                 for x in elems(cat, r, "environment") { if (attr(cat, x, "name") ?? "") == q { env = x } }
             }
-            let why = run_sheet_case(cat, t, env, dir, files.to_uri(file))
+            let why = run_sheet_case(cat, t, env, dir, files.source(file))
             std.sys.Stdio.write_out(if why.is_empty() { "+\n" } else { "- ${why.replace("\n", " ")}\n" })?
         }
     }
 }
 
-fn run_sheet_case(cat: salt.World, t: u32, env: u32, dir: str, set_uri: salt.Uri) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+fn run_sheet_case(cat: salt.World, t: u32, env: u32, dir: str, set_uri: salt.SourceUri) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
     let q = elem(cat, t, "test")
     let places = xslt_places(cat, q, env, dir)
     provide { Disk(move places) } {
