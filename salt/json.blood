@@ -71,6 +71,9 @@ fn json_u(c: u32) -> str {
     "\\u$s"
 }
 
+/// The same as the output method `json` writes it, in small letters as in Saxon.
+fn json_u_low(c: u32) -> str { std.text.ascii_lower_str(json_u(c)) }
+
 /// Reads a string after its opening quote. With `escape`, special characters stay as escapes. The second answer says
 /// whether there are any.
 fn World.json_string(mut w: World, mut j: Json) -> (str, bool) needs { Outside } fails { Err } {
@@ -85,6 +88,14 @@ fn World.json_string(mut w: World, mut j: Json) -> (str, bool) needs { Outside }
         }
         if c < 32 { fail js_err(j, "a control character in a string") }
         if c != '\\' {
+            // DEL and what comes after it are control characters too.
+            if j.opts.escape && (c == 0x7F || c == 0xC2 && j.i + 1 < j.b.len() && j.b[j.i + 1] < 0xA0) {
+                let (u, next) = step_char(j.b, j.i)
+                out.push_str(json_u(u))
+                special = true
+                j.i = next
+                continue
+            }
             out.push_byte(c)
             j.i += 1
             continue
@@ -122,7 +133,7 @@ fn World.json_string(mut w: World, mut j: Json) -> (str, bool) needs { Outside }
                 10 => "\\n",
                 13 => "\\r",
                 9 => "\\t",
-                _ => if is_xml_char(u) { "" } else if u >= 0xD800 { written.clone() } else { json_u(u) },
+                _ => if is_xml_char(u) && !(u >= 127 && u < 160) { "" } else if u >= 0xD800 { written.clone() } else { json_u(u) },
             }
             if t != "" {
                 out.push_str(t)
@@ -410,8 +421,8 @@ pub fn World.json_to_xml(mut w: World, s: str, move opts: JsonOpts, base: str) -
 
 fn xj_err(msg: str) -> Err { err("FOJS0006", "this is not JSON as XML: $msg") }
 
-/// A string with the escapes that JSON needs. `escaped` says it has some already.
-pub fn json_escape(s: str, escaped: bool) -> str fails { Err } {
+/// A string with the escapes that JSON needs. `escaped` says it has some already, and `low` that codes have small letters.
+pub fn json_escape(s: str, escaped: bool, low: bool) -> str fails { Err } {
     let out = std.bytes.Bytes.new()
     let b: [u8] = s
     let i: u64 = 0
@@ -444,7 +455,7 @@ pub fn json_escape(s: str, escaped: bool) -> str fails { Err } {
             10 => out.push_str("\\n"),
             13 => out.push_str("\\r"),
             9 => out.push_str("\\t"),
-            _ => { if c < 32 || c >= 127 && c < 160 { out.push_str(json_u(c)) } else { push_char(mut out, c) } },
+            _ => { if c < 32 || c >= 127 && c < 160 { out.push_str(if low { json_u_low(c) } else { json_u(c) }) } else { push_char(mut out, c) } },
         }
         i = next
     }
@@ -503,7 +514,7 @@ fn World.xml_to_json_at(mut w: World, n: u32, j: JNames, mut out: std.bytes.Byte
             if map {
                 let k = w.attr_of(i, j.key) ?? { fail xj_err("an entry has no key") }
                 let s: str = w.view(w.nodes[k].at, w.nodes[k].n).to_owned()
-                let e = json_escape(s, w.xj_flag(i, j.esc_key)?)?
+                let e = json_escape(s, w.xj_flag(i, j.esc_key)?, false)?
                 if !seen.insert(json_plain(e)) { fail xj_err("the key ${show_short(s)} appears twice") }
                 out.push_str("\"$e\":")
                 if indent { out.push_str(" ") }
@@ -526,13 +537,13 @@ fn World.xml_to_json_at(mut w: World, n: u32, j: JNames, mut out: std.bytes.Byte
     }
     let s = text.to_str() ?? ""
     if x.name == j.string {
-        let e = json_escape(s, w.xj_flag(n, j.esc)?)?
+        let e = json_escape(s, w.xj_flag(n, j.esc)?, false)?
         out.push_str("\"$e\"")
     } else if x.name == j.number {
         let t = trim_ws(s)
         let d = parse_dbl(t) ?? { fail xj_err("${show_short(s)} is not a number") }
         if d.is_nan() || d.is_infinite() { fail xj_err("${show_short(s)} is not a number in JSON") }
-        out.push_str(json_number(d))
+        out.push_str(fmt_dbl(d))
     } else if x.name == j.boolean {
         match trim_ws(s) {
             "true" | "1" => out.push_str("true"),
@@ -577,11 +588,6 @@ fn json_plain(s: str) -> str {
 fn json_newline(mut out: std.bytes.Bytes, depth: u64) {
     out.push_str("\n")
     for _ in 0..depth { out.push_str("  ") }
-}
-
-/// A double as JSON writes it.
-pub fn json_number(d: f64) -> str {
-    fmt_dbl(d)
 }
 
 pub fn World.xml_to_json(mut w: World, n: u32, indent: bool) -> str fails { Err } {

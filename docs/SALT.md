@@ -4,6 +4,8 @@
 open a file or a connection. All that comes from outside comes through one service, `salt.Outside`, that the program
 provides. The [command line program](CLI.md) and the [test driver](SUITE.md) are two such programs.
 
+**[EXAMPLES.md](EXAMPLES.md) shows all of this in programs that run**, with what they print. Start there if you like to copy.
+
 This page is about using the library and finding your way in the code. [PLAN.md](PLAN.md) says why it is built like this,
 and [AGENTS.md](../AGENTS.md) has the rules to know before changing it.
 
@@ -25,7 +27,8 @@ layer Memory(move files: Vec<(str, str)>): salt.Outside {
 }
 ```
 
-`salt.Outside.Nothing` is a layer that refuses everything.
+`salt.Outside.Nothing` is a layer that refuses everything. For files there is a layer to copy in
+[folder.blood](../examples/folder.blood), which reads one folder. For `file:` URIs of the whole disk, [files](FILES.md) has the functions.
 
 | Method of `Outside` | What it gives |
 | --- | --- |
@@ -47,17 +50,19 @@ fn transform(sheet: str, source: str, title: str) -> str needs { salt.Outside } 
     let run = salt.Run { context: .Some(.Node(w.load_doc(source)?)) }
     // A parameter: untyped, so that it becomes whatever the stylesheet declares.
     let name = w.name_of("", "title")
-    let value = w.keep_one(w.str_t(.Untyped, title))
-    run.params.push((name, value))
+    let text = w.str_t(.Untyped, title)
+    run.params.push((name, w.keep_one(text)))
     let result = w.run_sheet(run)?
     let how = w.main_props()
     w.write(result, how)?
 }
 ```
 
-It is called inside `provide { Memory(move files) } { .. }`.
+It is called inside `provide { Memory(move files) } { .. }`. With texts instead of URIs, use `w.parse_sheet(text, uri)` and
+`w.parse_doc(text, uri)`, and `provide { salt.Outside.Nothing }` is enough. [Mistakes](#mistakes-before-it-runs) in such texts can be found while your program is built. Compile before you read documents, as the stylesheet can say which whitespace in them counts.
 
-* **A `World` is one run.** It holds everything and frees it together. A second `run_sheet` with the same one is an error.
+* **A `World` is one run.** It holds everything and frees it together. A second `run_sheet` with the same one is an error. To use a
+  stylesheet many times, compile it once and run `w.clone()`, which takes a few microseconds.
 * **`salt.Run`** says how to start. All of it is optional: `template`, `mode`, `select`, `function` with `args`, `params`
   for the stylesheet, `passed` for the initial template, `context`, and `base_out`, the URI that results are relative to.
   `raw` gives the items without a document around them.
@@ -73,30 +78,38 @@ Set these on the `World` before anything is read:
 | `external` | `true` | read external entities and DTDs |
 | `xinclude` | `false` | expand `xi:include` |
 | `assertions` | `true` | check `xsl:assert` |
-| `now`, `tz` | 1970, UTC | what `current-dateTime()` says, and the implicit time zone |
+| `now`, `tz` | 1970, UTC | what `current-dateTime()` says, the first set with `w.set_now(std.sys.Clock.wall().ns)`, and the implicit time zone in minutes. Set `tz` before `set_now` |
 | `language` | `en` | what `default-language()` says |
 
 ### An XPath expression
 
 ```
-/// The value of an XPath expression, as text.
-fn evaluate(text: str) -> str needs { salt.Outside } fails { salt.Err } {
-    let w = salt.World.new()
-    let c = salt.Comp {}
-    let e = w.compile(mut c, text)?
-    w.run_expr(e, c.frames[0].slots)?
-    w.serialize(0, salt.OutProps { method: "adaptive" })?
-}
+let w = salt.World.new()
+let doc = w.load_doc(uri)?
+let v = w.xpath("//price ! xs:decimal(.)", .Some(.Node(doc)))?
+for item in w.items(v)? { total += w.to_dbl(item) }
 ```
 
-Prefixes such as `xs:` have to be declared in `c.sc.nsm` first. `xpath_value` in [cli/main.blood](../cli/main.blood) shows
-how.
+The second argument is the context item, or `.None`. The prefixes `fn`, `xs`, `math`, `map`, `array` and `err` are declared. For others, and to
+run an expression more than once, there are the parts: `xpath_context`, `bind`, `compile` and `run_xpath`. Values of your own go in as arguments: let the
+expression be a `function($a) { .. }`, and call it with `w.call`. The answer is a `Val`, any number of items. [EXAMPLES.md](EXAMPLES.md#three-words) has a table of how each type goes into Blood and back.
 
 ### Errors
 
 Everything fails with `salt.Err`: `code` as in the specifications (`XPTY0004`), `msg` for people, and `line` and `module`
 when it comes from a stylesheet. `ns` is only set for a code outside the standard namespace. After `compile_sheet` has
 failed, `w.reported` has all static errors that were found, the first one first.
+
+### Mistakes, before it runs
+
+| | What it does |
+| --- | --- |
+| `@derive(salt.Xml)` | on a struct with texts as the defaults of its fields: Blood builds the program only when they are well-formed |
+| `@derive(salt.Xslt)` | the same for stylesheets that stand alone, with all templates and expressions |
+| `salt.mistakes(text, uri)` | all that is wrong with a stylesheet, a line for each; for tests, also with imports |
+| `salt.xml_mistake(text)` | why a text is not well-formed, or `.None` |
+
+The first two run this engine inside the Blood compiler. [EXAMPLES.md](EXAMPLES.md#mistakes-found-before-it-runs) shows them.
 
 ### Untrusted input
 
@@ -157,6 +170,8 @@ optimizing, give a smaller number than the stack really has.
 | `xsl_pattern` | match patterns |
 | `xsl_run`, `xsl_loops`, `xsl_number`, `xsl_dyn` | running them |
 | `xsl_api` | compiling and running a stylesheet, and `fn:transform` |
+| `checked` | texts that the Blood compiler checks |
+| `embed` | shortcuts for programs: texts instead of files, values into and out of XPath |
 | **Writing** | |
 | `serialize` | all output methods, indented as Saxon does it |
 

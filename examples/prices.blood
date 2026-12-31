@@ -1,0 +1,76 @@
+/// A stylesheet as a library: Blood calls its functions. It is compiled once, and used many times.
+namespace examples.prices
+
+/// A stylesheet that is compiled and has not run.
+struct Rules { ready: salt.World }
+
+fn load() -> Rules needs { salt.Outside } fails { salt.Err } {
+    let w = salt.World.new()
+    let x = salt.Xc { c: salt.Comp {} }
+    let sheet = "app:/sheets/prices.xsl"
+    let top = w.open_sheet(sheet)?
+    w.compile_sheet(mut x, sheet, top)?
+    Rules { ready: w }
+}
+
+/// Calls `p:total`. A world runs once, so each call has a copy. That takes a few microseconds.
+fn Rules.total(r: Rules, price: str, copies: i64, country: str) -> str needs { salt.Outside } fails { salt.Err } {
+    let w = r.ready.clone()
+    // Untyped, so that the text becomes the decimal that the function wants. With an f64, 0.1 would not be 0.1 any more.
+    let a = w.str_t(.Untyped, price)
+    let c = w.str(country)
+    let result = w.run_sheet(salt.Run {
+        function: w.name_of("urn:example:prices", "total")
+        args: [w.keep_one(a), w.keep_one(salt.int(copies)), w.keep_one(c)]
+        // The value itself, and not a document with its text.
+        raw: true
+    })?
+    // `as="xs:decimal"` says that there is one.
+    w.atom_str(w.val_at(result, 0))
+}
+
+fn run() -> str needs { std.sys.Fs, std.sys.Stdio } fails { salt.Err } {
+    provide { examples.Folder("examples") } {
+        let rules = load()?
+        let out: str = ""
+        let questions: Vec<(str, i64, str)> = [("9.95", 1, "NL"), ("9.95", 10, "NL"), ("31.40", 2, "DE"), ("24.00", 1, "XX")]
+        for q in questions {
+            let total = rules.total(q.0, q.1, q.2) catch { e => "${e.msg} (${e.code})" }
+            out.push("${q.1} x ${q.0} to ${q.2}: $total\n")
+        }
+        out
+    }
+}
+
+pub fn main() fails { salt.Err, std.sys.IoError } {
+    provide { std.sys.Host } { std.sys.Stdio.write_out(run()?)? }
+}
+
+test "each thread can have a copy" {
+    provide { std.sys.Host, std.sys.Threads.Live, examples.Folder("examples") } {
+        let rules = load()?
+        let options = std.sys.Thread.Options { stack_bytes: .Some(16 * 1024 * 1024) }
+        match std.sys.Thread.spawn(rules.clone(), options, { move r => in_thread(r, 2) }) {
+            .Ok(other) => {
+                let mine = in_thread(rules, 1)
+                let theirs = std.sys.Thread.join(move other)
+                assert "$mine $theirs" == "10.85 21.69"
+            },
+            .Err(_) => { assert false },
+        }
+    }
+}
+
+fn in_thread(r: Rules, n: i64) -> str { provide { salt.Outside.Nothing } { r.total("9.95", n, "NL") catch { e => e.msg } } }
+
+test "prices, worked out by hand" {
+    provide { std.sys.Host, examples.Folder("examples") } {
+        let rules = load()?
+        // 99.50, less 10%, and 9% on top: 97.6095.
+        assert rules.total("9.95", 10, "NL")? == "97.61"
+        // No discount below ten: 89.55 and 9%.
+        assert rules.total("9.95", 9, "NL")? == "97.61"
+        assert rules.total("10", 1, "IE")? == "10"
+        assert (try rules.total("1", 1, "XX")) is .Err(salt.Err { code: "country", .. })
+    }
+}

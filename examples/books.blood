@@ -1,0 +1,40 @@
+/// Files instead of texts, and parameters: XML to HTML.
+namespace examples.books
+
+fn run() -> str needs { std.sys.Fs, std.sys.Stdio } fails { salt.Err } {
+    provide { examples.Folder("examples") } {
+        let w = salt.World.new()
+        let x = salt.Xc { c: salt.Comp {} }
+        let sheet = "app:/sheets/books.xsl"
+        let top = w.open_sheet(sheet)?
+        w.compile_sheet(mut x, sheet, top)?
+
+        let run = salt.Run { context: .Some(.Node(w.load_doc("app:/data/books.xml")?)) }
+        // Text from outside, as from a form: untyped, so that it becomes what the stylesheet declares, be it a string or a date.
+        let title = w.name_of("", "title")
+        let text = w.str_t(.Untyped, "Old & red")
+        run.params.push((title, w.keep_one(text)))
+        // Several strings as one value.
+        let genres = w.name_of("", "genres")
+        let list = [w.str("horror"), w.str("science")]
+        run.params.push((genres, w.keep_all(list)))
+
+        let result = w.run_sheet(run)?
+        let how = w.main_props()
+        w.write(result, how)?
+    }
+}
+
+pub fn main() fails { salt.Err, std.sys.IoError } {
+    // `run` gives text. For a file, `salt.encode(text, how.encoding)` makes the bytes that the stylesheet asked for.
+    provide { std.sys.Host } { std.sys.Stdio.write_out(run()?)? }
+}
+
+test "only the genres that were asked for, and the title is escaped" {
+    provide { std.sys.Host } {
+        let out = run()?
+        assert out.contains("<title>Old &amp; red</title>")
+        assert out.contains("<h2>horror (3)</h2>") && out.contains("<h2>science (1)</h2>")
+        assert !out.contains("cooking")
+    }
+}

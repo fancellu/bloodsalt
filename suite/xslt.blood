@@ -31,14 +31,8 @@ fn cat_uri(cat: salt.World, n: u32, p: str) -> str {
 
 /// A static context for expressions in the catalog.
 fn cat_comp(cat: salt.World, n: u32, base: str, mut w: salt.World) -> salt.Comp {
-    let c = salt.Comp {}
+    let c = w.xpath_context(base)
     c.sc.pkg = w.pr.main
-    let pairs: [(str, str); 6] = [("fn", salt.NS_FN), ("xs", salt.NS_XS), ("math", salt.NS_MATH), ("map", salt.NS_MAP), ("array", salt.NS_ARRAY), ("err", salt.NS_ERR)]
-    for p in pairs {
-        let a = w.sym(p.0)
-        let b = w.sym(p.1)
-        c.sc.nsm = w.ns_with(c.sc.nsm, a, b)
-    }
     for b in cat.nsmaps[cat.nodes[n].nsm] {
         // The catalog's own default namespace is not for expressions.
         if b.pfx == 0 { continue }
@@ -46,7 +40,6 @@ fn cat_comp(cat: salt.World, n: u32, base: str, mut w: salt.World) -> salt.Comp 
         let u = w.sym(cat.symv(b.uri))
         c.sc.nsm = w.ns_with(c.sc.nsm, a, u)
     }
-    c.sc.base = w.sym(base)
     c
 }
 
@@ -122,7 +115,6 @@ fn perform(cat: salt.World, t: u32, env: u32, dir: str, set_uri: str, mut w: sal
             x.statics.insert(cat_name(cat, p, attr(cat, p, "name") ?? "", mut w), v)
         }
     }
-    w.library = x.library.clone()
     let r = salt.Run {}
     let top: u32 = salt.NONE
     // `<source role="." defines-stylesheet="true">`: the document says which stylesheet it wants.

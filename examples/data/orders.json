@@ -1,0 +1,11 @@
+{
+  "shop": "Salt & Blood",
+  "orders": [
+    {"id": 1001, "customer": "Mina Murray", "express": true,
+     "lines": [{"book": "b1", "copies": 1}, {"book": "b4", "copies": 2}]},
+    {"id": 1002, "customer": "Whitby Books, Ltd", "express": false,
+     "lines": [{"book": "b2", "copies": 12}]},
+    {"id": 1003, "customer": "Abraham van Helsing", "express": true, "note": null,
+     "lines": []}
+  ]
+}

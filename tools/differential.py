@@ -3,7 +3,7 @@
     python tools/differential.py [-v] [TEXT]
 
 The stylesheets are the samples of SaxonC (../saxonc-resources) and Saxon's own, with every XML document next to them,
-and DocBook from the W3C suite. The command lines are the same, because the options are. TEXT limits it to cases with
+our own examples, and DocBook from the W3C suite. The command lines are the same, because the options are. TEXT limits it to cases with
 that text in the name, and -v shows the differences. Results count as equal when the text is, apart from the numbers in
 generated IDs; so do two failures with the same error code. Two failures with different codes are listed, but only a
 different result, or one where the other fails, makes this script fail.
@@ -37,6 +37,10 @@ def cases():
             for source in [p for p in near if p.stat().st_size < 2_000_000 and p.name != "catalog.xml"][:4]:
                 yield f"{name} on {source.name}", [f"-xsl:{sheet}", f"-s:{source}"]
             yield f"{name} alone", [f"-xsl:{sheet}", "-it"]
+    ours = HERE / "examples"
+    for name, options in [("books", ["-s:data/books.xml", "title=Old & red", "?genres='horror', 'science'"]), ("sales", ["-it"]), ("orders", ["-it"]),
+                          ("site", ["-s:data/books.xml"]), ("swap", ["-s:data/swap.xml"]), ("swap", ["-s:data/swap.xml", "-im:csv"])]:
+        yield f"examples/{name}.xsl {options[-1]}", [f"-xsl:{ours / 'sheets' / name}.xsl"] + [o.replace("-s:", f"-s:{ours}/") for o in options]
     if DOCBOOK.exists():
         yield "docbook/fo", [f"-xsl:{DOCBOOK / 'docbook-xsl-1.79.1/fo/docbook.xsl'}", f"-s:{DOCBOOK / 'prague2016mhk.xml'}"]
         yield "docbook/html", [f"-xsl:{DOCBOOK / 'docbook-xsl-1.79.1/html/docbook.xsl'}", f"-s:{DOCBOOK / 'prague2016mhk.xml'}"]
@@ -55,7 +59,7 @@ def tidy(text):
     """Takes out what may differ: generated IDs, times, the product's version, and the order of namespace declarations."""
     text = re.sub(r"\bd\d+e\d+\b", "dNeN", text)
     text = re.sub(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?", "TIME", text)
-    for name in ("SAXON HE 13.1", "HE 13.1", "Bloodsalt 0.3.0", "0.3.0"):
+    for name in ("SAXON HE 13.1", "HE 13.1", "Bloodsalt 0.4.0", "0.4.0"):
         text = text.replace(name, "VERSION")
     text = text.replace("file:///", "file:/")
     return re.sub(r"( xmlns(:[\w.-]+)?=\"[^\"]*\")+", lambda m: "".join(sorted(re.findall(r" xmlns[^\"]*\"[^\"]*\"", m[0]))), text)

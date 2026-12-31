@@ -13,6 +13,8 @@ build/suite qt3 'fn-*' -t '*round*'  # some sets, some tests; build/suite alone 
 python tools/show.py match-266       # a W3C test with its stylesheet
 python tools/differential.py -v      # the command line program against Saxon: about 12 s
 blood run torture.main               # tries to break the program: about 10 s
+blood run examples.page.main         # after a change in examples/: puts code and output into docs/EXAMPLES.md
+blood run examples.java.main         # the examples in Java, compared with those in Blood: about 5 s
 build/bloodsalt -xpath:'1 + 1'       # try something; in double quotes the shell takes $names away
 ```
 
@@ -32,6 +34,7 @@ What is next to this folder: `saxon-he` (sources, jar and its results in `work/`
 | --- | --- |
 | `docs/` | a page for each folder below, and `PLAN.md` with the design. Change the page with the code |
 | `salt/` | the engine. `world` and `build` are the data, `xpath` the compiler, `eval` the evaluator, `fn_*` the functions, `xsl_*` everything about stylesheets |
+| `examples/` | programs for people to copy, with their stylesheets and data. `page` writes them into `docs/EXAMPLES.md`, and its test fails when that is old |
 | `files/` | files, URIs and the web, for the two programs below |
 | `cli/` | the command line program |
 | `suite/` | the driver for the W3C suites |
@@ -97,6 +100,12 @@ every file.
 * Any of the static errors that are reported will do, as with Saxon's driver. Look at the first one all the same.
 * `unparsed-text-2002` and `2003` read pages from w3.org. Without a network they show up as `LOST`.
 
+* **An example needs tests with numbers worked out elsewhere.** `docs/EXAMPLES.md` shows whatever comes out, also when it is wrong.
+* **Examples find what tests do not.** The first ones showed that indented JSON, doubles in JSON, and `($found, error())[1]` were not as
+  with Saxon, while all 30,000 W3C tests passed. Write what people would write, and compare.
+* **`(a, b)[1]`, `head`, `exists` and `empty`** stop as soon as they know (`World.eval_nth`). `for`, `!`, `=` and `some` still work out all of
+  their list first, which Saxon does not: that only matters when a later item is an error.
+
 ## What we learned about Blood 0.0.28
 
 * **Views escape.** `.clone()` of a borrowed `str` or of a slice can still be a view, and then storing it is refused
@@ -115,6 +124,12 @@ every file.
   recursion in them must stay shallow.
 * **`std.sys.argv_command` throws standard output away.** `std.sys.command` with `std.sys.arg` captures it.
 * **A program cannot be a dependency**, so what two programs share is a library of its own.
+* **The compiler can run our code.** A `@deriver` gets the struct with the defaults of its fields, and `std.meta.Refused` stops the build with
+  words of our own: `salt/checked.blood` runs the parser and the whole stylesheet compiler there. It counts steps (`@budget`), and the answer is
+  remembered until the struct changes. Constants can call functions too, but a failure there only says `assertion_failed`.
+* **`blood run` links again every time**, about 0.4 s for us with everything cached. Only single files that use nothing but `std` are kept. For
+  timing, build the program and run that.
+* **Several programs in one package** work when each file has a namespace of its own: `blood run examples.hello.main`.
 * **`std.sys.cwd` needs FFI**, so `cli/package.blood` has an `ffi` entry although nothing else there needs one.
 * **`pkg/xml`** is a tokenizer. It has no namespaces, no DTDs and no tree, which is most of the work, so it is not used.
 * `blood build --lto thin` takes 5 to 15 seconds and gives a program that is fast enough to run 8,000 tests in 7 seconds.

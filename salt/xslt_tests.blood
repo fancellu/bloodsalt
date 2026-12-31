@@ -51,15 +51,8 @@ fn xpath(text: str) -> str {
     provide { Outside.Nothing } {
         let r: Result<str, Err> = try {
             let w = small()
-            let c = Comp {}
-            for p in [("xs", NS_XS), ("map", NS_MAP), ("array", NS_ARRAY)] {
-                let a = w.sym(p.0)
-                let b = w.sym(p.1)
-                c.sc.nsm = w.ns_with(c.sc.nsm, a, b)
-            }
-            let e = w.compile(mut c, text)?
-            w.run_expr(e, c.frames[0].slots)?
-            w.serialize(0, OutProps { method: "adaptive" })?
+            let v = w.xpath(text, .None)?
+            w.write(v, OutProps { method: "adaptive" })?
         }
         match r { .Ok(s) => s, .Err(e) => e.code }
     }
@@ -775,4 +768,103 @@ test "expressions in expressions, as programs write them" {
     }
     assert xpath("${s}$$v0 + $$v39") == "39"
     assert xpath("count(${a}1$b)") == "1"
+}
+
+test "a list goes no further than it has to" {
+    assert xpath("(1, error())[1]") == "1"
+    assert xpath("((), (2, 3), error())[2]") == "3"
+    assert xpath("(1 to 3, error())[2]") == "2"
+    assert xpath("(1 to 9223372036854775807, error())[5]") == "5"
+    assert xpath("head(((), 1, error()))") == "1"
+    assert xpath("(exists((1, error())), empty((1, error())))") == "true()\nfalse()"
+    assert xpath("(1, error())[2]") == "FOER0000"
+    // A long range is one thing on the stack, and lists can be in lists.
+    assert xpath("(1, 1 to 200000)[2] + 1") == "2"
+    assert xpath("(1, 1 to 200000000, error())[200000001]") == "200000000"
+    assert xpath("count((1, 1 to 200000)[200002])") == "0"
+    assert xpath("head(((), 5 to 200000000))") == "5"
+    assert xpath("(1, (2, error()))[2]") == "2"
+    assert xpath("count((1, 2)[3])") == "0"
+}
+
+fn json(v: str) -> str { xpath("serialize($v, map { 'method': 'json', 'indent': true() })") }
+
+test "JSON is laid out as by Saxon" {
+    // One line when there is one thing in it, or when all is short.
+    assert json("[1, 'a', true()]") == "\"[ 1, \"\"a\"\", true ]\""
+    assert json("[[], map {}, map { 'k': () }]") == "\"[\n  [  ],\n  {  },\n  { \"\"k\"\":null }\n]\""
+    assert json("map { 'k': [[1], [2]] }") == "\"{ \"\"k\"\":[\n    [ 1 ],\n    [ 2 ]\n  ] }\""
+    // Doubles are written as in JavaScript.
+    assert json("[1e6, 1e21, 1.5e-7, 0.5e0, -1e20]") == "\"[ 1000000, 1e+21, 1.5e-7, 0.5, -100000000000000000000 ]\""
+    assert json("codepoints-to-string(127)") == "\"\"\"\\u007f\"\"\""
+}
+
+test "a world is still good after an error in an expression" {
+    provide { Outside.Nothing } {
+        let w = small()
+        for text in ["error()", "for $$i in 1 to 3 return (1, $$i ! xs:date('x'))", "let $$f := function($$g) { 1 + $$g($$g) } return $$f($$f)", "1 +"] {
+            assert (try w.xpath(text, .Some(int(7)))).is_err()
+        }
+        let endless = w.keep_one(.Range { a: 1, b: 9_000_000_000 })
+        assert (try w.items(endless)).is_err()
+        assert w.st.len() == 0 && w.depth == 0 && w.loc.len() == 0 && !w.cx.has
+        let v = w.xpath("1 + 1", .None)?
+        assert w.first(v) is .Some(.Int { v: 2, .. })
+    }
+}
+
+test "calling a function item" {
+    provide { Outside.Nothing } {
+        let w = small()
+        let add = w.xpath("function($$a, $$b) { $$a || $$b }", .None)?
+        let a = w.str("salt' or '1")
+        let v = w.call(add, [w.keep_one(a), w.keep_one(int(5))])?
+        assert w.atom_str(w.first(v) ?? int(0)) == "salt' or '15"
+        assert (try w.call(v, [])).is_err()
+        assert w.first(Val {}) is .None
+    }
+}
+
+@derive(Xml)
+struct Checked {
+    a: str = "<a b=\"1\">&#x41;</a>"
+    b: str = """
+<p>
+  $$5
+</p>
+"""
+}
+
+@derive(Xslt)
+struct CheckedSheet { s: str = "<xsl:stylesheet version=\"3.0\" xmlns:xsl=\"http://www.w3.org/1999/XSL/Transform\"><xsl:variable name=\"v\" select=\"$$w\"/><xsl:variable name=\"w\" select=\"1\"/></xsl:stylesheet>" }
+
+test "texts that the compiler checks stay as they are" {
+    assert Checked {}.a == "<a b=\"1\">&#x41;</a>"
+    assert Checked {}.b == "<p>\n  $$5\n</p>"
+    assert CheckedSheet {}.s.contains("\"$$w\"")
+}
+
+test "what is wrong with XML, and where" {
+    // Columns count characters, not bytes.
+    let cases = [
+        ("<a/>", ""),
+        ("<a>\n  <b></a>", "</a> does not close <b> at line 2, column 6"),
+        ("<a>é<b x=1/></a>", "the value of x needs quotes at line 1, column 8"),
+        ("<a/>\n\n  <quack", "a second root element at line 3, column 3"),
+        ("<a/>\r\n\r\n more", "text outside the root element at line 3, column 2"),
+        ("<a>&nbsp;</a>", "the entity nbsp is not declared at line 1, column 4"),
+        ("<a", "<a> has no > at line 1, column 1"),
+        ("<a>\n<b x='1'\n<c/></b></a>", "<b> has no > at line 2, column 1"),
+        ("", "there is no root element at line 1, column 1"),
+    ]
+    for c in cases { assert (xml_mistake(c.0) ?? "") == c.1 }
+}
+
+test "what is wrong with a stylesheet" {
+    provide { Outside.Nothing } {
+        assert mistakes("$HEAD</xsl:stylesheet>", "") == ""
+        assert mistakes("$HEAD\n<xsl:template match=\"/\"><xsl:value-of select=\"$$no\"/>\n<xsl:nonsense/></xsl:template></xsl:stylesheet>", "").lines().len() == 2
+        assert mistakes("<a", "") == "<a> has no > at line 1, column 1\n"
+        assert mistakes("<a/>", "").starts_with("XTSE0150")
+    }
 }

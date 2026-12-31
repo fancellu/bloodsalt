@@ -1,0 +1,60 @@
+namespace salt
+
+// Texts that the Blood compiler checks. It runs our own parser on them, and refuses the program with the parser's words.
+
+/// `@derive(salt.Xml)` on a struct: the default of every field is well-formed XML, or the program does not build.
+///
+///     @derive(salt.Xml)
+///     struct Texts { greeting: str = "<p>Hello</p>" }
+///
+/// `Texts {}.greeting` is the text.
+@deriver(salt.derive_xml)
+pub trait Xml { fn is_xml() -> bool }
+
+/// `@derive(salt.Xslt)`: the same for stylesheets, with everything that is wrong in templates and expressions. They stand alone,
+/// so they cannot import others. The compiler needs some seconds for one, but only when the struct has changed.
+@deriver(salt.derive_xslt)
+pub trait Xslt { fn is_xslt() -> bool }
+
+@budget(max_steps: 500000000)
+pub fn derive_xml(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Refused } {
+    for f in texts(s)? { if xml_mistake(f.1) is .Some(m) { fail std.meta.Refused { field: f.0.clone(), reason: m } } }
+    nothing(s, "is_xml")
+}
+
+@budget(max_steps: 500000000)
+pub fn derive_xslt(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Refused } {
+    for f in texts(s)? {
+        let m = provide { Outside.Nothing } { mistakes(f.1, "") }
+        if m != "" { fail std.meta.Refused { field: f.0.clone(), reason: own(trim_ws(m)) } }
+    }
+    nothing(s, "is_xslt")
+}
+
+/// The names of the fields, and their texts.
+fn texts(s: std.meta.Schema) -> Vec<(str, str)> fails { std.meta.Refused } {
+    let .Struct { fields, .. } = std.meta.def_info(s, s.target).shape else { fail std.meta.Refused { field: "", reason: "this is for structs with texts" } }
+    let list: Vec<(str, str)> = []
+    for f in fields {
+        let .Literal { value: .Str { value } } = f.default else {
+            fail std.meta.Refused { field: f.name.clone(), reason: "the field needs a text as its default, without $$names in it. Write $$$$ for a dollar" }
+        }
+        list.push((f.name.clone(), own(value)))
+    }
+    list
+}
+
+/// There is nothing to add to the struct. The trait has one function because it has to have one.
+fn nothing(s: std.meta.Schema, name: str) -> std.meta.DerivePlan {
+    let b = std.meta.builder(s)
+    let yes = quote { true }
+    std.meta.emit(b, [std.meta.ImplFn { name: name.clone(), overflow: std.meta.OverflowMode.Default, body: yes }])
+}
+
+/// Why a text is not well-formed XML, with line and column.
+pub fn xml_mistake(text: str) -> Option<str> {
+    provide { Outside.Nothing } {
+        let w = World.bare()
+        match try { w.parse_xml(line_ends(text), XmlOpts { external: false })? } { .Ok(_) => .None, .Err(e) => .Some(e.msg) }
+    }
+}

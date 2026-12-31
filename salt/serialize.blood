@@ -925,18 +925,64 @@ fn World.json_str(w: World, s: str, p: OutProps) -> str fails { Err } {
     }
     let s = if p.form != "" { normalize(s, p.form) } else { s.clone() }
     let limit = encoding_limit(p.encoding) ?? 0x10_FFFF
-    if limit == 0x10_FFFF { return json_escape(s, false)? }
+    if limit == 0x10_FFFF { return json_escape(s, false, true)? }
     let out = std.bytes.Bytes.new()
     for c in s.chars() {
         let one: str = ""
         one.push_scalar(c)
-        if c <= limit { out.push_str(json_escape(one, false)?) } else if c < 0x10000 { out.push_str(json_u(c)) } else {
+        if c <= limit { out.push_str(json_escape(one, false, true)?) } else if c < 0x10000 { out.push_str(json_u_low(c)) } else {
             let v: u32 = c - 0x10000
-            out.push_str(json_u(0xD800 + (v >> 10)))
-            out.push_str(json_u(0xDC00 + (v & 1023)))
+            out.push_str(json_u_low(0xD800 + (v >> 10)))
+            out.push_str(json_u_low(0xDC00 + (v & 1023)))
         }
     }
     out.to_str() ?? ""
+}
+
+/// How long a line of JSON may become before it is broken.
+const JSON_LINE: u64 = 80
+
+/// How much an atomic value, or nothing, adds to a line; more than fits for anything else.
+fn World.json_size(w: World, v: Val) -> u64 {
+    if v.n == 0 { return 2 }
+    if v.n > 1 { return JSON_LINE }
+    let x = w.val_at(v, 0)
+    if is_node(x) || x is .Map(_) | .Arr(_) | .Fun(_) | .Range { .. } { return JSON_LINE }
+    char_count(w.atom_str(x))
+}
+
+/// Does all of an indented map or array go on one line? The rules are Saxon's: when there is only one thing in it, or when
+/// they are all atomic and short.
+fn World.json_flat_map(w: World, list: Vec<u32>) -> bool {
+    if list.len() < 2 { return true }
+    let n: u64 = 0
+    for i in list {
+        n += w.json_size(w.entries[i].val) + char_count(w.atom_str(w.entries[i].key)) + 4
+        if n > JSON_LINE { return false }
+    }
+    true
+}
+
+fn World.json_flat_array(w: World, ms: Vec<Val>) -> bool {
+    if ms.len() < 2 { return true }
+    let n: u64 = 0
+    for v in ms {
+        if v.n == 0 { return false }
+        n += w.json_size(v) + 1
+        if n > JSON_LINE { return false }
+    }
+    true
+}
+
+/// What goes before each thing in a map or array.
+fn json_gap(mut out: std.bytes.Bytes, first: bool, indent: bool, flat: bool, depth: u64) {
+    if !first { out.push_str(if indent && flat { ", " } else { "," }) }
+    if indent && !flat { json_newline(mut out, depth + 1) }
+}
+
+/// What goes after the last one.
+fn json_end(mut out: std.bytes.Bytes, indent: bool, flat: bool, depth: u64) {
+    if indent { if flat { out.push_str(" ") } else { json_newline(mut out, depth) } }
 }
 
 fn World.json_item(mut w: World, x: Item, p: OutProps, mut out: std.bytes.Bytes, depth: u64) fails { Err } {
@@ -944,39 +990,39 @@ fn World.json_item(mut w: World, x: Item, p: OutProps, mut out: std.bytes.Bytes,
     match x {
         .Map(m) => {
             let list = w.map_entries(m)
-            out.push_str("{")
+            let flat = indent && w.json_flat_map(list)
+            out.push_str(if flat { "{ " } else { "{" })
             let seen: Set<str> = Set.new()
             for i in 0..list.len() {
-                if i > 0 { out.push_str(",") }
-                if indent { json_newline(mut out, depth + 1) }
+                json_gap(mut out, i == 0, indent, flat, depth)
                 let e = w.entries[list[i]]
                 let k = w.atom_str(e.key)
                 if !seen.insert(k.clone()) && !p.json_dups { fail sere("SERE0022", "the key ${show_short(k)} appears twice in JSON") }
                 out.push_str("\"${w.json_str(k, p)?}\":")
-                if indent { out.push_str(" ") }
+                if indent && !flat { out.push_str(" ") }
                 w.json_val(e.val, p, mut out, depth + 1)?
             }
-            if indent && list.len() > 0 { json_newline(mut out, depth) }
+            json_end(mut out, indent, flat, depth)
             out.push_str("}")
         },
         .Arr(a) => {
             let ms = w.arr_members(a)
-            out.push_str("[")
+            let flat = indent && w.json_flat_array(ms)
+            out.push_str(if flat { "[ " } else { "[" })
             for i in 0..ms.len() {
-                if i > 0 { out.push_str(",") }
-                if indent { json_newline(mut out, depth + 1) }
+                json_gap(mut out, i == 0, indent, flat, depth)
                 w.json_val(ms[i], p, mut out, depth + 1)?
             }
-            if indent && ms.len() > 0 { json_newline(mut out, depth) }
+            json_end(mut out, indent, flat, depth)
             out.push_str("]")
         },
         .Fun(_) => { fail sere("SERE0021", "a function cannot be written as JSON") },
         .Bool(b) => out.push_str(if b { "true" } else { "false" }),
         .Node(_) | .Ns { .. } => {
-            let q = OutProps { method: p.json_nodes.clone(), omit: "yes", indent: if p.indent == "" { "no" } else { p.indent.clone() }, encoding: p.encoding.clone() }
+            let q = OutProps { method: p.json_nodes.clone(), omit: "yes", indent: "no", encoding: p.encoding.clone() }
             let b = w.st.len()
             w.push(x)
-            let s = w.serialize(b, q)?
+            let s = own(trim_ws(w.serialize(b, q)?))
             w.st.truncate(b)
             out.push_str("\"${w.json_str(s, OutProps { encoding: p.encoding.clone() })?}\"")
         },
@@ -985,7 +1031,7 @@ fn World.json_item(mut w: World, x: Item, p: OutProps, mut out: std.bytes.Bytes,
                 let d = w.to_dbl(x)
                 if num_kind(x) is .Dbl | .Flt {
                     if d.is_nan() || d.is_infinite() { fail sere("SERE0020", "${fmt_dbl(d)} cannot be written as JSON") }
-                    out.push_str(w.atom_str(x))
+                    out.push_str(js_number(d))
                 } else {
                     out.push_str(w.atom_str(x))
                 }

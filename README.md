@@ -20,6 +20,7 @@
   <a href="#build-time">Build time</a> ·
   <a href="docs/CLI.md">Using it</a> ·
   <a href="docs/SALT.md">As a library</a> ·
+  <a href="docs/EXAMPLES.md">Examples</a> ·
   <a href="docs/PLAN.md">Design</a>
 </p>
 
@@ -49,8 +50,8 @@ Bloodsalt is scored on the tests that Saxon-HE passes:
 
 Error codes must match too. [docs/SUITE.md](docs/SUITE.md) says how strict the comparison is.
 
-The same transformations with both programs, on the samples of SaxonC and Saxon and a DocBook article, give the same
-output in all 102 cases where Saxon gives a result, apart from generated IDs, times, version names and the order of
+The same transformations with both programs, on the samples of SaxonC and Saxon, our own examples, and a DocBook article, give the same
+output in all 108 cases where Saxon gives a result, apart from generated IDs, times, version names and the order of
 namespace declarations. Where both fail, 14 of 107 errors have another code.
 
 ### Java against Blood
@@ -134,6 +135,7 @@ web is off until you allow it. [More about that](docs/CLI.md#stylesheets-are-pro
 | Folder | What | More |
 | --- | --- | --- |
 | [`salt/`](salt) | the engine, a library that you can use in your own programs | [SALT.md](docs/SALT.md) |
+| [`examples/`](examples) | small programs to copy: HTML, JSON, CSV, FpML, and the same in Java with Saxon | [EXAMPLES.md](docs/EXAMPLES.md) |
 | [`files/`](files) | files, URIs and the web, for the two programs | [FILES.md](docs/FILES.md) |
 | [`cli/`](cli) | the command line program | [CLI.md](docs/CLI.md) |
 | [`suite/`](suite) | runs the W3C test suites | [SUITE.md](docs/SUITE.md) |

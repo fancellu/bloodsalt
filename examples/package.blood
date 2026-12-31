@@ -1,0 +1,5 @@
+Package {
+    name: "examples"
+    src: "."
+    deps: [Dep { name: "salt" }]
+}

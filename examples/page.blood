@@ -1,0 +1,116 @@
+/// Puts the code and what it prints into docs/EXAMPLES.md, so that the page shows what is really there:
+/// `blood run examples.page.main` after every change of an example. A test fails when that was forgotten.
+///
+/// The page has comments that say what comes after them: `<!-- code FILE: START -->` is the part of a file that starts with a
+/// line that has START in it, and ends where that ends. `<!-- code FILE -->` is all of it. `<!-- output NAME -->` is what the
+/// example prints.
+namespace examples.page
+
+const PAGE: str = "docs/EXAMPLES.md"
+
+/// What an example prints.
+pub fn output(name: str) -> str needs { std.sys.Fs, std.sys.Stdio, std.sys.Threads } fails { salt.Err } {
+    match name {
+        "hello" => examples.hello.run()?,
+        "xpath" => examples.xpath.run()?,
+        "books" => examples.books.run()?,
+        "sales" => examples.sales.run()?,
+        "orders" => examples.orders.run()?,
+        "site" => examples.site.run()?,
+        "prices" => examples.prices.run()?,
+        "errors" => examples.errors.run(),
+        "mistakes" => examples.mistakes.run(),
+        "swap" => examples.swap.run()?,
+        "deep" => examples.deep.run(),
+        _ => { fail salt.err("", "there is no example $name") },
+    }
+}
+
+fn read(path: str) -> str needs { std.sys.Fs } fails { salt.Err } {
+    let text = std.sys.Fs.read_text(path) catch { _ => { fail salt.err("", "cannot read $path: start this in the root of the repository") } }
+    text.replace("\r\n", "\n")
+}
+
+/// How far a line is indented.
+fn margin(line: str) -> u64 {
+    let b: [u8] = line
+    let i: u64 = 0
+    while i < b.len() && b[i] == ' ' { i += 1 }
+    i
+}
+
+/// The part of a file that starts with `start`, with the comments and attributes above it.
+fn part(path: str, start: str) -> str needs { std.sys.Fs } fails { salt.Err } {
+    let lines = read(path)?.lines()
+    let from: u64 = 0
+    while from < lines.len() && !lines[from].contains(start) { from += 1 }
+    if from == lines.len() { fail salt.err("", "$path has no $start") }
+    let m = margin(lines[from])
+    // It ends with the first line that closes something at the same margin.
+    let to = from
+    while to + 1 < lines.len() {
+        let line = lines[to].trim()
+        // A text over several lines ends with its quotes, whatever is in it.
+        if lines[from].ends_with("\"\"\"") {
+            if to > from && line.starts_with("\"\"\"") { break }
+        } else if margin(lines[to]) == m && (line.starts_with("}") || line.starts_with("</") || line.contains("</") && to == from || line.ends_with(" }") && to == from) { break }
+        to += 1
+    }
+    while from > 0 && margin(lines[from - 1]) == m && (lines[from - 1].trim().starts_with("//") || lines[from - 1].trim().starts_with("@") || lines[from - 1].trim().starts_with("<!--") && lines[from - 1].contains("-->")) { from -= 1 }
+    let out: str = ""
+    for i in from..to + 1 { out.push("${if lines[i].len() > m { lines[i][m..] } else { "" }}\n") }
+    out
+}
+
+/// The page with everything filled in.
+pub fn filled(page: str) -> str needs { std.sys.Fs, std.sys.Stdio, std.sys.Threads } fails { salt.Err } {
+    let lines = page.lines()
+    let out: str = ""
+    let i: u64 = 0
+    while i < lines.len() {
+        out.push("${lines[i]}\n")
+        let line = lines[i].trim()
+        i += 1
+        if !(line.starts_with("<!-- ") && line.ends_with(" -->")) { continue }
+        let what: str = line[5..line.len() - 4].clone()
+        let text: str = ""
+        let kind: str = ""
+        if what.starts_with("output ") { text = output(what[7..])? } else if what.starts_with("code ") {
+            let rest: str = what[5..].clone()
+            let path: str = rest.clone()
+            if (try rest.find(": ")).ok() is .Some(k) {
+                path = rest[..k].clone()
+                text = part(path, rest[k + 2..])?
+            } else { text = read(path)? }
+            kind = if path.ends_with(".blood") { "blood" } else if path.ends_with(".java") { "java" } else if path.ends_with(".json") { "json" } else if path.ends_with(".csv") { "" } else { "xml" }
+        } else { continue }
+        // What was there goes.
+        if i < lines.len() && lines[i].starts_with("```") {
+            i += 1
+            while i < lines.len() && !lines[i].starts_with("```") { i += 1 }
+            i += 1
+        }
+        while text.ends_with("\n") { text = text[..text.len() - 1].clone() }
+        out.push("```$kind\n$text\n```\n")
+    }
+    out
+}
+
+pub fn main() needs { std.sys.Threads } fails { salt.Err, std.sys.IoError } {
+    provide { std.sys.Host } {
+        std.sys.write_text(PAGE, filled(read(PAGE)?)?)?
+        std.sys.Stdio.write_out("$PAGE is up to date\n")?
+    }
+}
+
+test "the page shows what the examples do" {
+    provide { std.sys.Host, std.sys.Threads.Live } {
+        let page = read(PAGE)?
+        assert filled(page)? == page
+        // And all of them are there.
+        for f in std.sys.Fs.list("examples")? {
+            if !f.name.ends_with(".blood") || f.name == "package.blood" || f.name == "page.blood" || f.name == "folder.blood" { continue }
+            assert page.contains("<!-- output ${f.name[..f.name.len() - 6]} -->")
+        }
+    }
+}

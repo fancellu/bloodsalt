@@ -9,6 +9,8 @@ of them can be started from anywhere.
 | `sh tools/dev.sh` | builds everything, then runs both [W3C suites](SUITE.md) and the unit tests | 15 s |
 | `python tools/differential.py` | runs the same transformations with Bloodsalt and Saxon | 15 s |
 | `blood run torture.main` | tries to break the program: endless recursion, deep nesting, explosions | 10 s |
+| `blood run examples.page.main` | puts the code and output of the examples into [EXAMPLES.md](EXAMPLES.md) | 2 s |
+| `blood run examples.java.main` | compares the examples in Java, with Saxon, to those in Blood | 5 s |
 | `python tools/ranges.py` | looks for functions and instructions that forget compressed ranges | 4 s |
 | `python tools/benchmark.py` | times Bloodsalt and Saxon on the stylesheets in `benchmark/` | 150 s |
 | `python tools/show.py NAME` | shows a test of the XSLT suite with its stylesheets | 1 s |
@@ -48,7 +50,7 @@ of those that take too long are loops that rightly never end. Six JVMs at a time
 
 ## Comparing with Saxon: `differential.py`
 
-The stylesheets are the samples of SaxonC and Saxon, with the documents next to them, and DocBook from the W3C suite. Both
+The stylesheets are the samples of SaxonC and Saxon, with the documents next to them, our own [examples](EXAMPLES.md), and DocBook from the W3C suite. Both
 programs get the same command line. Generated IDs, times, version names and the order of namespace declarations may
 differ. `-v` shows the differences, and a word limits it to cases with that in the name. The exit status is 1 when a result
 differs or only one of the two fails. Failures with different codes are only listed.

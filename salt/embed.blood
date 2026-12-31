@@ -1,0 +1,126 @@
+namespace salt
+
+// Shortcuts for programs that use the library: texts instead of files, and values that go into and come out of XPath.
+
+/// Reads a source document from a text, as `load_doc` does from a URI: with the stylesheet's `xsl:strip-space`, so compile
+/// that first. `uri` is what relative references in it start from. It can be empty.
+pub fn World.parse_doc(mut w: World, text: str, uri: str) -> u32 needs { Outside } fails { Err } {
+    let d = w.parse_xml(line_ends(text), XmlOpts { base: uri.clone(), doc_uri: uri.clone(), external: w.external })?
+    if w.xinclude { d = w.xincluded(d, if uri == "" { [] } else { [uri.clone()] })? }
+    w.strip_doc(d)
+}
+
+/// The top element of a stylesheet in a text, for `compile_sheet`. `uri` is what `xsl:import` and the like start from.
+pub fn World.parse_sheet(mut w: World, text: str, uri: str) -> u32 needs { Outside } fails { Err } {
+    let d = w.parse_xml(line_ends(text), XmlOpts { base: uri.clone(), doc_uri: uri.clone(), drop_ignorable: false, sheet: true, external: w.external })?
+    let n = w.sheet_root(d, "")?
+    if n == NONE { fail err("XTSE0150", "there is no stylesheet in the text") }
+    n
+}
+
+/// What an XPath expression can see: the usual prefixes (`fn`, `xs`, `math`, `map`, `array`, `err`), and `base` for relative
+/// URIs. Prefixes of your own go in with [[World.bind]].
+pub fn World.xpath_context(mut w: World, base: str) -> Comp {
+    let c = Comp {}
+    for p in [("fn", NS_FN), ("xs", NS_XS), ("math", NS_MATH), ("map", NS_MAP), ("array", NS_ARRAY), ("err", NS_ERR)] { w.bind(mut c, p.0, p.1) }
+    c.sc.base = w.sym(base)
+    c
+}
+
+/// Declares a prefix. The empty one is for elements without a prefix.
+pub fn World.bind(mut w: World, mut c: Comp, prefix: str, uri: str) {
+    let a = w.sym(prefix)
+    let b = w.sym(uri)
+    if prefix == "" { c.sc.elem_ns = b } else { c.sc.nsm = w.ns_with(c.sc.nsm, a, b) }
+}
+
+/// The value of an expression that `compile` made with `c`. `on` is the context item: `.`.
+pub fn World.run_xpath(mut w: World, c: Comp, e: u32, on: Option<Item>) -> Val needs { Outside } fails { Err } {
+    let m = w.save()
+    let old = w.cx
+    w.cx = match on { .Some(it) => Focus { it, has: true }, .None => Focus {} }
+    let b = w.st.len()
+    let r = try { w.run_expr(e, c.frames[0].slots)? }
+    // After an error everything is put back, so that the next expression can run.
+    if r is .Err(q) { w.restore(m) }
+    w.cx = old
+    r?
+    w.keep(b)
+}
+
+/// Calls a function that an expression gave: `w.xpath("function($$a) { .. }", .None)`. This is how values of a program get into an
+/// expression. Putting them into its text would let them change what it does.
+pub fn World.call(mut w: World, f: Val, args: Vec<Val>) -> Val needs { Outside } fails { Err } {
+    let .Some(g) = w.first(f) else { fail err("XPTY0004", "there is no function to call") }
+    let m = w.save()
+    let b = w.st.len()
+    let r = try { w.call_item(g, args)? }
+    if r is .Err(q) { w.restore(m) }
+    r?
+    w.keep(b)
+}
+
+/// The value of an expression, all in one.
+pub fn World.xpath(mut w: World, text: str, on: Option<Item>) -> Val needs { Outside } fails { Err } {
+    let c = w.xpath_context("")
+    let e = w.compile(mut c, text)?
+    w.run_xpath(c, e, on)?
+}
+
+/// The items of a value, one by one.
+pub fn World.items(mut w: World, v: Val) -> Vec<Item> fails { Err } {
+    let b = w.st.len()
+    w.load(v)
+    let r = try { w.expand(b)? }
+    let list: Vec<Item> = if r is .Ok(_) { [w.st[i] for i in b..w.st.len()] } else { [] }
+    w.st.truncate(b)
+    r?
+    list
+}
+
+/// The first item of a value, if there is one.
+pub fn World.first(w: World, v: Val) -> Option<Item> {
+    if v.n == 0 { return .None }
+    let x = w.val_at(v, 0)
+    if x is .Range { a, .. } { return .Some(int(a)) }
+    .Some(x)
+}
+
+/// Several items as one value: a sequence.
+pub fn World.keep_all(mut w: World, list: [Item]) -> Val {
+    let b = w.st.len()
+    for x in list { w.st.push(x) }
+    w.keep(b)
+}
+
+/// A map with strings as keys.
+pub fn World.mk_map(mut w: World, list: [(str, Val)]) -> Item {
+    let m = w.new_map()
+    for e in list {
+        let k = w.str(e.0)
+        let _ = w.map_set(m, k, e.1, w.fresh())
+    }
+    .Map(m)
+}
+
+/// What time it is for `current-dateTime()`: nanoseconds since 1970, as `std.sys.Clock.wall().ns` says. For
+/// another time zone than UTC, set `tz` first, in minutes.
+pub fn World.set_now(mut w: World, ns: i64) {
+    let part = floor_mod(ns, 1_000_000_000)
+    w.now = .Dt { t: .DateTime, tz: w.tz, ns: part.to_u32(), s: (ns - part) / 1_000_000_000 + w.tz.to_i64() * 60 }
+}
+
+/// What is wrong with a stylesheet, a line for each mistake, or nothing at all. For tests: `assert salt.mistakes(SHEET, "") == ""`.
+/// `uri` is what `xsl:import` starts from. See [[Xslt]] for having the compiler do it.
+pub fn mistakes(text: str, uri: str) -> str needs { Outside } {
+    let w = World.new()
+    let top = w.parse_sheet(text, uri) catch {
+        // It is not even XML. The message says where.
+        e => { return "${e.msg}\n" },
+    }
+    let x = Xc { c: Comp {} }
+    if (try w.compile_sheet(mut x, uri, top)) is .Ok(_) { return "" }
+    let out: str = ""
+    for e in w.reported { out.push("${e.code} at line ${e.line}: ${e.msg}\n") }
+    out
+}

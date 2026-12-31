@@ -1,0 +1,48 @@
+/// CSV to JSON. There is no source document, and the result is not only text: Blood reads the map that the stylesheet made.
+namespace examples.sales
+
+fn run() -> str needs { std.sys.Fs, std.sys.Stdio } fails { salt.Err } {
+    provide { examples.Folder("examples") } {
+        let w = salt.World.new()
+        let x = salt.Xc { c: salt.Comp {} }
+        let sheet = "app:/sheets/sales.xsl"
+        let top = w.open_sheet(sheet)?
+        w.compile_sheet(mut x, sheet, top)?
+
+        // Without a context, it starts with xsl:initial-template.
+        let result = w.run_sheet(salt.Run {})?
+        let how = w.main_props()
+        let out = w.write(result, how)?
+        out.push("\n\n")
+
+        // With the method `json` nothing is made into a document, so the value is still the map.
+        if w.first(result) is .Some(.Map(m)) && w.option(m, "books") is .Some(books) && w.first(books) is .Some(.Arr(a)) {
+            for member in w.arr_members(a) {
+                let .Some(.Map(book)) = w.first(member) else { continue }
+                // Money is a decimal. As a string it is exact, as an f64 it is not.
+                out.push("${field(mut w, book, "revenue")} from ${field(mut w, book, "title")}\n")
+            }
+        }
+        out
+    }
+}
+
+/// An entry of a map as text. The key may be missing, and the value may be nothing, which is null in JSON.
+fn field(mut w: salt.World, m: u32, key: str) -> str {
+    let v = w.option(m, key) ?? { return "?" }
+    let item = w.first(v) ?? { return "?" }
+    w.atom_str(item)
+}
+
+pub fn main() fails { salt.Err, std.sys.IoError } {
+    provide { std.sys.Host } { std.sys.Stdio.write_out(run()?)? }
+}
+
+test "13 of Dracula at 9.95, and a comma inside quotes" {
+    provide { std.sys.Host } {
+        let out = run()?
+        assert out.contains("129.35 from Dracula")
+        assert out.contains("\"copies\": 17")
+        assert out.contains("\"Harker, Jonathan\"") && out.contains("\"The \\\"Red\\\" Library\"")
+    }
+}

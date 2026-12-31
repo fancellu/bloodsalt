@@ -316,6 +316,34 @@ pub fn World.eval(mut w: World, e: u32) needs { Outside } fails { Err } {
     }
 }
 
+/// Leaves item `need` of `e` alone on the stack, counting from 1, or nothing when there are not so many: the answer is then how
+/// many are missing. Of a list with commas, what comes after that item is not worked out: `($$found, error(..))[1]` is how
+/// people say "or else".
+@inline(never)
+fn World.eval_nth(mut w: World, e: u32, need: u64) -> u64 needs { Outside } fails { Err } {
+    let base = w.st.len()
+    if w.ops[e] is .Seq { at, n } {
+        w.deeper()?
+        let left = need
+        for i in 0..n {
+            left = w.eval_nth(w.kids[at + i], left)?
+            if left == 0 { break }
+        }
+        w.depth -= 1
+        return left
+    }
+    w.eval(e)?
+    let k = w.count_from(base)
+    if k < need {
+        w.st.truncate(base)
+        return need - k
+    }
+    let x = w.nth_from(base, need - 1)
+    w.st.truncate(base)
+    w.st.push(x)
+    0
+}
+
 /// What [[World.eval]] does for everything that has parts.
 fn World.eval_op(mut w: World, e: u32, op: Op) needs { Outside } fails { Err } {
     match op {
@@ -417,16 +445,7 @@ fn World.eval_more(mut w: World, op: Op) needs { Outside } fails { Err } {
             w.drop_under(base, end)
         },
         .Nth { e, i } => {
-            let base = w.st.len()
-            w.eval(e)?
-            let n = w.count_from(base)
-            if i.to_u64() > n {
-                w.st.truncate(base)
-            } else {
-                let x = w.nth_from(base, i.to_u64() - 1)
-                w.st.truncate(base)
-                w.st.push(x)
-            }
+            let _ = w.eval_nth(e, i.to_u64())?
         },
         .Sorted(e) => {
             let base = w.st.len()
@@ -1529,7 +1548,7 @@ fn World.eval_fn(mut w: World, f: u32, at: u32, n: u32, sc: u32) needs { Outside
     let a = Args { b: [base; 7], n }
     for i in 0..n {
         let k = w.kids[at + i]
-        w.eval(k)?
+        if n == 1 && w.ops[k] is .Seq { .. } && w.builtins[f].f is .Head | .Exists | .Empty { let _ = w.eval_nth(k, 1)? } else { w.eval(k)? }
         a.b[i + 1] = w.st.len()
     }
     let end = w.st.len()

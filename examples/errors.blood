@@ -1,0 +1,84 @@
+/// What goes wrong, and how to tell people: all mistakes in a stylesheet, a failure while it runs, and messages.
+namespace examples.errors
+
+const START: str = "<xsl:stylesheet version=\"3.0\" xmlns:xsl=\"http://www.w3.org/1999/XSL/Transform\" xmlns:my=\"urn:mine\">\n"
+const END: str = "\n</xsl:stylesheet>"
+
+/// Two mistakes, on lines 3 and 4.
+const WRONG: str = """
+<xsl:template match="/">
+  <xsl:value-of select="1 +"/>
+  <xsl:value-of select="$$nobody"/>
+</xsl:template>
+"""
+
+/// Nothing wrong with this one, until it runs.
+const FAILS: str = """
+<xsl:template match="/">
+  <xsl:message>I am going to divide</xsl:message>
+  <xsl:value-of select="1 div 0"/>
+</xsl:template>
+"""
+
+/// The stylesheet itself says that something is wrong.
+const REFUSES: str = """
+<xsl:template match="/">
+  <xsl:sequence select="error(QName('urn:mine', 'my:empty'), 'There are no books in it')"/>
+</xsl:template>
+"""
+
+/// An error in one line. `module` is the URI of the stylesheet: here we made it up, and with files it is the file.
+fn show(e: salt.Err) -> str {
+    // A code outside the standard namespace belongs to the stylesheet.
+    let code = if e.ns == "" { e.code } else { "Q{${e.ns}}${e.code}" }
+    let place = if e.line == 0 { "" } else { " (line ${e.line} of ${e.module})" }
+    "$code: ${e.msg}$place\n"
+}
+
+/// The result of a stylesheet, or what is wrong with it.
+fn attempt(body: str) -> str needs { salt.Outside } {
+    let w = salt.World.new()
+    let compiled = try {
+        let x = salt.Xc { c: salt.Comp {} }
+        let top = w.parse_sheet("$START$body$END", "app:/my.xsl")?
+        w.compile_sheet(mut x, "app:/my.xsl", top)?
+    }
+    if compiled is .Err(e) {
+        // The error is only the first one. All of them are in `reported`, unless this is not even XML.
+        if w.reported.len() == 0 { return show(e) }
+        let all: str = ""
+        for r in w.reported { all.push(show(r)) }
+        return all
+    }
+    let result: Result<str, salt.Err> = try {
+        let doc = w.parse_doc("<books/>", "")?
+        let v = w.run_sheet(salt.Run { context: .Some(.Node(doc)) })?
+        let how = w.main_props()
+        w.write(v, how)?
+    }
+    let out: str = ""
+    // Messages went to `Outside.message` when they happened. They are here as well, also after an error.
+    for m in w.pr.messages.clone() { out.push("message: ${w.string_fn(w.val_at(m, 0)) catch { _ => "" }}\n") }
+    out.push(match result { .Ok(s) => s, .Err(e) => show(e) })
+    out
+}
+
+fn run() -> str {
+    provide { salt.Outside.Nothing } {
+        let out: str = ""
+        for body in [WRONG, FAILS, REFUSES] {
+            out.push(attempt(body))
+            out.push("\n")
+        }
+        out
+    }
+}
+
+pub fn main() fails { std.sys.IoError } {
+    provide { std.sys.Host } { std.sys.Stdio.write_out(run())? }
+}
+
+test "codes and lines" {
+    let out = run()
+    for want in ["XPST0003", "(line 3 of", "XPST0008", "(line 4 of", "message: I am going to divide\nFOAR0001", "Q{urn:mine}empty: There are no books in it"] { assert out.contains(want) }
+}

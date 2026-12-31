@@ -23,6 +23,8 @@ pub struct Run {
 /// Compiles the stylesheet with its top element in `top`. It becomes the one that runs.
 pub fn World.compile_sheet(mut w: World, mut x: Xc, uri: str, top: u32) needs { Outside } fails { Err } {
     w.pr = Prog {}
+    // fn:transform looks for packages there.
+    w.library = x.library.clone()
     let none: Map<CKey, u32> = Map.new()
     w.pr.main = 1
     // Another stylesheet may be waiting for this one: fn:transform.
@@ -316,7 +318,7 @@ fn World.fn_transform(mut w: World, sc: u32, a: Args) needs { Outside } fails { 
     // Each transformation has its own time.
     let clock = w.now
     let ns = Outside.now()
-    if ns > 0 && w.now is .Dt { tz, .. } { w.now = .Dt { t: .DateTime, tz, ns: floor_mod(ns, 1_000_000_000).to_u32(), s: ns / 1_000_000_000 + tz.to_i64() * 60 } }
+    if ns > 0 { w.set_now(ns) }
     w.tree = false
     let r: Result<Vec<(str, Val)>, Err> = try { w.transform_with(m, base)? }
     w.transforms -= 1

@@ -3,7 +3,7 @@ namespace salt
 // The document type declaration: entities, default attributes, ID types, element-only content. Nothing is validated.
 
 /// From just after `<!DOCTYPE`. The answer is where the declaration ends.
-priv fn doctype(mut w: World, mut x: Xml, s: str, from: u64) -> u64 needs { Outside } fails { Err } {
+priv fn doctype(mut w: World, mut x: Reader, s: str, from: u64) -> u64 needs { Outside } fails { Err } {
     let b: [u8] = s
     let i = skip_ws(b, from)
     let e = name_end(s, i)
@@ -25,7 +25,7 @@ priv fn doctype(mut w: World, mut x: Xml, s: str, from: u64) -> u64 needs { Outs
 }
 
 /// Reads a whole external subset or parameter entity.
-priv fn external(mut w: World, mut x: Xml, text: str, base: str) needs { Outside } fails { Err } {
+priv fn external(mut w: World, mut x: Reader, text: str, base: str) needs { Outside } fails { Err } {
     let start = text_decl(mut w, mut x, text)?
     x.depth += 1
     if x.depth > 40 { fail bad(x, text, 0, "a parameter entity contains itself") }
@@ -35,7 +35,7 @@ priv fn external(mut w: World, mut x: Xml, text: str, base: str) needs { Outside
 }
 
 /// `SYSTEM "x"` or `PUBLIC "p" "x"`: the system identifier, the public one, and where they end.
-priv fn external_id(x: Xml, s: str, i: u64) -> (str, str, u64) fails { Err } {
+priv fn external_id(x: Reader, s: str, i: u64) -> (str, str, u64) fails { Err } {
     let b: [u8] = s
     let j = i
     let pubid: str = ""
@@ -55,7 +55,7 @@ priv fn external_id(x: Xml, s: str, i: u64) -> (str, str, u64) fails { Err } {
     (sys, pubid, e)
 }
 
-priv fn quoted(x: Xml, s: str, i: u64) -> (str, u64) fails { Err } {
+priv fn quoted(x: Reader, s: str, i: u64) -> (str, u64) fails { Err } {
     let b: [u8] = s
     if i >= b.len() || b[i] != '"' && b[i] != '\'' { fail bad(x, s, i, "a quoted string is missing") }
     let j = i + 1
@@ -65,7 +65,7 @@ priv fn quoted(x: Xml, s: str, i: u64) -> (str, u64) fails { Err } {
 }
 
 /// Declarations up to a `]` or the end.
-priv fn subset(mut w: World, mut x: Xml, s: str, from: u64, ext: bool, move base: str) -> u64 needs { Outside } fails { Err } {
+priv fn subset(mut w: World, mut x: Reader, s: str, from: u64, ext: bool, move base: str) -> u64 needs { Outside } fails { Err } {
     let b: [u8] = s
     let i = from
     while true {
@@ -105,7 +105,7 @@ priv fn subset(mut w: World, mut x: Xml, s: str, from: u64, ext: bool, move base
     i
 }
 
-priv fn conditional(mut w: World, mut x: Xml, s: str, i: u64, base: str) -> u64 needs { Outside } fails { Err } {
+priv fn conditional(mut w: World, mut x: Reader, s: str, i: u64, base: str) -> u64 needs { Outside } fails { Err } {
     let b: [u8] = s
     let open = (try s.find_from("[", i + 3)).ok() ?? { fail bad(x, s, i, "a malformed conditional section") }
     let word: str = trim_ws(expand(mut x, s[i + 3..open].clone(), base, false)?).to_owned()
@@ -134,7 +134,7 @@ priv fn conditional(mut w: World, mut x: Xml, s: str, i: u64, base: str) -> u64 
 }
 
 /// The text of a parameter entity, and the base URI for what is in it.
-priv fn param(mut x: Xml, name: str, base: str) -> (str, str) needs { Outside } fails { Err } {
+priv fn param(mut x: Reader, name: str, base: str) -> (str, str) needs { Outside } fails { Err } {
     let en: Entity = x.params.get_cloned(name) ?? { fail bad(x, "", 0, "the parameter entity $name is not declared") }
     if en.external && !x.opts.external { return ("", en.uri.clone()) }
     if en.external && en.text == "" {
@@ -150,7 +150,7 @@ priv fn param(mut x: Xml, name: str, base: str) -> (str, str) needs { Outside } 
 }
 
 /// Replaces parameter entity references. Inside an entity's value they get no spaces around them.
-priv fn expand(mut x: Xml, s: str, base: str, tight: bool) -> str needs { Outside } fails { Err } {
+priv fn expand(mut x: Reader, s: str, base: str, tight: bool) -> str needs { Outside } fails { Err } {
     if !s.contains("%") { return s.clone() }
     let out = std.bytes.Bytes.new()
     let b: [u8] = s
@@ -177,7 +177,7 @@ priv fn expand(mut x: Xml, s: str, base: str, tight: bool) -> str needs { Outsid
     out.to_str() ?? ""
 }
 
-priv fn declaration(mut x: Xml, d: str, base: str) needs { Outside } fails { Err } {
+priv fn declaration(mut x: Reader, d: str, base: str) needs { Outside } fails { Err } {
     let b: [u8] = d
     if d.starts_with("ENTITY") {
         let i = skip_ws(b, 6)
@@ -227,7 +227,7 @@ priv fn declaration(mut x: Xml, d: str, base: str) needs { Outside } fails { Err
 }
 
 /// Character references are replaced when an entity is declared; general ones when it is used.
-priv fn entity_value(mut x: Xml, v: str, base: str) -> str needs { Outside } fails { Err } {
+priv fn entity_value(mut x: Reader, v: str, base: str) -> str needs { Outside } fails { Err } {
     let v = expand(mut x, v, base, true)?
     if !v.contains("&#") { return v }
     let out: str = ""
@@ -249,7 +249,7 @@ priv fn entity_value(mut x: Xml, v: str, base: str) -> str needs { Outside } fai
     out
 }
 
-priv fn attlist(mut x: Xml, d: str) fails { Err } {
+priv fn attlist(mut x: Reader, d: str) fails { Err } {
     let b: [u8] = d
     let i = skip_ws(b, 7)
     let e = name_end(d, i)

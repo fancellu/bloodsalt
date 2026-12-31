@@ -1,0 +1,68 @@
+/// Mistakes in stylesheets, found before anybody runs them: by the compiler, or by a test.
+namespace examples.mistakes
+
+/// The Blood compiler compiles this stylesheet as well. Write `$$titel` for `$$title`, and this program does not build. (In a Blood text, `$$`
+/// is one dollar.)
+@derive(salt.Xslt)
+struct Good {
+    list: str = """
+    <xsl:stylesheet version="3.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform" expand-text="yes">
+      <xsl:param name="title" select="'Books'"/>
+      <xsl:template match="/books">
+        <h1>{$$title}</h1>
+        <xsl:apply-templates select="book[year > 1800]"/>
+      </xsl:template>
+    </xsl:stylesheet>
+    """
+}
+
+/// This one has five mistakes, which is why it is no more than a text.
+const BROKEN: str = """
+<xsl:stylesheet version="3.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform" expand-text="yes">
+  <xsl:template match="/books">
+    <h1>{$$titel}</h1>
+    <xsl:value-of select="count(book"/>
+    <xsl:value-of select="upper-case(title, 'en')"/>
+    <xsl:for-each select="book"><xsl:sorted select="year"/></xsl:for-each>
+    <xsl:call-template name="footer"/>
+  </xsl:template>
+</xsl:stylesheet>
+"""
+
+/// This is not even XML.
+const TORN: str = """
+<xsl:stylesheet version="3.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform">
+  <xsl:template match="/"><p>Hello</xsl:template>
+</xsl:stylesheet>
+"""
+
+fn run() -> str {
+    provide { salt.Outside.Nothing } {
+        // Without mistakes it is an empty text. The second argument is the URI that `xsl:import` starts from.
+        "Good:\n${salt.mistakes(Good {}.list, "")}\nBroken:\n${salt.mistakes(BROKEN, "")}\nTorn:\n${salt.mistakes(TORN, "")}"
+    }
+}
+
+pub fn main() fails { std.sys.IoError } {
+    provide { std.sys.Host } { std.sys.Stdio.write_out(run())? }
+}
+
+test "all five, and where they are" {
+    provide { salt.Outside.Nothing } {
+        assert salt.mistakes(Good {}.list, "") == ""
+        let found = salt.mistakes(BROKEN, "").lines()
+        assert found.len() == 5
+        for i in 0..5 { assert found[i].contains(" at line ${i + 3}: ") }
+        assert salt.mistakes(TORN, "") == "</xsl:template> does not close <p> at line 2, column 35\n"
+    }
+}
+
+// This is how to do it for stylesheets in files, which can import others.
+test "nothing is wrong with the stylesheets of the examples" {
+    provide { std.sys.Host, examples.Folder("examples") } {
+        for f in std.sys.Fs.list("examples/sheets")? {
+            let uri = "app:/sheets/${f.name}"
+            assert salt.mistakes(std.sys.Fs.read_text("examples/sheets/${f.name}")?, uri) == ""
+        }
+    }
+}

@@ -41,7 +41,7 @@ pub struct Err {
 pub fn err(code: str, msg: str) -> Err { Err { code: code.clone(), msg: msg.clone() } }
 
 /// What `system-property('xsl:product-version')` and `bloodsalt -version` say. The same as in every `package.blood`.
-pub const VERSION: str = "0.3.0"
+pub const VERSION: str = "0.4.0"
 
 /// Everything outside the engine.
 pub service Outside {
@@ -420,6 +420,13 @@ pub struct World {
 pub struct BigDec { pub m: std.bigint.BigInt, pub s: u32 }
 
 pub fn World.new() -> World {
+    let w = World.bare()
+    w.load_builtins()
+    w
+}
+
+/// A world without any functions: enough for reading XML, and much quicker to make.
+fn World.bare() -> World {
     let w = World {}
     let _ = w.sym("")
     // The prefix `xml` is always there: these are symbols 1 and 2.
@@ -431,7 +438,6 @@ pub fn World.new() -> World {
     w.std_item = w.sty(.Any, .One)
     w.std_atom = w.sty(.Atom(.Any), .One)
     w.std_int = w.sty(.Atom(.Int), .One)
-    w.load_builtins()
     w
 }
 

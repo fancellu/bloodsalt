@@ -34,7 +34,7 @@ priv enum AttType { Cdata, Id, Idref, Token }
 
 priv struct AttDef { elem: str, name: str, ty: AttType, value: Option<str> = .None }
 
-priv struct Xml {
+priv struct Reader {
     opts: XmlOpts
     ents: Map<str, Entity> = Map.new()
     params: Map<str, Entity> = Map.new()
@@ -60,14 +60,18 @@ priv struct Xml {
 
 priv struct RawAtt { name: str, at: u64, n: u32, line: u32 }
 
-priv fn bad(x: Xml, s: str, at: u64, msg: str) -> Err {
+priv fn bad(x: Reader, s: str, at: u64, msg: str) -> Err {
     let line = x.line
     let b: [u8] = s
     let stop = std.num.min(at, b.len())
     for i in std.num.min(x.counted, stop)..stop {
         if b[i] == '\n' { line += 1 }
     }
-    Err { code: "FODC0002", msg: "$msg at line $line of ${x.opts.base}", line, module: x.opts.base.clone() }
+    let from = stop
+    while from > 0 && b[from - 1] != '\n' { from -= 1 }
+    let column = char_count(s[from..stop]) + 1
+    let place = if x.opts.base == "" { "" } else { " of ${x.opts.base}" }
+    Err { code: "FODC0002", msg: "$msg at line $line, column $column$place", line, module: x.opts.base.clone() }
 }
 
 /// Parses a document. The answer is its document node.
@@ -77,7 +81,7 @@ pub fn World.parse_xml(mut w: World, src: str, move opts: XmlOpts) -> u32 needs 
     let base = w.sym(opts.base)
     let info = w.docs.len().to_u32()
     w.docs.push(DocInfo { root: NONE, uri: opts.doc_uri.clone() })
-    let x = Xml { opts }
+    let x = Reader { opts }
     x.xmlns = w.sym("xmlns")
     w.begin(base)
     w.start_doc(info)
@@ -110,7 +114,7 @@ priv fn skip_ws(b: [u8], at: u64) -> u64 {
 }
 
 /// The XML declaration, and nothing else: comments and the DTD are found by [[content]].
-priv fn prolog(mut w: World, mut x: Xml, s: str) -> u64 fails { Err } {
+priv fn prolog(mut w: World, mut x: Reader, s: str) -> u64 fails { Err } {
     let b: [u8] = s
     if !(starts(b, 0, "<?xml") && b.len() > 5 && is_ws(b[5])) { return 0 }
     let end = (try s.find("?>")).ok() ?? { fail bad(x, s, 0, "the XML declaration has no end") }
@@ -148,7 +152,7 @@ priv fn prolog(mut w: World, mut x: Xml, s: str) -> u64 fails { Err } {
 }
 
 /// The end of the declaration that an external entity or DTD may start with. It has to name the encoding.
-priv fn text_decl(mut w: World, mut x: Xml, s: str) -> u64 fails { Err } {
+priv fn text_decl(mut w: World, mut x: Reader, s: str) -> u64 fails { Err } {
     let v11 = x.v11
     let end = prolog(mut w, mut x, s)?
     x.v11 = v11
@@ -157,7 +161,7 @@ priv fn text_decl(mut w: World, mut x: Xml, s: str) -> u64 fails { Err } {
 }
 
 /// Counts lines up to `at` and answers the line there.
-priv fn line_at(mut x: Xml, b: [u8], at: u64) -> u32 {
+priv fn line_at(mut x: Reader, b: [u8], at: u64) -> u32 {
     if x.depth > 0 { return x.line }
     let i = x.counted
     while i < at {
@@ -168,7 +172,7 @@ priv fn line_at(mut x: Xml, b: [u8], at: u64) -> u32 {
     x.line
 }
 
-priv fn check_chars(x: Xml, s: str, from: u64, to: u64) fails { Err } {
+priv fn check_chars(x: Reader, s: str, from: u64, to: u64) fails { Err } {
     let b: [u8] = s
     for i in from..to {
         let c = b[i]
@@ -178,7 +182,7 @@ priv fn check_chars(x: Xml, s: str, from: u64, to: u64) fails { Err } {
 }
 
 /// Text and markup until the end of `s`: the document after its declaration, or the text of an entity.
-priv fn content(mut w: World, mut x: Xml, s: str, from: u64) needs { Outside } fails { Err } {
+priv fn content(mut w: World, mut x: Reader, s: str, from: u64) needs { Outside } fails { Err } {
     let b: [u8] = s
     let i = from
     let tags0 = x.tags.len()
@@ -235,7 +239,7 @@ priv fn content(mut w: World, mut x: Xml, s: str, from: u64) needs { Outside } f
                 j += 1
             }
             if x.tags.len() == 0 && !x.opts.fragment {
-                if !blank { fail bad(x, s, i, "text outside the root element") }
+                if !blank { fail bad(x, s, skip_ws(b, i), "text outside the root element") }
             } else if !(blank && x.opts.drop_ignorable && x.elem_only.len() > 0 && x.elem_only.contains(x.tags[x.tags.len() - 1])) {
                 let at = w.text.len()
                 w.text.push(s[i..j])
@@ -247,7 +251,7 @@ priv fn content(mut w: World, mut x: Xml, s: str, from: u64) needs { Outside } f
     if x.tags.len() != tags0 { fail bad(x, s, i, "<${x.tags[x.tags.len() - 1]}> is not closed") }
 }
 
-priv fn pi(mut w: World, mut x: Xml, s: str, i: u64) -> u64 fails { Err } {
+priv fn pi(mut w: World, mut x: Reader, s: str, i: u64) -> u64 fails { Err } {
     let b: [u8] = s
     let e = name_end(s, i + 2)
     let target: str = s[i + 2..e].clone()
@@ -271,7 +275,7 @@ priv fn pi(mut w: World, mut x: Xml, s: str, i: u64) -> u64 fails { Err } {
     stop + 2
 }
 
-priv fn end_tag(mut w: World, mut x: Xml, s: str, i: u64, tags0: u64) -> u64 fails { Err } {
+priv fn end_tag(mut w: World, mut x: Reader, s: str, i: u64, tags0: u64) -> u64 fails { Err } {
     let b: [u8] = s
     if x.tags.len() <= tags0 { fail bad(x, s, i, "an end tag without a start") }
     let e = name_end(s, i + 2)
@@ -283,13 +287,13 @@ priv fn end_tag(mut w: World, mut x: Xml, s: str, i: u64, tags0: u64) -> u64 fai
     j + 1
 }
 
-priv fn close(mut w: World, mut x: Xml) {
+priv fn close(mut w: World, mut x: Reader) {
     w.end_node()
     x.tags.truncate(x.tags.len() - 1)
     x.spaces.truncate(x.spaces.len() - 1)
 }
 
-priv fn start_tag(mut w: World, mut x: Xml, s: str, i: u64) -> u64 needs { Outside } fails { Err } {
+priv fn start_tag(mut w: World, mut x: Reader, s: str, i: u64) -> u64 needs { Outside } fails { Err } {
     let b: [u8] = s
     let e = name_end(s, i + 1)
     if e == i + 1 { fail bad(x, s, i, "a < that starts nothing") }
@@ -319,6 +323,8 @@ priv fn start_tag(mut w: World, mut x: Xml, s: str, i: u64) -> u64 needs { Outsi
             j = k + 2
             break
         }
+        // The next tag starts already: what is wrong is back here.
+        if b[k] == '<' { fail bad(x, s, i, "<$tag> has no >") }
         if k == j { fail bad(x, s, k, "attributes need a space between them") }
         let ne = name_end(s, k)
         if ne == k { fail bad(x, s, k, "an attribute needs a name") }
@@ -435,7 +441,7 @@ priv fn start_tag(mut w: World, mut x: Xml, s: str, i: u64) -> u64 needs { Outsi
     j
 }
 
-priv fn resolve(mut w: World, x: Xml, s: str, i: u64, nsm: u32, q: str, elem: bool) -> (u32, u32) fails { Err } {
+priv fn resolve(mut w: World, x: Reader, s: str, i: u64, nsm: u32, q: str, elem: bool) -> (u32, u32) fails { Err } {
     match (try q.find(":")).ok() {
         .None => {
             let ns: u32 = if elem { w.ns_get(nsm, 0) ?? 0 } else { 0 }
@@ -455,7 +461,7 @@ priv fn resolve(mut w: World, x: Xml, s: str, i: u64, nsm: u32, q: str, elem: bo
 }
 
 /// `&#65;` or `&#x41;`: the character, and where the reference ends.
-priv fn char_ref(x: Xml, s: str, i: u64) -> (u32, u64) fails { Err } {
+priv fn char_ref(x: Reader, s: str, i: u64) -> (u32, u64) fails { Err } {
     let b: [u8] = s
     let hex = i + 2 < b.len() && b[i + 2] == 'x'
     let j = if hex { i + 3 } else { i + 2 }
@@ -484,7 +490,7 @@ priv fn predefined(name: str) -> u8 {
 }
 
 /// A reference in text.
-priv fn reference(mut w: World, mut x: Xml, s: str, i: u64) -> u64 needs { Outside } fails { Err } {
+priv fn reference(mut w: World, mut x: Reader, s: str, i: u64) -> u64 needs { Outside } fails { Err } {
     let b: [u8] = s
     if x.tags.len() == 0 && !x.opts.fragment { fail bad(x, s, i, "text outside the root element") }
     let at = w.text.len()
@@ -520,7 +526,7 @@ priv fn reference(mut w: World, mut x: Xml, s: str, i: u64) -> u64 needs { Outsi
 }
 
 /// The replacement text of an entity, and its URI when it is external. Marks it as in use.
-priv fn entity(mut x: Xml, s: str, i: u64, name: str) -> (str, str) needs { Outside } fails { Err } {
+priv fn entity(mut x: Reader, s: str, i: u64, name: str) -> (str, str) needs { Outside } fails { Err } {
     let en: Entity = x.ents.get_cloned(name) ?? { fail bad(x, s, i, "the entity $name is not declared") }
     if en.unparsed { fail bad(x, s, i, "the entity $name is not text") }
     if en.busy { fail bad(x, s, i, "the entity $name contains itself") }
@@ -537,7 +543,7 @@ priv fn entity(mut x: Xml, s: str, i: u64, name: str) -> (str, str) needs { Outs
 }
 
 /// Normalizes an attribute value: references are replaced, and whitespace becomes spaces.
-priv fn att_value(mut x: Xml, s: str, mut out: std.bytes.Bytes, depth: u64) fails { Err } {
+priv fn att_value(mut x: Reader, s: str, mut out: std.bytes.Bytes, depth: u64) fails { Err } {
     let b: [u8] = s
     let i: u64 = 0
     while i < b.len() {

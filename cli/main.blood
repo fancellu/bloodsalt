@@ -189,33 +189,19 @@ fn name_of(mut w: salt.World, s: str) -> u32 {
 fn read_source(mut w: salt.World, path: str) -> u32 needs { salt.Outside, std.sys.Stdio, std.sys.FsSys } fails { salt.Err } {
     if path != "-" { return w.load_doc(uri_of(path))? }
     let bytes = std.sys.Stdio.read_all_bytes(std.u64.MAX) catch { std.sys.IoError { .. } => { fail salt.err("FODC0002", "cannot read standard input") } }
-    let d = w.parse_xml(salt.decode_xml(bytes.into_vec())?, salt.XmlOpts { external: w.external })?
-    if w.xinclude { d = w.xincluded(d, [])? }
-    w.strip_doc(d)
+    w.parse_doc(salt.decode_xml(bytes.into_vec())?, "")?
 }
 
 /// The value of an XPath expression on the command line.
-fn xpath_value(mut w: salt.World, text: str, cx: salt.Focus) -> salt.Val needs { salt.Outside, std.sys.FsSys } fails { salt.Err } {
-    let c = salt.Comp {}
-    let pairs: [(str, str); 6] = [("fn", salt.NS_FN), ("xs", salt.NS_XS), ("math", salt.NS_MATH), ("map", salt.NS_MAP), ("array", salt.NS_ARRAY), ("err", salt.NS_ERR)]
-    for p in pairs {
-        let a = w.sym(p.0)
-        let b = w.sym(p.1)
-        c.sc.nsm = w.ns_with(c.sc.nsm, a, b)
-    }
-    c.sc.base = w.sym(uri_of("x"))
+fn xpath_value(mut w: salt.World, text: str, on: Option<salt.Item>) -> salt.Val needs { salt.Outside, std.sys.FsSys } fails { salt.Err } {
+    let c = w.xpath_context(uri_of("x"))
     let e = w.compile(mut c, text) catch {
         e => {
             if e.code == "XPST0003" && lost_names(text) { fail salt.Err { msg: "${e.msg}\n  The names after $$ are gone: in double quotes the shell replaces them. Use single quotes.", ..e } }
             fail e
         },
     }
-    let old = w.cx
-    w.cx = cx
-    let k = w.st.len()
-    w.run_expr(e, c.frames[0].slots)?
-    w.cx = old
-    w.keep(k)
+    w.run_xpath(c, e, on)?
 }
 
 /// Does an expression look as if the shell took its variables away, as in `for  in 1 to 3 return  * `?
@@ -250,10 +236,11 @@ fn run(o: Options, stack: u64) needs { salt.Outside, std.sys.Fs, std.sys.FsSys, 
     w.xinclude = o.xinclude
     w.assertions = o.assertions
     let ns: i64 = std.sys.Clock.wall().ns
-    w.now = .Dt { t: .DateTime, tz: 0, ns: (ns % 1_000_000_000).to_u32() / 1_000_000 * 1_000_000, s: ns / 1_000_000_000 }
+    // Milliseconds are enough.
+    w.set_now(ns - ns % 1_000_000)
     if o.xpath is .Some(text) {
-        let cx = if o.source == "" { salt.Focus {} } else { salt.Focus { it: .Node(read_source(mut w, o.source)?), has: true } }
-        let v = xpath_value(mut w, text, cx)?
+        let on: Option<salt.Item> = if o.source == "" { .None } else { .Some(.Node(read_source(mut w, o.source)?)) }
+        let v = xpath_value(mut w, text, on)?
         let p = salt.OutProps { method: "adaptive" }
         write_to("", "${w.write(v, p)?}\n", p)?
         return
@@ -266,13 +253,12 @@ fn run(o: Options, stack: u64) needs { salt.Outside, std.sys.Fs, std.sys.FsSys, 
         let (name, version) = w.package_id(top)
         x.library.push(salt.PkgSource { name, version, uri: u })
     }
-    w.library = x.library.clone()
     let r = salt.Run {}
     for p in o.params {
         if p.0 == '!' { continue }
         let name = name_of(mut w, p.1)
         let v: salt.Val = match p.0 {
-            '?' => xpath_value(mut w, p.2, salt.Focus {})?,
+            '?' => xpath_value(mut w, p.2, .None)?,
             '+' => w.keep_one(.Node(w.load_doc(uri_of(p.2))?)),
             // Untyped, so that it becomes whatever the parameter wants.
             _ => w.keep_one(w.str_t(.Untyped, p.2)),

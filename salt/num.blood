@@ -507,6 +507,24 @@ pub fn fmt_dbl(x: f64) -> str {
     sci_or_plain(x < 0.0, d, e, a >= 0.000001 && a < 1_000_000.0)
 }
 
+/// A double as JavaScript writes it, which is what the output method `json` wants: `1000000`, `1e+21`, `1.5e-7`.
+pub fn js_number(x: f64) -> str {
+    let a = x.abs()
+    if a == 0.0 || x.is_nan() || x.is_infinite() { return fmt_dbl(x) }
+    let s: str = ""
+    s.push_f64_shortest(a)
+    let (d, e) = shortest(s)
+    if a >= 0.000001 && a < 1e21 { return sci_or_plain(x < 0.0, d, e, true) }
+    let out: str = if x < 0.0 { "-" } else { "" }
+    out.push(d[..1])
+    if d.len() > 1 {
+        out.push(".")
+        out.push(d[1..])
+    }
+    out.push("e${if e > 0 { "+" } else { "" }}${e - 1}")
+    out
+}
+
 pub fn fmt_flt(x: f32) -> str {
     if x.is_nan() { return "NaN" }
     if x.is_infinite() { return if x > 0.0 { "INF" } else { "-INF" } }

@@ -1,0 +1,54 @@
+/// Deep recursion needs room: a thread with a big stack.
+namespace examples.deep
+
+const MB: u64 = 1024 * 1024
+
+@derive(salt.Xml)
+struct Texts {
+    /// Adds up the numbers to `$$n`, one call inside the other.
+    sum: str = """
+    <xsl:stylesheet version="3.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform" xmlns:f="urn:f" expand-text="yes">
+      <xsl:output method="text"/>
+      <xsl:param name="n"/>
+      <xsl:function name="f:sum"><xsl:param name="n"/><xsl:sequence select="if ($$n = 0) then 0 else $$n + f:sum($$n - 1)"/></xsl:function>
+      <xsl:template name="xsl:initial-template">{f:sum($$n)}</xsl:template>
+    </xsl:stylesheet>
+    """
+}
+
+/// Runs it with what the engine may use of the stack.
+fn sum(n: i64, stack: u64) -> str {
+    provide { salt.Outside.Nothing } {
+        let result: Result<str, salt.Err> = try {
+            let w = salt.World.new()
+            w.on_stack(stack)
+            let x = salt.Xc { c: salt.Comp {} }
+            let top = w.parse_sheet(Texts {}.sum, "")?
+            w.compile_sheet(mut x, "", top)?
+            let v = w.run_sheet(salt.Run { params: [(w.name_of("", "n"), w.keep_one(salt.int(n)))] })?
+            let how = w.main_props()
+            w.write(v, how)?
+        }
+        match result { .Ok(s) => s, .Err(e) => "${e.msg} (${e.code})" }
+    }
+}
+
+fn run() -> str needs { std.sys.Threads } {
+    let out = "5,000 calls on the usual stack: ${sum(5000, 3 * MB)}\n"
+    // Say less than there is: without --release, everything takes more of it. It is address space, and costs nothing until it is used.
+    let options = std.sys.Thread.Options { stack_bytes: .Some(1024 * MB) }
+    match std.sys.Thread.spawn(5000, options, { move n => sum(n, 256 * MB) }) {
+        .Ok(t) => out.push("and in a thread with 1 GB: ${std.sys.Thread.join(move t)}\n"),
+        .Err(_) => out.push("there is no room for a thread with 1 GB\n"),
+    }
+    out
+}
+
+pub fn main() needs { std.sys.Threads } fails { std.sys.IoError } {
+    provide { std.sys.Host } { std.sys.Stdio.write_out(run())? }
+}
+
+test "a sum, and one that is too deep" {
+    assert sum(10, 3 * MB) == "55"
+    assert sum(1_000_000, 3 * MB).ends_with("(XPDY0130)")
+}

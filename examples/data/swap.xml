@@ -1,0 +1,132 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- An invented trade in FpML 5.14: Transylvania Capital pays 2.85% a year on 10 million euros and receives EURIBOR. -->
+<dataDocument xmlns="http://www.fpml.org/FpML-5/confirmation" fpmlVersion="5-14">
+  <trade>
+    <tradeHeader>
+      <partyTradeIdentifier>
+        <partyReference href="castle"/>
+        <tradeId tradeIdScheme="urn:example:trade-id">TC-1897-05</tradeId>
+      </partyTradeIdentifier>
+      <tradeDate>2026-05-22</tradeDate>
+    </tradeHeader>
+    <swap>
+      <swapStream id="fixedLeg">
+        <payerPartyReference href="castle"/>
+        <receiverPartyReference href="bank"/>
+        <calculationPeriodDates id="fixedPeriods">
+          <effectiveDate>
+            <unadjustedDate>2026-05-26</unadjustedDate>
+            <dateAdjustments><businessDayConvention>NONE</businessDayConvention></dateAdjustments>
+          </effectiveDate>
+          <terminationDate>
+            <unadjustedDate>2029-05-26</unadjustedDate>
+            <dateAdjustments>
+              <businessDayConvention>MODFOLLOWING</businessDayConvention>
+              <businessCenters id="centers"><businessCenter>EUTA</businessCenter></businessCenters>
+            </dateAdjustments>
+          </terminationDate>
+          <calculationPeriodDatesAdjustments>
+            <businessDayConvention>MODFOLLOWING</businessDayConvention>
+            <businessCentersReference href="centers"/>
+          </calculationPeriodDatesAdjustments>
+          <calculationPeriodFrequency>
+            <periodMultiplier>1</periodMultiplier>
+            <period>Y</period>
+            <rollConvention>26</rollConvention>
+          </calculationPeriodFrequency>
+        </calculationPeriodDates>
+        <paymentDates>
+          <calculationPeriodDatesReference href="fixedPeriods"/>
+          <paymentFrequency><periodMultiplier>1</periodMultiplier><period>Y</period></paymentFrequency>
+          <payRelativeTo>CalculationPeriodEndDate</payRelativeTo>
+          <paymentDatesAdjustments>
+            <businessDayConvention>MODFOLLOWING</businessDayConvention>
+            <businessCentersReference href="centers"/>
+          </paymentDatesAdjustments>
+        </paymentDates>
+        <calculationPeriodAmount>
+          <calculation>
+            <notionalSchedule>
+              <notionalStepSchedule>
+                <initialValue>10000000.00</initialValue>
+                <currency>EUR</currency>
+              </notionalStepSchedule>
+            </notionalSchedule>
+            <fixedRateSchedule><initialValue>0.0285</initialValue></fixedRateSchedule>
+            <dayCountFraction>30E/360</dayCountFraction>
+          </calculation>
+        </calculationPeriodAmount>
+      </swapStream>
+      <swapStream id="floatingLeg">
+        <payerPartyReference href="bank"/>
+        <receiverPartyReference href="castle"/>
+        <calculationPeriodDates id="floatingPeriods">
+          <effectiveDate>
+            <unadjustedDate>2026-05-26</unadjustedDate>
+            <dateAdjustments><businessDayConvention>NONE</businessDayConvention></dateAdjustments>
+          </effectiveDate>
+          <terminationDate>
+            <unadjustedDate>2029-05-26</unadjustedDate>
+            <dateAdjustments>
+              <businessDayConvention>MODFOLLOWING</businessDayConvention>
+              <businessCentersReference href="centers"/>
+            </dateAdjustments>
+          </terminationDate>
+          <calculationPeriodDatesAdjustments>
+            <businessDayConvention>MODFOLLOWING</businessDayConvention>
+            <businessCentersReference href="centers"/>
+          </calculationPeriodDatesAdjustments>
+          <calculationPeriodFrequency>
+            <periodMultiplier>6</periodMultiplier>
+            <period>M</period>
+            <rollConvention>26</rollConvention>
+          </calculationPeriodFrequency>
+        </calculationPeriodDates>
+        <paymentDates>
+          <calculationPeriodDatesReference href="floatingPeriods"/>
+          <paymentFrequency><periodMultiplier>6</periodMultiplier><period>M</period></paymentFrequency>
+          <payRelativeTo>CalculationPeriodEndDate</payRelativeTo>
+          <paymentDatesAdjustments>
+            <businessDayConvention>MODFOLLOWING</businessDayConvention>
+            <businessCentersReference href="centers"/>
+          </paymentDatesAdjustments>
+        </paymentDates>
+        <resetDates id="resets">
+          <calculationPeriodDatesReference href="floatingPeriods"/>
+          <resetRelativeTo>CalculationPeriodStartDate</resetRelativeTo>
+          <fixingDates>
+            <periodMultiplier>-2</periodMultiplier>
+            <period>D</period>
+            <dayType>Business</dayType>
+            <businessDayConvention>NONE</businessDayConvention>
+            <businessCentersReference href="centers"/>
+            <dateRelativeTo href="resets"/>
+          </fixingDates>
+          <resetFrequency><periodMultiplier>6</periodMultiplier><period>M</period></resetFrequency>
+          <resetDatesAdjustments>
+            <businessDayConvention>MODFOLLOWING</businessDayConvention>
+            <businessCentersReference href="centers"/>
+          </resetDatesAdjustments>
+        </resetDates>
+        <calculationPeriodAmount>
+          <calculation>
+            <notionalSchedule>
+              <notionalStepSchedule>
+                <initialValue>10000000.00</initialValue>
+                <currency>EUR</currency>
+              </notionalStepSchedule>
+            </notionalSchedule>
+            <floatingRateCalculation>
+              <floatingRateIndex>EUR-EURIBOR</floatingRateIndex>
+              <indexTenor><periodMultiplier>6</periodMultiplier><period>M</period></indexTenor>
+              <spreadSchedule><initialValue>0.0015</initialValue></spreadSchedule>
+            </floatingRateCalculation>
+            <dayCountFraction>ACT/360</dayCountFraction>
+          </calculation>
+        </calculationPeriodAmount>
+      </swapStream>
+    </swap>
+  </trade>
+  <party id="castle"><partyId partyIdScheme="urn:example:party">CASTLE</partyId><partyName>Transylvania Capital</partyName></party>
+  <party id="bank"><partyId partyIdScheme="urn:example:party">WHITBY</partyId><partyName>Whitby Harbour Bank</partyName></party>
+</dataDocument>
