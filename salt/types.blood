@@ -3,7 +3,7 @@ namespace salt
 // The type hierarchy: atomic types, item types and sequence types.
 
 /// The type that a type is derived from.
-pub fn T.up(t: T) -> T {
+fn T.up(t: T) -> T {
     match t {
         .NormStr => .Str,
         .Token => .NormStr,
@@ -30,7 +30,7 @@ pub fn T.up(t: T) -> T {
     }
 }
 
-pub fn T.is_a(t: T, of: T) -> bool {
+fn T.is_a(t: T, of: T) -> bool {
     if t == of { return true }
     if of == .Numeric { return t.is_a(.Dec) || t == .Dbl || t == .Flt }
     let x = t
@@ -42,13 +42,13 @@ pub fn T.is_a(t: T, of: T) -> bool {
 }
 
 /// The primitive type (with integer counted as one, as casting does).
-pub fn T.prim(t: T) -> T {
+fn T.prim(t: T) -> T {
     let x = t
     while !(x is .Int | .Ymd | .Dtd) && x.up() != .Any && x.up() != .AnyType && x.up() != .AnySimple { x = x.up() }
     x
 }
 
-pub fn T.name(t: T) -> str {
+fn T.name(t: T) -> str {
     match t {
         .Untyped => "untypedAtomic",
         .Str => "string",
@@ -107,7 +107,7 @@ pub fn T.name(t: T) -> str {
     }
 }
 
-pub const ALL_TYPES: [T; 52] = [
+const ALL_TYPES: [T; 52] = [
     .Untyped, .Str, .NormStr, .Token, .Language, .Nmtoken, .NameT, .Ncname, .Id, .Idref, .Entity, .Uri, .Bool, .Dec,
     .Int, .NonPos, .Neg, .Long, .IntT, .Short, .Byte, .NonNeg, .ULong, .UInt, .UShort, .UByte, .Pos, .Dbl, .Flt, .Dur,
     .Ymd, .Dtd, .DateTime, .Stamp, .Date, .Time, .GYearMonth, .GYear, .GMonthDay, .GDay, .GMonth, .Hex, .B64, .QName,
@@ -115,7 +115,7 @@ pub const ALL_TYPES: [T; 52] = [
 ]
 
 /// A built-in type by its local name.
-pub fn type_named(name: str) -> Option<T> {
+fn type_named(name: str) -> Option<T> {
     for t in ALL_TYPES {
         if t.name() == name { return .Some(t) }
     }
@@ -125,7 +125,7 @@ pub fn type_named(name: str) -> Option<T> {
 }
 
 /// The atomic type of an item; `.AnyType` for what is not atomic.
-pub fn type_of(x: Item) -> T {
+fn type_of(x: Item) -> T {
     match x {
         .Str { t, .. } | .Int { t, .. } | .BigInt { t, .. } | .QName { t, .. } | .Dt { t, .. } | .Dur { t, .. } | .Bin { t, .. } => t,
         .Range { .. } => .Int,
@@ -137,23 +137,23 @@ pub fn type_of(x: Item) -> T {
     }
 }
 
-pub fn is_node(x: Item) -> bool { x is .Node(_) | .Ns { .. } }
-pub fn is_atomic(x: Item) -> bool { !(x is .Node(_) | .Ns { .. } | .Map(_) | .Arr(_) | .Fun(_)) }
+fn is_node(x: Item) -> bool { x is .Node(_) | .Ns { .. } }
+fn is_atomic(x: Item) -> bool { !(x is .Node(_) | .Ns { .. } | .Map(_) | .Arr(_) | .Fun(_)) }
 
 // ---- Item types -----------------------------------------------------------------------------------------------------
 
 /// Bits for the kinds of node a test accepts.
-pub const K_DOC: u8 = 1
-pub const K_ELEM: u8 = 2
-pub const K_ATTR: u8 = 4
-pub const K_TEXT: u8 = 8
-pub const K_COMMENT: u8 = 16
-pub const K_PI: u8 = 32
-pub const K_NS: u8 = 64
-pub const K_ANY: u8 = 127
+const K_DOC: u8 = 1
+const K_ELEM: u8 = 2
+const K_ATTR: u8 = 4
+const K_TEXT: u8 = 8
+const K_COMMENT: u8 = 16
+const K_PI: u8 = 32
+const K_NS: u8 = 64
+const K_ANY: u8 = 127
 
 @derive(Copy, Eq)
-pub enum NameTest {
+enum NameTest {
     Any
     /// Exactly this name.
     Is(u32)
@@ -165,20 +165,20 @@ pub enum NameTest {
 
 /// `element(a)`, `text()`, `*` and so on.
 @derive(Copy, Eq)
-pub struct NodeTest {
-    pub kinds: u8
-    pub name: NameTest = .Any
+struct NodeTest {
+    kinds: u8
+    name: NameTest = .Any
     /// `document-node(element(x))`: the element it must hold, an index into `tests`.
-    pub inner: u32 = NONE
+    inner: u32 = NONE
     /// The type in `element(*, T)`.
-    pub ty: T = .AnyType
+    ty: T = .AnyType
     /// `element(e, T)` has no nilled elements, but `element(e, T?)` and `element(e)` do.
-    pub no_nil: bool = false
+    no_nil: bool = false
 }
 
 /// An item type. Parts are indices into `itys` and `stys`.
 @derive(Copy, Eq)
-pub enum ItemType {
+enum ItemType {
     Any
     Atom(T)
     /// A test in `tests`.
@@ -196,16 +196,16 @@ pub enum ItemType {
 }
 
 @derive(Copy, Eq)
-pub enum Occ { One, Opt, Star, Plus, Zero }
+enum Occ { One, Opt, Star, Plus, Zero }
 
 @derive(Copy, Eq)
-pub struct SeqType {
+struct SeqType {
     /// An index into `itys`.
-    pub it: u32
-    pub occ: Occ = .One
+    it: u32
+    occ: Occ = .One
 }
 
-pub fn Occ.allows(o: Occ, n: u64) -> bool {
+fn Occ.allows(o: Occ, n: u64) -> bool {
     match o {
         .One => n == 1,
         .Opt => n <= 1,
@@ -215,7 +215,7 @@ pub fn Occ.allows(o: Occ, n: u64) -> bool {
     }
 }
 
-pub fn World.ity(mut w: World, t: ItemType) -> u32 {
+fn World.ity(mut w: World, t: ItemType) -> u32 {
     for i in 0..w.itys.len() {
         if w.itys[i] == t { return i.to_u32() }
     }
@@ -223,12 +223,12 @@ pub fn World.ity(mut w: World, t: ItemType) -> u32 {
     (w.itys.len() - 1).to_u32()
 }
 
-pub fn World.sty(mut w: World, t: ItemType, occ: Occ) -> u32 {
+fn World.sty(mut w: World, t: ItemType, occ: Occ) -> u32 {
     let it = w.ity(t)
     w.sty_of(SeqType { it, occ })
 }
 
-pub fn World.sty_of(mut w: World, s: SeqType) -> u32 {
+fn World.sty_of(mut w: World, s: SeqType) -> u32 {
     for i in 0..w.stys.len() {
         if w.stys[i] == s { return i.to_u32() }
     }
@@ -236,7 +236,7 @@ pub fn World.sty_of(mut w: World, s: SeqType) -> u32 {
     (w.stys.len() - 1).to_u32()
 }
 
-pub fn World.ntest(mut w: World, t: NodeTest) -> u32 {
+fn World.ntest(mut w: World, t: NodeTest) -> u32 {
     for i in 0..w.tests.len() {
         if w.tests[i] == t { return i.to_u32() }
     }
@@ -244,7 +244,7 @@ pub fn World.ntest(mut w: World, t: NodeTest) -> u32 {
     (w.tests.len() - 1).to_u32()
 }
 
-pub fn World.name_matches(w: World, t: NameTest, name: u32) -> bool {
+fn World.name_matches(w: World, t: NameTest, name: u32) -> bool {
     match t {
         .Any => true,
         .Is(n) => n == name,
@@ -253,7 +253,7 @@ pub fn World.name_matches(w: World, t: NameTest, name: u32) -> bool {
     }
 }
 
-pub fn kind_bit(k: Kind) -> u8 {
+fn kind_bit(k: Kind) -> u8 {
     match k {
         .Doc => K_DOC,
         .Elem => K_ELEM,
@@ -265,7 +265,7 @@ pub fn kind_bit(k: Kind) -> u8 {
     }
 }
 
-pub fn World.node_is(w: World, n: u32, nt: u32) -> bool {
+fn World.node_is(w: World, n: u32, nt: u32) -> bool {
     let t = w.tests[nt]
     let x = w.nodes[n]
     if kind_bit(x.kind) & t.kinds == 0 { return false }
@@ -293,7 +293,7 @@ pub fn World.node_is(w: World, n: u32, nt: u32) -> bool {
     true
 }
 
-pub fn World.ns_node_is(w: World, pfx: u32, nt: u32) -> bool {
+fn World.ns_node_is(w: World, pfx: u32, nt: u32) -> bool {
     let t = w.tests[nt]
     if t.kinds & K_NS == 0 { return false }
     match t.name {
@@ -304,7 +304,7 @@ pub fn World.ns_node_is(w: World, pfx: u32, nt: u32) -> bool {
     }
 }
 
-pub fn World.item_is(w: World, x: Item, it: u32) -> bool {
+fn World.item_is(w: World, x: Item, it: u32) -> bool {
     match w.itys[it] {
         .Any => true,
         .Atom(t) => is_atomic(x) && type_of(x).is_a(t),
@@ -363,7 +363,7 @@ pub fn World.item_is(w: World, x: Item, it: u32) -> bool {
     }
 }
 
-pub fn World.val_is(w: World, v: Val, sty: u32) -> bool {
+fn World.val_is(w: World, v: Val, sty: u32) -> bool {
     let s = w.stys[sty]
     let n = w.val_len(v)
     if !s.occ.allows(n) { return false }
@@ -386,7 +386,7 @@ priv fn World.fun_is(w: World, f: u32, at: u32, n: u32, ret: u32) -> bool {
 }
 
 /// Every value of sequence type `a` is one of `b`.
-pub fn World.type_within(w: World, a: u32, b: u32) -> bool {
+fn World.type_within(w: World, a: u32, b: u32) -> bool {
     if a == b { return true }
     let x = w.stys[a]
     let y = w.stys[b]
@@ -404,7 +404,7 @@ pub fn World.type_within(w: World, a: u32, b: u32) -> bool {
     w.item_within(x.it, y.it)
 }
 
-pub fn World.item_within(w: World, a: u32, b: u32) -> bool {
+fn World.item_within(w: World, a: u32, b: u32) -> bool {
     if a == b { return true }
     let y = w.itys[b]
     if y is .Any { return true }
@@ -487,7 +487,7 @@ pub fn World.item_within(w: World, a: u32, b: u32) -> bool {
 
 // ---- Showing types, for messages and fn:type names ------------------------------------------------------------------
 
-pub fn World.show_test(w: World, i: u32) -> str {
+fn World.show_test(w: World, i: u32) -> str {
     let t = w.tests[i]
     let name: str = match t.name {
         .Any => "",
@@ -508,7 +508,7 @@ pub fn World.show_test(w: World, i: u32) -> str {
     }
 }
 
-pub fn World.show_ity(w: World, i: u32) -> str {
+fn World.show_ity(w: World, i: u32) -> str {
     match w.itys[i] {
         .Any => "item()",
         .Atom(t) => "xs:${t.name()}",
@@ -529,7 +529,7 @@ pub fn World.show_ity(w: World, i: u32) -> str {
     }
 }
 
-pub fn World.show_sty(w: World, i: u32) -> str {
+fn World.show_sty(w: World, i: u32) -> str {
     let s = w.stys[i]
     if s.occ is .Zero { return "empty-sequence()" }
     let mark = match s.occ { .Opt => "?", .Star => "*", .Plus => "+", _ => "" }
@@ -537,7 +537,7 @@ pub fn World.show_sty(w: World, i: u32) -> str {
 }
 
 /// What an item is, for error messages.
-pub fn World.show_kind(w: World, x: Item) -> str {
+fn World.show_kind(w: World, x: Item) -> str {
     match x {
         .Node(n) => match w.nodes[n].kind {
             .Doc => "a document node",

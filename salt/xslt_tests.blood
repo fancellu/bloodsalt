@@ -561,8 +561,8 @@ test "a compiled stylesheet runs once" {
         let w = World.new()
         w.compile_sheet(MAIN)?
         let start = Name.of("initial-template", NS_XSL)
-        let _ = w.run_sheet(Run { template: start.clone() })?
-        assert (try w.run_sheet(Run { template: start.clone() })).is_err()
+        let _ = w.run_sheet(Start { template: start.clone() })?
+        assert (try w.run_sheet(Start { template: start.clone() })).is_err()
         let w = small()
         assert (try w.run_sheet()).is_err()
     }
@@ -869,7 +869,7 @@ test "packages and static parameters are set on the world" {
         let v = w.keep_one(int(40))
         w.params.insert(n, v)
         w.compile_text(sheet)?
-        let r = w.run_sheet(Run {})?
+        let r = w.run_sheet(Start {})?
         assert w.write_result(r)? == "42"
     }
 }
@@ -885,11 +885,10 @@ test "values go in and come out" {
     provide { Outside.Nothing } {
         let w = small()
         let n: i64 = 5
-        let m = w.map_of([("a", w.val(n)), ("b", w.seq_of([w.val("x"), w.val(true)])), ("c", w.array_of([w.untyped("1.50"), Val {}]))])
+        let m = w.map_of([("a", w.val(n)), ("b", w.xpath("'x', true()")?), ("c", w.array_of([w.untyped("1.50"), Val {}]))])
         assert w.show(m)? == "map{\"a\":5,\"b\":(\"x\",true()),\"c\":[\"1.50\",()]}"
         assert w.to_integer(w.xpath("?a", m)?)? == .Some(5)
         assert w.to_integer(w.xpath("?b", m)?)? is .None
-        assert w.each(w.xpath("?b", m)?)?.len() == 2
         assert w.to_number(w.xpath("?c?1", m)?)? == 1.5
         assert w.to_text(Val {})? == "" && w.to_number(Val {})?.is_nan()
         assert w.to_text(w.xpath("a/b", w.parse_doc("<a><b>t</b></a>")?)?)? == "t"
@@ -1085,9 +1084,49 @@ test "how things are loaded" {
     let used = "<xsl:package name=\"urn:p\" version=\"3.0\" xmlns:xsl=\"http://www.w3.org/1999/XSL/Transform\" xmlns:p=\"urn:p\"><xsl:function name=\"p:two\" visibility=\"public\"><xsl:sequence select=\"2\"/></xsl:function></xsl:package>"
     let sheet = "<xsl:package version=\"3.0\" xmlns:xsl=\"http://www.w3.org/1999/XSL/Transform\" xmlns:p=\"urn:p\"><xsl:use-package name=\"urn:p\"/><xsl:param name=\"n\" static=\"yes\" select=\"1\"/><xsl:output method=\"text\"/><xsl:template name=\"xsl:initial-template\" visibility=\"public\"><xsl:assert test=\"false()\"/><xsl:value-of _select=\"{$$n} + p:two(), default-language(), implicit-timezone()\"/></xsl:template></xsl:package>"
     provide { Files([("mem:/p.xsl", used)]) } {
-        let how = Setup { packages: [SourceUri.of("mem:/p.xsl")], statics: [("n", "40")], assertions: false, language: "de", tz: 60 }
+        let how = Setup { packages: [SourceUri.of("mem:/p.xsl")], params: [("n", .Text("40"))], assertions: false, language: "de", tz: 60 }
         assert Stylesheet.parse(sheet, MAIN, how)?.transform()? == "42 de PT1H"
         assert (try Stylesheet.parse(sheet, MAIN)).is_err()
+    }
+}
+
+test "parameters of all kinds, before it is compiled" {
+    let sheet = "$HEAD<xsl:output method=\"text\"/><xsl:strip-space elements=\"*\"/><xsl:param name=\"d\"/><xsl:param name=\"n\" static=\"yes\"/><xsl:param name=\"t\" as=\"xs:integer\"/><xsl:template match=\"/\"><xsl:value-of select=\"string-length($$d), string-length(.), $$t + 1\"/><xsl:value-of _select=\"{$$n}\"/></xsl:template></xsl:stylesheet>"
+    provide { Files([("mem:/s.xsl", sheet), ("mem:/a/d.xml", "<d> <e/> </d>")]) } {
+        let (d, s) = (SourceUri.of("mem:/a/d.xml"), SourceUri.of("mem:/s.xsl"))
+        // A document that is a parameter has all its whitespace, and as the source it loses what the stylesheet strips.
+        let how = Setup { base: d.clone(), params: [("d", .Document(d.clone())), ("n", .XPath("count(doc('d.xml')//e) + 5")), ("t", .Text("41"))] }
+        assert Stylesheet.load(s, how)?.transform(d)? == "2 0 426"
+        assert Stylesheet.check(s, how).is_empty()
+        assert (try Stylesheet.load(s, params: [("n", .XPath("1 +"))])) is .Err(Err { code: "XPST0003", .. })
+        let (x, y) = (XPath.none(base: d.clone())?, XPath.load(d, base: s)?)
+        assert x.text("static-base-uri()")? == "mem:/a/d.xml" && y.text("static-base-uri()")? == "mem:/s.xsl"
+    }
+}
+
+test "everything that is wrong" {
+    provide { Files([("mem:/s.xsl", "$HEAD<xsl:template match=\"/\"><xsl:foo/><xsl:value-of select=\"1 +\"/></xsl:template></xsl:stylesheet>"), ("mem:/x.xsl", "<a")]) } {
+        assert std.text.join([e.code.clone() for e in Stylesheet.check(SourceUri.of("mem:/s.xsl"))], " ") == "XTSE0010 XPST0003"
+        assert Stylesheet.check(SourceUri.of("mem:/x.xsl")).len() == 1 && Stylesheet.check(SourceUri.of("mem:/none.xsl")).len() == 1
+    }
+}
+
+test "settings for the result, and all results at once" {
+    let sheet = "$HEAD<xsl:template match=\"/\"><xsl:sequence select=\"1, 'b'\"/></xsl:template><xsl:template name=\"m\"><xsl:sequence select=\"map { 'a': 1 }\"/></xsl:template><xsl:template name=\"r\"><xsl:result-document href=\"x/r.xml\"><c/></xsl:result-document></xsl:template></xsl:stylesheet>"
+    provide { Outside.Nothing } {
+        let s = Stylesheet.parse(sheet)?
+        assert s.transform_text("<a/>")? == "1 b"
+        assert s.transform_text("<a/>", output: [("item-separator", "|")])? == "1|b"
+        assert s.transform_text("<a/>", output: [("method", "adaptive")])? == "1\n\"b\""
+        // They are known before it runs, so that this is no error.
+        assert s.transform(SourceUri.NONE, template: Name.of("m"), output: [("method", "json")])? == "{\"a\":1}"
+        assert (try s.transform(SourceUri.NONE, template: Name.of("m"))) is .Err(Err { code: "SENR0001", .. })
+        assert (try s.transform_text("<a/>", output: [("indent", "maybe")])) is .Err(Err { code: "SEPM0016", .. })
+        assert s.results(SourceUri.NONE, text: .Some("<a/>"))?.main == std.bytes.of_str("1 b")
+        let r = s.results(SourceUri.NONE, template: Name.of("r"), base_out: DestinationUri.of("mem:/out/i.xml"))?
+        assert r.is_blank && r.others.len() == 1 && r.others[0].0 == DestinationUri.of("mem:/out/x/r.xml") && r.others[0].1 == std.bytes.of_str("<c/>")
+        // Either a text or a URI.
+        assert (try s.transform(MAIN, text: .Some("<a/>"))).is_err()
     }
 }
 

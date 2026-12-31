@@ -5,7 +5,7 @@ namespace salt
 const NANO: i64 = 1_000_000_000
 
 /// The seconds of a duration or time as an exact decimal.
-pub fn seconds_dec(s: i64, ns: i64) -> BigDec {
+fn seconds_dec(s: i64, ns: i64) -> BigDec {
     if ns == 0 { return BigDec.of(s, 0) }
     BigDec.of(s, 0).add(BigDec.of(ns, 9))
 }
@@ -47,7 +47,7 @@ fn World.date_plus(w: World, t: T, tz: i16, ns: u32, s: i64, m: i64, ds: i64, dn
 }
 
 /// `a op b` for two atomic values.
-pub fn World.arith(mut w: World, op: Arith, a: Item, b: Item, v1: bool) -> Item fails { Err } {
+fn World.arith(mut w: World, op: Arith, a: Item, b: Item, v1: bool) -> Item fails { Err } {
     let x = a
     let y = b
     if v1 {

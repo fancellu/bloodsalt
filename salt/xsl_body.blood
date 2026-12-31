@@ -4,7 +4,7 @@ namespace salt
 
 /// How `xsl:number` counts and formats. Fields are operations, patterns, or [[NONE]].
 @derive(Copy)
-pub struct NumSpec {
+struct NumSpec {
     value: u32 = NONE
     select: u32 = NONE
     level: u8 = 0
@@ -21,7 +21,7 @@ pub struct NumSpec {
 }
 
 @derive(Copy)
-pub struct MergeSource {
+struct MergeSource {
     name: u32 = NONE
     /// Items or URIs to go through, or [[NONE]] for once.
     each_item: u32 = NONE
@@ -33,10 +33,10 @@ pub struct MergeSource {
     accs: u32 = NONE
 }
 
-pub struct MergeSpec { sources: Vec<MergeSource> = [], action: u32 = NONE }
+struct MergeSpec { sources: Vec<MergeSource> = [], action: u32 = NONE }
 
 @derive(Copy)
-pub struct Catch { errors: u32, nerrors: u32, e: u32, slot: u32 }
+struct Catch { errors: u32, nerrors: u32, e: u32, slot: u32 }
 
 fn World.do_op(mut w: World, k: I, kids: Vec<u32>, x: u32) -> u32 {
     let (at, n) = w.list(kids)

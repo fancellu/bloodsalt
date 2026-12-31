@@ -78,18 +78,18 @@ pub fn read_text(uri: SourceUri) -> str needs { Outside } fails { Err } { text_a
 // ---- URIs (RFC 3986) ------------------------------------------------------------------------------------------------
 
 /// What a URI consists of.
-pub struct UriParts {
-    pub scheme: str = ""
-    pub auth: str = ""
-    pub has_auth: bool = false
-    pub path: str = ""
-    pub query: str = ""
-    pub has_query: bool = false
-    pub frag: str = ""
-    pub has_frag: bool = false
+struct UriParts {
+    scheme: str = ""
+    auth: str = ""
+    has_auth: bool = false
+    path: str = ""
+    query: str = ""
+    has_query: bool = false
+    frag: str = ""
+    has_frag: bool = false
 }
 
-pub fn UriParts.split(s: str) -> UriParts {
+fn UriParts.split(s: str) -> UriParts {
     let u = UriParts {}
     let b: [u8] = s
     let i: u64 = 0
@@ -123,7 +123,7 @@ pub fn UriParts.split(s: str) -> UriParts {
     u
 }
 
-pub fn UriParts.join(u: UriParts) -> str {
+fn UriParts.join(u: UriParts) -> str {
     let s: str = ""
     if !u.scheme.is_empty() { s.push("${u.scheme}:") }
     if u.has_auth { s.push("//${u.auth}") }

@@ -1,7 +1,8 @@
 # cli: the command line program
 
 `cli/` is the program `bloodsalt`. The options are those of Saxon's `Transform`, as far as they are there. It gives the
-[engine](SALT.md) its files with the help of [files](FILES.md), and writes the results.
+[engine](SALT.md) its files with the help of [files](FILES.md), and writes the results. It uses `salt.Stylesheet` and `salt.XPath` like any other program: `run` in
+[main.blood](../cli/main.blood) is a longer example of both.
 
 ```
 bloodsalt -xsl:STYLESHEET [-s:SOURCE] [options] [parameters]

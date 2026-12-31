@@ -3,7 +3,7 @@ namespace salt
 // Compiled code: one arena of small instructions that name each other by index.
 
 @derive(Copy, Eq)
-pub enum Axis {
+enum Axis {
     Child
     Desc
     DescSelf
@@ -19,14 +19,14 @@ pub enum Axis {
     PrecSib
 }
 
-pub fn Axis.reverse(a: Axis) -> bool { a is .Parent | .Ancestor | .AncSelf | .Preceding | .PrecSib }
+fn Axis.reverse(a: Axis) -> bool { a is .Parent | .Ancestor | .AncSelf | .Preceding | .PrecSib }
 
 @derive(Copy, Eq)
-pub enum Cmp { Eq, Ne, Lt, Le, Gt, Ge }
+enum Cmp { Eq, Ne, Lt, Le, Gt, Ge }
 
 /// An instruction. `a`, `b`, `e` and such are indices into `ops`; `at` and `n` are a range of `kids`.
 @derive(Copy)
-pub enum Op {
+enum Op {
     /// The empty sequence.
     Nil
     Lit(Item)
@@ -105,7 +105,7 @@ pub enum Op {
 
 /// XSLT instructions. In brackets: the operands, then what `x` is.
 @derive(Copy, Eq)
-pub enum I {
+enum I {
     /// [instructions]
     Body
     /// [instructions, some of them xsl:on-empty or xsl:on-non-empty]
@@ -186,41 +186,41 @@ pub enum I {
 
 /// The static context that an instruction needs when it runs.
 @derive(Copy, Eq)
-pub struct StaticCx {
+struct StaticCx {
     /// Base URI, a symbol.
-    pub base: u32 = 0
+    base: u32 = 0
     /// Default collation, a symbol; 0 is codepoint.
-    pub coll: u32 = 0
+    coll: u32 = 0
     /// Namespaces in scope, and the default for element names.
-    pub nsm: u32 = 0
-    pub elem_ns: u32 = 0
+    nsm: u32 = 0
+    elem_ns: u32 = 0
     /// Backwards compatible behaviour.
-    pub v1: bool = false
+    v1: bool = false
     /// The package, for keys, decimal formats and the like.
-    pub pkg: u32 = 0
+    pkg: u32 = 0
 }
 
-pub struct Func {
-    pub name: u32 = NONE
-    pub body: u32 = NONE
-    pub arity: u32 = 0
+struct Func {
+    name: u32 = NONE
+    body: u32 = NONE
+    arity: u32 = 0
     /// Slots for parameters, captured variables and locals.
-    pub slots: u32 = 0
+    slots: u32 = 0
     /// Types of parameters, a range of `kids`, and of the result.
-    pub params: u32 = NONE
-    pub ret: u32 = NONE
+    params: u32 = NONE
+    ret: u32 = NONE
     /// What to capture: pairs of a slot in the enclosing frame and one in this.
-    pub caps: Vec<u32> = []
+    caps: Vec<u32> = []
     /// Results may be remembered: `xsl:function cache="yes"`.
-    pub cache: bool = false
+    cache: bool = false
     /// new-each-time="no".
-    pub once: bool = false
-    pub abst: bool = false
-    pub pkg: u32 = 0
+    once: bool = false
+    abst: bool = false
+    pkg: u32 = 0
 }
 
 @derive(Copy)
-pub enum FunKind {
+enum FunKind {
     /// An index into `builtins`, and the static context.
     Builtin { f: u32, sc: u32 }
     /// The same, with the focus it had when it was made: an index into `bound`.
@@ -238,93 +238,93 @@ pub enum FunKind {
 }
 
 @derive(Copy)
-pub struct FunVal {
-    pub kind: FunKind
-    pub arity: u32
-    pub name: u32 = NONE
-    pub params: u32 = NONE
-    pub ret: u32 = NONE
+struct FunVal {
+    kind: FunKind
+    arity: u32
+    name: u32 = NONE
+    params: u32 = NONE
+    ret: u32 = NONE
 }
 
 @derive(Copy)
-pub struct Bound {
-    pub val: Val = Val {}
+struct Bound {
+    val: Val = Val {}
     /// This argument is still open.
-    pub open: bool = false
-    pub cx: Focus = Focus {}
-    pub xc: XCx = XCx {}
+    open: bool = false
+    cx: Focus = Focus {}
+    xc: XCx = XCx {}
 }
 
 /// The parts of the dynamic context that only XSLT has.
 @derive(Copy)
-pub struct XCx {
+struct XCx {
     /// `current-group()` and `current-grouping-key()`.
-    pub group: Val = Val {}
-    pub has_group: bool = false
-    pub gkey: Val = Val {}
-    pub has_key: bool = false
+    group: Val = Val {}
+    has_group: bool = false
+    gkey: Val = Val {}
+    has_key: bool = false
     /// `current-merge-group()`, an index into `merges`, and `current-merge-key()`.
-    pub merge: u32 = NONE
-    pub mkey: Val = Val {}
+    merge: u32 = NONE
+    mkey: Val = Val {}
     /// `regex-group()`: a range of `groups`.
-    pub regex: Val = Val {}
+    regex: Val = Val {}
     /// The current template rule and mode.
-    pub rule: u32 = NONE
-    pub mode: u32 = NONE
+    rule: u32 = NONE
+    mode: u32 = NONE
     /// The current output URI, a symbol plus one; 0 for none.
-    pub out: u32 = 0
+    out: u32 = 0
     /// Inside a variable or function, where nothing can be written.
-    pub temp: bool = false
+    temp: bool = false
     /// Tunnel parameters, an index into `tunnels`.
-    pub tun: u32 = NONE
+    tun: u32 = NONE
 }
 
 @derive(Copy, Eq, Hash)
-pub struct FnKey { pub name: u32, pub n: u32 }
+struct FnKey { name: u32, n: u32 }
 
 /// A call that was made in tail position: the loop in [[World.invoke]] makes it once the old frame is gone.
-pub struct Tail {
-    pub f: u32 = NONE
+struct Tail {
+    f: u32 = NONE
     /// What the function item captured.
-    pub bound: u32 = 0
-    pub items: Vec<Item> = []
-    pub counts: Vec<u32> = []
+    bound: u32 = 0
+    items: Vec<Item> = []
+    counts: Vec<u32> = []
 }
 
 @derive(Copy, Eq)
-pub enum GState { New, Busy, Done }
+enum GState { New, Busy, Done }
 
-pub struct Global {
-    pub name: u32
-    pub body: u32 = NONE
-    pub slots: u32 = 0
-    pub ty: u32 = NONE
-    pub state: GState = .New
-    pub val: Val = Val {}
-    pub param: bool = false
-    pub required: bool = false
+struct Global {
+    name: u32
+    body: u32 = NONE
+    slots: u32 = 0
+    ty: u32 = NONE
+    state: GState = .New
+    val: Val = Val {}
+    param: bool = false
+    required: bool = false
     /// The package that declares it. Only the one that is run has a global context item.
-    pub pkg: u32 = 0
+    pkg: u32 = 0
 }
 
-pub fn World.op(mut w: World, o: Op) -> u32 {
+fn World.op(mut w: World, o: Op) -> u32 {
     w.ops.push(o)
     (w.ops.len() - 1).to_u32()
 }
 
 /// Puts a list of operands into `kids`.
-pub fn World.list(mut w: World, xs: Vec<u32>) -> (u32, u32) {
+fn World.list(mut w: World, xs: Vec<u32>) -> (u32, u32) {
     let at = w.kids.len().to_u32()
     for x in xs { w.kids.push(x) }
     (at, xs.len().to_u32())
 }
 
-pub fn World.lit_str(mut w: World, s: str) -> u32 {
+fn World.lit_str(mut w: World, s: str) -> u32 {
     let x = w.str(s)
     w.op(.Lit(x))
 }
 
-pub fn World.sc_of(mut w: World, c: StaticCx) -> u32 {
+fn World.sc_of(mut w: World, c: StaticCx) -> u32 {
     let n = w.scs.len()
     for i in 0..n {
         let k = n - 1 - i

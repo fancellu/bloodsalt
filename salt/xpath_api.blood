@@ -41,7 +41,7 @@ pub fn XPath.none(how: Setup = Setup {}) -> XPath needs { Outside } fails { Err 
 
 fn XPath.at(base: SourceUri, how: Setup) -> XPath needs { Outside } fails { Err } {
     let w = World.with(how)?
-    let c = w.xpath_context(base)
+    let c = w.xpath_context(if how.base.text.is_empty() { base } else { how.base })
     XPath { w, c, doc: Val {}, id: std.sync.next_unique_id(), seen: Map.new() }
 }
 

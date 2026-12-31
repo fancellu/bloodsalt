@@ -2,10 +2,10 @@
 namespace salt
 
 /// The Unicode version of these tables, except the blocks.
-pub const UNICODE: str = "16.0.0"
+const UNICODE: str = "16.0.0"
 
 /// Runs of one general category: the first character, and the category << 21.
-pub const GC_RUNS: [u32; 4099] = [
+const GC_RUNS: [u32; 4099] = [
     52428800, 46137376, 35651617, 39845924, 35651621, 27263016, 29360169, 35651626, 37748779, 35651628, 25165869, 35651630,
     16777264, 35651642, 37748796, 35651647, 65, 27263067, 35651676, 29360221, 41943134, 23068767, 41943136, 2097249,
     27263099, 37748860, 29360253, 37748862, 52428927, 46137504, 35651745, 39846050, 44040358, 35651751, 41943208, 44040361,
@@ -351,7 +351,7 @@ pub const GC_RUNS: [u32; 4099] = [
 ]
 
 /// The zero of every family of decimal digits.
-pub const DIGIT_ZEROS: [u32; 76] = [
+const DIGIT_ZEROS: [u32; 76] = [
     48, 1632, 1776, 1984, 2406, 2534, 2662, 2790, 2918, 3046, 3174, 3302,
     3430, 3558, 3664, 3792, 3872, 4160, 4240, 6112, 6160, 6470, 6608, 6784,
     6800, 6992, 7088, 7232, 7248, 42528, 43216, 43264, 43472, 43504, 43600, 44016,
@@ -362,7 +362,7 @@ pub const DIGIT_ZEROS: [u32; 76] = [
 ]
 
 /// Characters with a compatibility decomposition.
-pub const COMPAT_KEYS: [u32; 3832] = [
+const COMPAT_KEYS: [u32; 3832] = [
     160, 168, 170, 175, 178, 179, 180, 181, 184, 185, 186, 188,
     189, 190, 306, 307, 319, 320, 329, 383, 452, 453, 454, 455,
     456, 457, 458, 459, 460, 497, 498, 499, 688, 689, 690, 691,
@@ -686,7 +686,7 @@ pub const COMPAT_KEYS: [u32; 3832] = [
 ]
 
 /// Where the decomposition of each starts in COMPAT_DATA.
-pub const COMPAT_STARTS: [u32; 3833] = [
+const COMPAT_STARTS: [u32; 3833] = [
     0, 1, 3, 4, 6, 7, 8, 10, 11, 13, 14, 15,
     18, 21, 24, 26, 28, 30, 32, 34, 35, 37, 39, 41,
     43, 45, 47, 49, 51, 53, 55, 57, 59, 60, 61, 62,
@@ -1010,7 +1010,7 @@ pub const COMPAT_STARTS: [u32; 3833] = [
 ]
 
 /// One-step compatibility decompositions.
-pub const COMPAT_DATA: [u32; 5612] = [
+const COMPAT_DATA: [u32; 5612] = [
     32, 32, 776, 97, 32, 772, 50, 51, 32, 769, 956, 32,
     807, 49, 111, 49, 8260, 52, 49, 8260, 50, 51, 8260, 52,
     73, 74, 105, 106, 76, 183, 108, 183, 700, 110, 115, 68,
@@ -1482,7 +1482,7 @@ pub const COMPAT_DATA: [u32; 5612] = [
 ]
 
 /// Pairs of characters that differ only in case, sorted by the first.
-pub const FOLD_A: [u32; 3032] = [
+const FOLD_A: [u32; 3032] = [
     65, 66, 67, 68, 69, 70, 71, 72, 73, 73, 74, 75,
     75, 76, 77, 78, 79, 80, 81, 82, 83, 83, 84, 85,
     86, 87, 88, 89, 90, 97, 98, 99, 100, 101, 102, 103,
@@ -1739,7 +1739,7 @@ pub const FOLD_A: [u32; 3032] = [
 ]
 
 /// The second of each pair.
-pub const FOLD_B: [u32; 3032] = [
+const FOLD_B: [u32; 3032] = [
     97, 98, 99, 100, 101, 102, 103, 104, 105, 305, 106, 107,
     8490, 108, 109, 110, 111, 112, 113, 114, 115, 383, 116, 117,
     118, 119, 120, 121, 122, 65, 66, 67, 68, 69, 70, 71,
@@ -1996,7 +1996,7 @@ pub const FOLD_B: [u32; 3032] = [
 ]
 
 /// Characters with an upper case of their own, or one of several characters.
-pub const UP_KEYS: [u32; 1526] = [
+const UP_KEYS: [u32; 1526] = [
     181, 223, 224, 225, 226, 227, 228, 229, 230, 231, 232, 233,
     234, 235, 236, 237, 238, 239, 240, 241, 242, 243, 244, 245,
     246, 248, 249, 250, 251, 252, 253, 254, 255, 257, 259, 261,
@@ -2128,7 +2128,7 @@ pub const UP_KEYS: [u32; 1526] = [
 ]
 
 /// Where the upper case of each starts in UP_DATA.
-pub const UP_STARTS: [u32; 1527] = [
+const UP_STARTS: [u32; 1527] = [
     0, 1, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12,
     13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24,
     25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36,
@@ -2260,7 +2260,7 @@ pub const UP_STARTS: [u32; 1527] = [
 ]
 
 /// The upper cases.
-pub const UP_DATA: [u32; 1644] = [
+const UP_DATA: [u32; 1644] = [
     924, 83, 83, 192, 193, 194, 195, 196, 197, 198, 199, 200,
     201, 202, 203, 204, 205, 206, 207, 208, 209, 210, 211, 212,
     213, 214, 216, 217, 218, 219, 220, 221, 222, 376, 256, 258,
@@ -2401,7 +2401,7 @@ pub const UP_DATA: [u32; 1644] = [
 ]
 
 /// Characters with a lower case.
-pub const LOW_KEYS: [u32; 1434] = [
+const LOW_KEYS: [u32; 1434] = [
     192, 193, 194, 195, 196, 197, 198, 199, 200, 201, 202, 203,
     204, 205, 206, 207, 208, 209, 210, 211, 212, 213, 214, 216,
     217, 218, 219, 220, 221, 222, 256, 258, 260, 262, 264, 266,
@@ -2525,7 +2525,7 @@ pub const LOW_KEYS: [u32; 1434] = [
 ]
 
 /// Where the lower case of each starts in LOW_DATA.
-pub const LOW_STARTS: [u32; 1435] = [
+const LOW_STARTS: [u32; 1435] = [
     0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11,
     12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23,
     24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35,
@@ -2649,7 +2649,7 @@ pub const LOW_STARTS: [u32; 1435] = [
 ]
 
 /// The lower cases.
-pub const LOW_DATA: [u32; 1435] = [
+const LOW_DATA: [u32; 1435] = [
     224, 225, 226, 227, 228, 229, 230, 231, 232, 233, 234, 235,
     236, 237, 238, 239, 240, 241, 242, 243, 244, 245, 246, 248,
     249, 250, 251, 252, 253, 254, 257, 259, 261, 263, 265, 267,
@@ -2773,7 +2773,7 @@ pub const LOW_DATA: [u32; 1435] = [
 ]
 
 /// Block names without spaces.
-pub const BLOCK_NAMES: [str; 333] = [
+const BLOCK_NAMES: [str; 333] = [
     "BasicLatin",
     "Latin-1Supplement",
     "LatinExtended-A",
@@ -3110,7 +3110,7 @@ pub const BLOCK_NAMES: [str; 333] = [
 ]
 
 /// The first and last character of each block.
-pub const BLOCK_BOUNDS: [u32; 666] = [
+const BLOCK_BOUNDS: [u32; 666] = [
     0, 127, 128, 255, 256, 383, 384, 591, 592, 687, 688, 767,
     768, 879, 880, 1023, 880, 1023, 1024, 1279, 1280, 1327, 1328, 1423,
     1424, 1535, 1536, 1791, 1792, 1871, 1872, 1919, 1920, 1983, 1984, 2047,

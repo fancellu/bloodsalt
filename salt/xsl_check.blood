@@ -105,7 +105,6 @@ const DECLARATIONS: [str; 23] = [
     "package", "stylesheet", "transform",
 ]
 
-pub fn is_instruction(s: str) -> bool { in_list(s, INSTRUCTIONS) && s != "param" && s != "sort" }
 
 fn element_row(name: str) -> Option<Vec<str>> {
     for r in ELEMENTS {

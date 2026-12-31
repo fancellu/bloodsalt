@@ -105,7 +105,10 @@ every file.
 
 * **What an example needs often belongs in the library.** When two examples do the same three lines, `salt/embed.blood` lacks a function. An
   example that is longer than a page is a sign too. Names from inside the engine (`Xc`, `Comp`) have no place in one. There are two ways in, `Stylesheet` and `XPath`, and `World` is
-  inside: do not add another way to do the same.
+  inside: do not add another way to do the same. Our own command line program goes in that way too. When it needs something that is not there, every program does, so it goes into the library.
+  That move alone put right how `!method=json` works.
+* **`pub` is for programs**, and belongs into `docs/SALT.md`. Everything else in `salt/` has nothing in front of it. It cannot be `priv`: a `priv` method is only for its own file, and `suite/` looks inside.
+  A test in `cli/main.blood` sees to it that no method of `World` is `pub`.
 * **An example needs tests with numbers worked out elsewhere.** `docs/EXAMPLES.md` shows whatever comes out, also when it is wrong.
 * **Try big things that others wrote, through the library and not only the command line.** DocBook did not load with the default stack, because operators in all patterns were counted
   together. All tests passed, as the programs run on 1 GB.

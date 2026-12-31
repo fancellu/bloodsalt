@@ -1,24 +1,24 @@
 namespace salt
 
 /// "No node", "no name", "no op": the index that nothing has.
-pub const NONE: u32 = 4_294_967_295
+const NONE: u32 = 4_294_967_295
 /// Set in [[Val]].at when the items are in the heap and not on the variable stack.
-pub const HEAP: u32 = 2_147_483_648
+const HEAP: u32 = 2_147_483_648
 
-pub const NS_XML: str = "http://www.w3.org/XML/1998/namespace"
+const NS_XML: str = "http://www.w3.org/XML/1998/namespace"
 pub const NS_XSL: str = "http://www.w3.org/1999/XSL/Transform"
-pub const NS_XS: str = "http://www.w3.org/2001/XMLSchema"
-pub const NS_XSI: str = "http://www.w3.org/2001/XMLSchema-instance"
-pub const NS_FN: str = "http://www.w3.org/2005/xpath-functions"
-pub const NS_MATH: str = "http://www.w3.org/2005/xpath-functions/math"
-pub const NS_MAP: str = "http://www.w3.org/2005/xpath-functions/map"
-pub const NS_ARRAY: str = "http://www.w3.org/2005/xpath-functions/array"
-pub const NS_ERR: str = "http://www.w3.org/2005/xqt-errors"
-pub const NS_EXSLT: str = "http://exslt.org/common"
-pub const NS_SVG: str = "http://www.w3.org/2000/svg"
-pub const NS_MATHML: str = "http://www.w3.org/1998/Math/MathML"
-pub const NS_XHTML: str = "http://www.w3.org/1999/xhtml"
-pub const CODEPOINT: str = "http://www.w3.org/2005/xpath-functions/collation/codepoint"
+const NS_XS: str = "http://www.w3.org/2001/XMLSchema"
+const NS_XSI: str = "http://www.w3.org/2001/XMLSchema-instance"
+const NS_FN: str = "http://www.w3.org/2005/xpath-functions"
+const NS_MATH: str = "http://www.w3.org/2005/xpath-functions/math"
+const NS_MAP: str = "http://www.w3.org/2005/xpath-functions/map"
+const NS_ARRAY: str = "http://www.w3.org/2005/xpath-functions/array"
+const NS_ERR: str = "http://www.w3.org/2005/xqt-errors"
+const NS_EXSLT: str = "http://exslt.org/common"
+const NS_SVG: str = "http://www.w3.org/2000/svg"
+const NS_MATHML: str = "http://www.w3.org/1998/Math/MathML"
+const NS_XHTML: str = "http://www.w3.org/1999/xhtml"
+const CODEPOINT: str = "http://www.w3.org/2005/xpath-functions/collation/codepoint"
 
 /// An error with a code from the specifications (`XPTY0004`), or a user's own from `fn:error`.
 @derive(Show)
@@ -51,7 +51,7 @@ pub fn Err.show(e: Err) -> str {
 pub fn err(code: str, msg: str) -> Err { Err { code: code.clone(), msg: msg.clone() } }
 
 /// What `system-property('xsl:product-version')` and `bloodsalt -version` say. The same as in every `package.blood`.
-pub const VERSION: str = "0.10.0"
+pub const VERSION: str = "0.11.0"
 
 /// Everything outside the engine.
 pub service Outside {
@@ -83,7 +83,7 @@ pub layer Outside.Nothing: Outside {
 
 /// The atomic types, and the few list and union types that functions can name.
 @derive(Copy, Eq, Hash)
-pub enum T {
+enum T {
     Untyped
     Str
     NormStr
@@ -142,7 +142,7 @@ pub enum T {
 
 /// One item of the data model. Big things are indices into the [[World]].
 @derive(Copy)
-pub enum Item {
+enum Item {
     Node(u32)
     /// A namespace node, made on demand. `el` is [[NONE]] when it has no parent.
     Ns { el: u32, pfx: u32, uri: u32 }
@@ -169,17 +169,17 @@ pub enum Item {
     Range { a: i64, b: i64 }
 }
 
-pub const NO_TZ: i16 = 9999
+const NO_TZ: i16 = 9999
 
 /// A run of items: on the variable stack, or in the heap when [[HEAP]] is set in `at`.
 @derive(Copy, Eq)
-pub struct Val {
-    pub at: u32 = 0
-    pub n: u32 = 0
+struct Val {
+    at: u32 = 0
+    n: u32 = 0
 }
 
 @derive(Copy, Eq)
-pub enum Kind {
+enum Kind {
     Doc
     Elem
     Attr
@@ -191,252 +191,252 @@ pub enum Kind {
 }
 
 /// This node is an ID (`xml:id`, or declared in a DTD).
-pub const IS_ID: u8 = 1
-pub const IS_IDREF: u8 = 2
+const IS_ID: u8 = 1
+const IS_IDREF: u8 = 2
 /// Do not escape this text when it is written.
-pub const RAW: u8 = 4
+const RAW: u8 = 4
 /// Text of an element whose content model allows only elements.
-pub const IGNORABLE: u8 = 8
+const IGNORABLE: u8 = 8
 
 /// Nodes are stored in document order: an element, its attributes, then everything inside it.
 @derive(Copy)
-pub struct Node {
-    pub kind: Kind
-    pub flags: u8 = 0
+struct Node {
+    kind: Kind
+    flags: u8 = 0
     /// An index into `names`. A processing instruction's target has no namespace.
-    pub name: u32 = NONE
-    pub pfx: u32 = 0
-    pub parent: u32 = NONE
+    name: u32 = NONE
+    pfx: u32 = 0
+    parent: u32 = NONE
     /// One past the last node inside this one.
-    pub end: u32 = 0
+    end: u32 = 0
     /// The sibling before.
-    pub prev: u32 = NONE
+    prev: u32 = NONE
     /// An element's namespaces, an index into `nsmaps`. For a document, an index into `docs`.
-    pub nsm: u32 = 0
-    pub n: u32 = 0
-    pub at: u64 = 0
+    nsm: u32 = 0
+    n: u32 = 0
+    at: u64 = 0
 }
 
 @derive(Copy, Eq, Hash)
-pub struct NamePair {
-    pub ns: u32
-    pub loc: u32
+struct NamePair {
+    ns: u32
+    loc: u32
 }
 
 @derive(Copy, Eq, Hash)
-pub struct Ns {
-    pub pfx: u32
-    pub uri: u32
+struct Ns {
+    pfx: u32
+    uri: u32
 }
 
 @derive(Copy, Eq, Hash)
 priv struct NsStep { from: u32, pfx: u32, uri: u32 }
 
-pub struct Unparsed { pub name: str, pub sys: str, pub pubid: str }
+struct Unparsed { name: str, sys: str, pubid: str }
 
-pub struct DocInfo {
-    pub root: u32
+struct DocInfo {
+    root: u32
     /// `fn:document-uri`; empty when there is none.
-    pub uri: str = ""
-    pub unparsed: Vec<Unparsed> = []
+    uri: str = ""
+    unparsed: Vec<Unparsed> = []
 }
 
 @derive(Copy)
-pub struct Open { pub node: u32, pub last: u32 = NONE }
+struct Open { node: u32, last: u32 = NONE }
 
 /// A tree in the making. Its indices start at 0 and are moved when it is done.
-pub struct Builder {
-    pub nodes: Vec<Node> = []
-    pub open: Vec<Open> = []
+struct Builder {
+    nodes: Vec<Node> = []
+    open: Vec<Open> = []
     /// The last thing written was an atomic value, so the next one needs a space first.
-    pub atom: bool = false
+    atom: bool = false
     /// The element on top can still take attributes.
-    pub starting: bool = false
+    starting: bool = false
     /// Where the attributes of that element start.
-    pub inherit: Vec<bool> = []
+    inherit: Vec<bool> = []
     /// The namespaces that children of each open element take over: those of the element, or only what it took over
     /// itself when it passes on nothing of its own.
-    pub pass: Vec<u32> = []
-    pub base: u32 = 0
+    pass: Vec<u32> = []
+    base: u32 = 0
     /// The text node that was written last, while it grows in pieces that are not next to each other in the buffer.
-    pub tail: str = ""
+    tail: str = ""
     /// The attributes of the element `named_of` by name, once it has many.
-    pub named: Map<u32, u32> = Map.new()
-    pub named_of: u32 = NONE
+    named: Map<u32, u32> = Map.new()
+    named_of: u32 = NONE
     /// Declared on the element on top by `xsl:namespace` or a copy.
-    pub decls: Vec<Ns> = []
+    decls: Vec<Ns> = []
     /// The element on top is standing in for a document node, which has had nothing written into it yet.
-    pub doc: bool = false
+    doc: bool = false
     /// Sources of nodes whose base URI is not their parent's.
-    pub bases: Vec<Open> = []
+    bases: Vec<Open> = []
 }
 
 /// The focus: the context item, its position and the size.
 @derive(Copy)
-pub struct Focus {
-    pub it: Item = .Bool(false)
-    pub has: bool = false
-    pub pos: u64 = 1
-    pub last: u64 = 1
+struct Focus {
+    it: Item = .Bool(false)
+    has: bool = false
+    pos: u64 = 1
+    last: u64 = 1
 }
 
 /// Every value, node and instruction of one run. All of it is freed together.
-pub struct World {
-    pub syms: Vec<str> = []
-    pub sym_ix: Map<str, u32> = Map.new()
-    pub names: Vec<NamePair> = []
-    pub name_ix: Map<NamePair, u32> = Map.new()
+struct World {
+    syms: Vec<str> = []
+    sym_ix: Map<str, u32> = Map.new()
+    names: Vec<NamePair> = []
+    name_ix: Map<NamePair, u32> = Map.new()
     /// All characters: text nodes, attributes and strings are ranges of it.
-    pub text: str = ""
-    pub bin: Vec<u8> = []
-    pub nodes: Vec<Node> = []
-    pub docs: Vec<DocInfo> = []
+    text: str = ""
+    bin: Vec<u8> = []
+    nodes: Vec<Node> = []
+    docs: Vec<DocInfo> = []
     /// The base URI (a symbol) of roots, and of nodes that came from another entity.
-    pub bases: Map<u32, u32> = Map.new()
-    pub nsmaps: Vec<Vec<Ns>> = []
+    bases: Map<u32, u32> = Map.new()
+    nsmaps: Vec<Vec<Ns>> = []
     priv ns_ix: Map<Vec<u32>, u32> = Map.new()
     priv ns_step: Map<NsStep, u32> = Map.new()
-    pub bigs: Vec<std.bigint.BigInt> = []
-    pub bigdecs: Vec<BigDec> = []
+    bigs: Vec<std.bigint.BigInt> = []
+    bigdecs: Vec<BigDec> = []
     /// The operand stack.
-    pub st: Vec<Item> = []
+    st: Vec<Item> = []
     /// The variable stack, and what outlives it.
-    pub vs: Vec<Item> = []
-    pub heap: Vec<Item> = []
-    pub loc: Vec<Val> = []
-    pub fp: u64 = 0
-    pub cx: Focus = Focus {}
-    pub xc: XCx = XCx {}
+    vs: Vec<Item> = []
+    heap: Vec<Item> = []
+    loc: Vec<Val> = []
+    fp: u64 = 0
+    cx: Focus = Focus {}
+    xc: XCx = XCx {}
     /// What the groups of a regular expression matched: strings.
-    pub groups: Vec<Item> = []
-    pub colls: Vec<Collation> = []
+    groups: Vec<Item> = []
+    colls: Vec<Collation> = []
     /// IDs by document root.
-    pub id_ix: Map<u32, u32> = Map.new()
-    pub id_maps: Vec<Map<str, u32>> = []
+    id_ix: Map<u32, u32> = Map.new()
+    id_maps: Vec<Map<str, u32>> = []
     /// A stylesheet is running: its functions can be looked up.
-    pub is_xslt: bool = false
+    is_xslt: bool = false
     /// A static expression is being evaluated: only what is known at compile time can be looked up.
-    pub at_compile: bool = false
-    pub formats: Vec<DecFormat> = []
-    pub regexes: Vec<Regex> = []
+    at_compile: bool = false
+    formats: Vec<DecFormat> = []
+    regexes: Vec<Regex> = []
     regex_ix: Map<str, u32> = Map.new()
-    pub pats: Vec<Pat> = []
-    pub patterns: Vec<Pattern> = []
+    pats: Vec<Pat> = []
+    patterns: Vec<Pattern> = []
     /// What a pattern in parentheses is relative to while it is matched.
-    pub anchor: u32 = NONE
+    anchor: u32 = NONE
     /// The pattern being matched always matches the same nodes.
-    pub pat_fixed: bool = false
+    pat_fixed: bool = false
     /// A template to call next, in place of the one that is ending, and what it gets.
-    pub tail_t: u32 = NONE
-    pub tail_p: Vec<Passed> = []
-    pub tunnels: Vec<Vec<Passed>> = []
+    tail_t: u32 = NONE
+    tail_p: Vec<Passed> = []
+    tunnels: Vec<Vec<Passed>> = []
     /// 1 after xsl:break, 2 after xsl:next-iteration.
-    pub jump: u8 = 0
-    pub nexts: Vec<Passed> = []
-    pub key_tabs: Vec<Map<u64, Vec<KeyHit>>> = []
-    pub mgroups: Vec<MergeGroup> = []
+    jump: u8 = 0
+    nexts: Vec<Passed> = []
+    key_tabs: Vec<Map<u64, Vec<KeyHit>>> = []
+    mgroups: Vec<MergeGroup> = []
     /// Packages that xsl:use-package can find.
-    pub library: Vec<PkgSource> = []
+    library: Vec<PkgSource> = []
     /// Parameters for the stylesheet, by name: see [[World.param]].
-    pub params: Map<u32, Val> = Map.new()
+    params: Map<u32, Val> = Map.new()
     /// Parts of instructions.
-    pub wparams: Vec<WithParam> = []
-    pub tparams: Vec<TParam> = []
-    pub sorts: Vec<SortKey> = []
-    pub specs: Vec<ElemSpec> = []
-    pub numbers: Vec<NumSpec> = []
-    pub merges: Vec<MergeSpec> = []
-    pub catches: Vec<Catch> = []
-    pub err_tests: Vec<NameTest> = []
-    pub acc_lists: Vec<Vec<u32>> = []
+    wparams: Vec<WithParam> = []
+    tparams: Vec<TParam> = []
+    sorts: Vec<SortKey> = []
+    specs: Vec<ElemSpec> = []
+    numbers: Vec<NumSpec> = []
+    merges: Vec<MergeSpec> = []
+    catches: Vec<Catch> = []
+    err_tests: Vec<NameTest> = []
+    acc_lists: Vec<Vec<u32>> = []
     /// The stylesheet that is running.
-    pub pr: Prog = Prog {}
-    pub spare: Vec<Builder> = []
+    pr: Prog = Prog {}
+    spare: Vec<Builder> = []
     /// The static base URI of the xsl:copy-of that is running.
-    pub copy_base: u32 = NONE
+    copy_base: u32 = NONE
     /// The package whose whitespace rules hold for documents that are read, or [[NONE]] for the one at the top.
-    pub strip_pkg: u32 = NONE
-    pub bs: Vec<Builder> = []
+    strip_pkg: u32 = NONE
+    bs: Vec<Builder> = []
     /// Maps are treaps of entries, arrays are ranges of members.
-    pub entries: Vec<Entry> = []
-    pub maps: Vec<MapVal> = []
-    pub members: Vec<Val> = []
-    pub arrs: Vec<Val> = []
-    pub funs: Vec<FunVal> = []
+    entries: Vec<Entry> = []
+    maps: Vec<MapVal> = []
+    members: Vec<Val> = []
+    arrs: Vec<Val> = []
+    funs: Vec<FunVal> = []
     /// Types and node tests.
-    pub itys: Vec<ItemType> = []
-    pub stys: Vec<SeqType> = []
-    pub tests: Vec<NodeTest> = []
+    itys: Vec<ItemType> = []
+    stys: Vec<SeqType> = []
+    tests: Vec<NodeTest> = []
     /// `item()*`, `item()`, `xs:anyAtomicType` and `xs:integer`: types used all the time.
-    pub std_items: u32 = 0
-    pub std_item: u32 = 0
-    pub std_atom: u32 = 0
-    pub std_int: u32 = 0
+    std_items: u32 = 0
+    std_item: u32 = 0
+    std_atom: u32 = 0
+    std_int: u32 = 0
     /// Compiled code. Lists of operands are ranges of `kids`.
-    pub ops: Vec<Op> = []
-    pub kids: Vec<u32> = []
-    pub fns: Vec<Func> = []
-    pub scs: Vec<StaticCx> = []
-    pub builtins: Vec<Builtin> = []
-    pub builtin_ix: Map<FnKey, u32> = Map.new()
+    ops: Vec<Op> = []
+    kids: Vec<u32> = []
+    fns: Vec<Func> = []
+    scs: Vec<StaticCx> = []
+    builtins: Vec<Builtin> = []
+    builtin_ix: Map<FnKey, u32> = Map.new()
 
 
-    pub globals: Vec<Global> = []
+    globals: Vec<Global> = []
     /// Values captured by closures, and arguments of partial applications.
-    pub bound: Vec<Bound> = []
+    bound: Vec<Bound> = []
     /// A call in tail position, for the loop in its caller to make.
-    pub tail: Tail = Tail {}
+    tail: Tail = Tail {}
     /// Arguments on their way into a new frame.
-    pub args: Vec<Val> = []
+    args: Vec<Val> = []
     /// Where the left side of a comparison ends, after atomizing.
-    pub split: u64 = 0
+    split: u64 = 0
     /// Instructions write to the builder on top, and not to the operand stack.
-    pub tree: bool = false
-    pub errors: Vec<Err> = []
+    tree: bool = false
+    errors: Vec<Err> = []
     /// The element of the stylesheet that an operation comes from.
-    pub marks: Map<u32, u32> = Map.new()
+    marks: Map<u32, u32> = Map.new()
     /// Results of functions that always give the same: by function and arguments.
-    pub memo: Map<(u32, u64), Vec<(Vec<Val>, Val)>> = Map.new()
+    memo: Map<(u32, u64), Vec<(Vec<Val>, Val)>> = Map.new()
     /// XML Schema 1.0 rules (no year 0, no `+INF`, stricter regular expressions), and XML 1.1 characters.
-    pub xsd10: bool = false
-    pub xml11: bool = false
+    xsd10: bool = false
+    xml11: bool = false
     /// Documents may name external entities and DTDs, which are read.
-    pub external: bool = true
+    external: bool = true
     /// `fn:default-language`.
-    pub language: str = "en"
+    language: str = "en"
     /// Expand `xi:include` in documents.
-    pub xinclude: bool = false
-    pub xi_files: u64 = 0
-    pub xi_bytes: u64 = 0
+    xinclude: bool = false
+    xi_files: u64 = 0
+    xi_bytes: u64 = 0
     /// Check `xsl:assert`.
-    pub assertions: bool = true
+    assertions: bool = true
     /// All static errors that were found in the stylesheet, the first one first.
-    pub reported: Vec<Err> = []
+    reported: Vec<Err> = []
     /// Namespaces for untyped values that are compared with a QName.
-    pub cmp_nsm: u32 = 0
+    cmp_nsm: u32 = 0
     /// Nodes that pass the predicates of a pattern that count: by pattern and the node that they count from.
-    pub counted: Map<(u32, u32), Vec<u32>> = Map.new()
+    counted: Map<(u32, u32), Vec<u32>> = Map.new()
     /// The same for a pattern with variables, only while one node is matched.
-    pub counted_now: Map<(u32, u32), Vec<u32>> = Map.new()
+    counted_now: Map<(u32, u32), Vec<u32>> = Map.new()
     /// The last node that xsl:number counted, by instruction, name and parent, and its number.
-    pub num_memo: Map<(u32, u32, u32), (u32, i64)> = Map.new()
+    num_memo: Map<(u32, u32, u32), (u32, i64)> = Map.new()
     /// How deep the evaluation is nested, and how deep it may be: see [[World.on_stack]].
-    pub depth: u32 = 0
-    pub max_depth: u32 = 500
+    depth: u32 = 0
+    max_depth: u32 = 500
     /// Calls of `fn:transform` in one another.
-    pub transforms: u32 = 0
+    transforms: u32 = 0
     /// The focus for global variables.
-    pub gcx: Focus = Focus {}
+    gcx: Focus = Focus {}
     /// `fn:current-dateTime`.
-    pub now: Item = .Dt { t: .DateTime, tz: 0, ns: 0, s: 0 }
-    pub tz: i16 = 0
+    now: Item = .Dt { t: .DateTime, tz: 0, ns: 0, s: 0 }
+    tz: i16 = 0
     /// Loaded documents by URI: a node, or [[NONE]] for one that failed.
-    pub loaded: Map<str, u32> = Map.new()
+    loaded: Map<str, u32> = Map.new()
 }
 
-pub struct BigDec { pub m: std.bigint.BigInt, pub s: u32 }
+struct BigDec { m: std.bigint.BigInt, s: u32 }
 
-pub fn World.new() -> World {
+fn World.new() -> World {
     let w = World.bare()
     w.load_builtins()
     w
@@ -459,7 +459,7 @@ fn World.bare() -> World {
 }
 
 /// The number of a string: equal strings have equal numbers. The empty string is 0.
-pub fn World.sym(mut w: World, s: str) -> u32 {
+fn World.sym(mut w: World, s: str) -> u32 {
     if w.sym_ix.get_view_str(s) is .Some(i) { return i }
     let i = w.syms.len().to_u32()
     // Pushing makes a copy for certain, where cloning a borrowed `str` may keep the view.
@@ -470,10 +470,10 @@ pub fn World.sym(mut w: World, s: str) -> u32 {
     i
 }
 
-pub fn World.symv(w: World, i: u32) -> view str { w.syms[i] }
+fn World.symv(w: World, i: u32) -> view str { w.syms[i] }
 
 /// The number of an expanded name.
-pub fn World.name(mut w: World, ns: u32, loc: u32) -> u32 {
+fn World.name(mut w: World, ns: u32, loc: u32) -> u32 {
     let n = NamePair { ns, loc }
     if w.name_ix.get_view(n) is .Some(i) { return i }
     let i = w.names.len().to_u32()
@@ -482,51 +482,51 @@ pub fn World.name(mut w: World, ns: u32, loc: u32) -> u32 {
     i
 }
 
-pub fn World.name_in(mut w: World, ns: str, loc: str) -> u32 {
+fn World.name_in(mut w: World, ns: str, loc: str) -> u32 {
     let a = w.sym(ns)
     let b = w.sym(loc)
     w.name(a, b)
 }
 
 /// A name in no namespace, as most parameters have.
-pub fn World.name_of(mut w: World, loc: str) -> u32 { w.name_in("", loc) }
+fn World.name_of(mut w: World, loc: str) -> u32 { w.name_in("", loc) }
 
-pub fn World.local(w: World, name: u32) -> view str { w.syms[w.names[name].loc] }
-pub fn World.uri(w: World, name: u32) -> view str { w.syms[w.names[name].ns] }
+fn World.local(w: World, name: u32) -> view str { w.syms[w.names[name].loc] }
+fn World.uri(w: World, name: u32) -> view str { w.syms[w.names[name].ns] }
 
-pub fn World.is_name(w: World, name: u32, ns: str, loc: str) -> bool {
+fn World.is_name(w: World, name: u32, ns: str, loc: str) -> bool {
     name != NONE && w.syms[w.names[name].loc] == loc && w.syms[w.names[name].ns] == ns
 }
 
 /// `Q{uri}local`, or just the local name.
-pub fn World.eqname(w: World, name: u32) -> str {
+fn World.eqname(w: World, name: u32) -> str {
     let u = w.uri(name)
     let l = w.local(name)
     if u.is_empty() { "$l" } else { "Q{$u}$l" }
 }
 
 /// `prefix:local`, for `fn:name` and messages.
-pub fn World.qname(w: World, name: u32, pfx: u32) -> str {
+fn World.qname(w: World, name: u32, pfx: u32) -> str {
     let l = w.local(name)
     if pfx == 0 { "$l" } else { "${w.symv(pfx)}:$l" }
 }
 
 // ---- Text -----------------------------------------------------------------------------------------------------------
 
-pub fn World.view(w: World, at: u64, n: u32) -> view str { w.text[at..at + n.to_u64()] }
+fn World.view(w: World, at: u64, n: u32) -> view str { w.text[at..at + n.to_u64()] }
 
-pub fn World.str_t(mut w: World, t: T, s: str) -> Item {
+fn World.str_t(mut w: World, t: T, s: str) -> Item {
     let at = w.text.len()
     w.text.push(s)
     .Str { t, n: s.len().to_u32(), at }
 }
 
-pub fn World.str(mut w: World, s: str) -> Item { w.str_t(.Str, s) }
+fn World.str(mut w: World, s: str) -> Item { w.str_t(.Str, s) }
 
 // ---- Namespaces -----------------------------------------------------------------------------------------------------
 
 /// The URI a prefix has in a namespace map.
-pub fn World.ns_get(w: World, m: u32, pfx: u32) -> Option<u32> {
+fn World.ns_get(w: World, m: u32, pfx: u32) -> Option<u32> {
     for x in w.nsmaps[m] {
         if x.pfx == pfx { return .Some(x.uri) }
     }
@@ -534,7 +534,7 @@ pub fn World.ns_get(w: World, m: u32, pfx: u32) -> Option<u32> {
 }
 
 /// The map `m` with one binding added, changed or (with URI 0) taken away.
-pub fn World.ns_with(mut w: World, m: u32, pfx: u32, uri: u32) -> u32 {
+fn World.ns_with(mut w: World, m: u32, pfx: u32, uri: u32) -> u32 {
     let step = NsStep { from: m, pfx, uri }
     if w.ns_step.get_view(step) is .Some(r) { return r }
     let next: Vec<Ns> = [x for x in w.nsmaps[m] if x.pfx != pfx]
@@ -546,7 +546,7 @@ pub fn World.ns_with(mut w: World, m: u32, pfx: u32, uri: u32) -> u32 {
 }
 
 /// The number of a namespace map, given in the order of its prefixes.
-pub fn World.ns_intern(mut w: World, move next: Vec<Ns>) -> u32 {
+fn World.ns_intern(mut w: World, move next: Vec<Ns>) -> u32 {
     let key: Vec<u32> = []
     for x in next {
         key.push(x.pfx)
@@ -560,7 +560,7 @@ pub fn World.ns_intern(mut w: World, move next: Vec<Ns>) -> u32 {
 }
 
 /// Everything in `over`, and what `under` has besides.
-pub fn World.ns_merge(mut w: World, under: u32, over: u32) -> u32 {
+fn World.ns_merge(mut w: World, under: u32, over: u32) -> u32 {
     if under == over || under == 0 { return over }
     if over == 0 { return under }
     let m = under
@@ -572,7 +572,7 @@ pub fn World.ns_merge(mut w: World, under: u32, over: u32) -> u32 {
 }
 
 /// A prefix that has this URI, other than none.
-pub fn World.ns_prefix(w: World, m: u32, uri: u32) -> Option<u32> {
+fn World.ns_prefix(w: World, m: u32, uri: u32) -> Option<u32> {
     for x in w.nsmaps[m] {
         if x.uri == uri && x.pfx != 0 { return .Some(x.pfx) }
     }

@@ -2,10 +2,10 @@ namespace salt
 
 // Dates, times and durations. A date/time is a count of seconds since 1970 on its own local clock.
 
-pub const DAY: i64 = 86400
+const DAY: i64 = 86400
 
 /// Days since 1970-01-01 in the proleptic Gregorian calendar. (Howard Hinnant's algorithm.)
-pub fn days_of(y: i64, m: i64, d: i64) -> i64 {
+fn days_of(y: i64, m: i64, d: i64) -> i64 {
     let y = if m <= 2 { y - 1 } else { y }
     let era = floor_div(y, 400)
     let yoe = y - era * 400
@@ -14,27 +14,27 @@ pub fn days_of(y: i64, m: i64, d: i64) -> i64 {
     era * 146097 + doe - 719468
 }
 
-pub fn floor_div(a: i64, b: i64) -> i64 {
+fn floor_div(a: i64, b: i64) -> i64 {
     let q = a / b
     if a % b != 0 && (a < 0) != (b < 0) { q - 1 } else { q }
 }
 
-pub fn floor_mod(a: i64, b: i64) -> i64 { a - floor_div(a, b) * b }
+fn floor_mod(a: i64, b: i64) -> i64 { a - floor_div(a, b) * b }
 
 @derive(Copy, Eq)
-pub struct Civil {
-    pub y: i64 = 1972
-    pub m: i64 = 1
-    pub d: i64 = 1
-    pub h: i64 = 0
-    pub mi: i64 = 0
-    pub s: i64 = 0
-    pub ns: u32 = 0
+struct Civil {
+    y: i64 = 1972
+    m: i64 = 1
+    d: i64 = 1
+    h: i64 = 0
+    mi: i64 = 0
+    s: i64 = 0
+    ns: u32 = 0
 }
 
-pub fn Civil.seconds(c: Civil) -> i64 { days_of(c.y, c.m, c.d) * DAY + c.h * 3600 + c.mi * 60 + c.s }
+fn Civil.seconds(c: Civil) -> i64 { days_of(c.y, c.m, c.d) * DAY + c.h * 3600 + c.mi * 60 + c.s }
 
-pub fn civil(s: i64, ns: u32) -> Civil {
+fn civil(s: i64, ns: u32) -> Civil {
     let days = floor_div(s, DAY)
     let rest = s - days * DAY
     let z = days + 719468
@@ -56,7 +56,7 @@ pub fn civil(s: i64, ns: u32) -> Civil {
     }
 }
 
-pub fn days_in_month(y: i64, m: i64) -> i64 {
+fn days_in_month(y: i64, m: i64) -> i64 {
     match m {
         4 | 6 | 9 | 11 => 30,
         2 => if y % 4 == 0 && (y % 100 != 0 || y % 400 == 0) { 29 } else { 28 },
@@ -65,7 +65,7 @@ pub fn days_in_month(y: i64, m: i64) -> i64 {
 }
 
 /// 1 for Monday to 7 for Sunday.
-pub fn weekday(s: i64) -> i64 { floor_mod(floor_div(s, DAY) + 3, 7) + 1 }
+fn weekday(s: i64) -> i64 { floor_mod(floor_div(s, DAY) + 3, 7) + 1 }
 
 // ---- Reading --------------------------------------------------------------------------------------------------------
 
@@ -136,10 +136,10 @@ fn Scan.fraction(mut c: Scan) -> Option<u32> {
 }
 
 @derive(Copy, Eq)
-pub enum DtBad { Lexical, TooBig }
+enum DtBad { Lexical, TooBig }
 
 /// Reads a date/time of type `t`; `.Err` says whether it is malformed or out of range.
-pub fn parse_dt(t: T, s: str) -> Result<Item, DtBad> {
+fn parse_dt(t: T, s: str) -> Result<Item, DtBad> {
     let c = Scan { b: s }
     let v = Civil {}
     let day_after = false
@@ -206,7 +206,7 @@ pub fn parse_dt(t: T, s: str) -> Result<Item, DtBad> {
 }
 
 /// Reads a duration of type `t`.
-pub fn parse_dur(t: T, s: str) -> Result<Item, DtBad> {
+fn parse_dur(t: T, s: str) -> Result<Item, DtBad> {
     let c = Scan { b: s }
     let neg = c.eat('-')
     if !c.eat('P') { return .Err(.Lexical) }
@@ -265,14 +265,14 @@ pub fn parse_dur(t: T, s: str) -> Result<Item, DtBad> {
 
 // ---- Writing --------------------------------------------------------------------------------------------------------
 
-pub fn pad(v: i64, n: u64) -> str {
+fn pad(v: i64, n: u64) -> str {
     let s = "${if v < 0 { -v } else { v }}"
     while s.len() < n { s = "0$s" }
     if v < 0 { "-$s" } else { s }
 }
 
 /// `.5` for half a second; nothing for none.
-pub fn fmt_fraction(ns: u32) -> str {
+fn fmt_fraction(ns: u32) -> str {
     if ns == 0 { return "" }
     let s = pad(ns.to_i64(), 9)
     let b: [u8] = s
@@ -281,14 +281,14 @@ pub fn fmt_fraction(ns: u32) -> str {
     ".${s[..n]}"
 }
 
-pub fn fmt_zone(tz: i16) -> str {
+fn fmt_zone(tz: i16) -> str {
     if tz == NO_TZ { return "" }
     if tz == 0 { return "Z" }
     let a: i64 = if tz < 0 { -tz.to_i64() } else { tz.to_i64() }
     "${if tz < 0 { "-" } else { "+" }}${pad(a / 60, 2)}:${pad(a % 60, 2)}"
 }
 
-pub fn fmt_dt(t: T, s: i64, ns: u32, tz: i16) -> str {
+fn fmt_dt(t: T, s: i64, ns: u32, tz: i16) -> str {
     let c = civil(s, ns)
     let z = fmt_zone(tz)
     let date = "${pad(c.y, 4)}-${pad(c.m, 2)}-${pad(c.d, 2)}"
@@ -305,7 +305,7 @@ pub fn fmt_dt(t: T, s: i64, ns: u32, tz: i16) -> str {
     }
 }
 
-pub fn fmt_dur(t: T, m: i32, s: i64, ns: i32) -> str {
+fn fmt_dur(t: T, m: i32, s: i64, ns: i32) -> str {
     if m == 0 && s == 0 && ns == 0 { return if t is .Ymd { "P0M" } else { "PT0S" } }
     let out: str = if m < 0 || s < 0 || ns < 0 { "-P" } else { "P" }
     let m: i64 = if m < 0 { -m.to_i64() } else { m.to_i64() }
@@ -327,10 +327,10 @@ pub fn fmt_dur(t: T, m: i32, s: i64, ns: i32) -> str {
 // ---- Calculating ----------------------------------------------------------------------------------------------------
 
 /// The moment in UTC, given the zone to assume when there is none.
-pub fn utc(s: i64, tz: i16, implicit: i16) -> i64 { s - (if tz == NO_TZ { implicit } else { tz }).to_i64() * 60 }
+fn utc(s: i64, tz: i16, implicit: i16) -> i64 { s - (if tz == NO_TZ { implicit } else { tz }).to_i64() * 60 }
 
 /// Adds months to a date, keeping the day inside the month.
-pub fn add_months(s: i64, months: i64) -> i64 {
+fn add_months(s: i64, months: i64) -> i64 {
     let c = civil(s, 0)
     let k = c.y * 12 + (c.m - 1) + months
     c.y = floor_div(k, 12)

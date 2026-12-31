@@ -6,13 +6,16 @@ namespace salt
 
 /// Runs the compiled stylesheet on a document, if there is one.
 fn World.run_on(mut w: World, source: SourceUri, run: Run) -> Val needs { Outside } fails { Err } {
-    let run = run.clone()
-    if !source.text.is_empty() { run.context = w.load_doc(source)? }
-    w.run_sheet(run)?
+    let start = Start { template: run.template.clone(), mode: run.mode.clone(), base_out: run.base_out.clone(), output: run.output.clone() }
+    if run.text is .Some(t) {
+        if !source.text.is_empty() { fail err("", "there are two documents: $source, and a text") }
+        start.context = w.parse_doc(t)?
+    } else if !source.text.is_empty() { start.context = w.load_doc(source)? }
+    w.run_sheet(start)?
 }
 
 /// What `xsl:result-document` wrote, and where it goes. All of it is ready before anything is stored, so that an error in one leaves no others behind.
-pub fn World.result_files(mut w: World) -> Vec<(DestinationUri, Vec<u8>)> fails { Err } {
+fn World.result_files(mut w: World) -> Vec<(DestinationUri, Vec<u8>)> fails { Err } {
     let list: Vec<(DestinationUri, Vec<u8>)> = []
     for r in w.pr.results.clone() {
         let uri = DestinationUri.parse(r.uri) catch { _ => { fail err("XTDE1460", "cannot write to ${show_short(r.uri)}: that is not an absolute URI") } }
@@ -22,16 +25,16 @@ pub fn World.result_files(mut w: World) -> Vec<(DestinationUri, Vec<u8>)> fails 
 }
 
 /// What `xsl:message` has said so far, also when the run ended in an error. `Outside.message` gets each when it happens.
-pub fn World.messages(mut w: World) -> Vec<str> { [w.to_text(m) ?? "" for m in w.pr.messages.clone()] }
+fn World.messages(mut w: World) -> Vec<str> { [w.to_text(m) ?? "" for m in w.pr.messages.clone()] }
 
 /// Is it a document with nothing in it?
 fn World.is_blank(w: World, v: Val) -> bool { v.n == 0 || v.n == 1 && w.val_at(v, 0) is .Node(d) && w.nodes[d].kind is .Doc && w.first_child(d) == NONE }
 
 /// Sets a parameter of the stylesheet: see [[Stylesheet.param]]. Static parameters have to be set before compiling.
-pub fn World.param<T: Value>(mut w: World, name: str, x: T) { w.param_val(name, T.given(x, mut w)) }
+fn World.param<T: Value>(mut w: World, name: str, x: T) { w.param_val(name, T.given(x, mut w)) }
 
 /// The same with a value of this world.
-pub fn World.param_val(mut w: World, name: str, v: Val) {
+fn World.param_val(mut w: World, name: str, v: Val) {
     let q = Name.read(name)
     let n = w.name_in(q.ns, q.local)
     w.params.insert(n, v)
@@ -40,16 +43,16 @@ pub fn World.param_val(mut w: World, name: str, v: Val) {
 // ---- Values, in and out ---------------------------------------------------------------------------------------------
 
 /// A Blood value as one of XPath, for this world.
-pub fn World.val<T: Value>(mut w: World, x: T) -> Val { T.val(x, mut w) }
+fn World.val<T: Value>(mut w: World, x: T) -> Val { T.val(x, mut w) }
 
 /// A text that becomes what is wanted, as if it came from a document without a schema: "9.95" becomes a decimal where one is declared.
-pub fn World.untyped(mut w: World, text: str) -> Val {
+fn World.untyped(mut w: World, text: str) -> Val {
     let x = w.str_t(.Untyped, text)
     w.keep_one(x)
 }
 
 /// A map with texts as keys.
-pub fn World.map_of(mut w: World, list: [(str, Val)]) -> Val {
+fn World.map_of(mut w: World, list: [(str, Val)]) -> Val {
     let m = w.new_map()
     for e in list {
         let k = w.str(e.0)
@@ -59,38 +62,28 @@ pub fn World.map_of(mut w: World, list: [(str, Val)]) -> Val {
 }
 
 /// An array. A member can be any value.
-pub fn World.array_of(mut w: World, list: [Val]) -> Val {
+fn World.array_of(mut w: World, list: [Val]) -> Val {
     let a = w.mk_arr(list.to_vec())
     w.keep_one(a)
 }
 
-/// Values one after the other, as `(a, b)` in XPath.
-pub fn World.seq_of(mut w: World, list: [Val]) -> Val {
-    let b = w.st.len()
-    for v in list { w.load(v) }
-    w.keep(b)
-}
-
-/// The items of a value, each as a value of its own.
-pub fn World.each(mut w: World, v: Val) -> Vec<Val> fails { Err } { [w.keep_one(x) for x in w.items(v)?] }
-
 /// Any value as text, for people: maps with braces, texts with quotes, nodes as XML.
-pub fn World.show(mut w: World, v: Val) -> str fails { Err } { w.write(v, OutProps { method: "adaptive" })? }
+fn World.show(mut w: World, v: Val) -> str fails { Err } { w.write(v, OutProps { method: "adaptive" })? }
 
 /// The first item of a value as text, as `string()` gives it; empty when there is none.
-pub fn World.to_text(mut w: World, v: Val) -> str fails { Err } {
+fn World.to_text(mut w: World, v: Val) -> str fails { Err } {
     let x = w.first(v) ?? { return "" }
     w.string_fn(x)?
 }
 
 /// The first item as a number, as `number()` gives it: NaN when it is none.
-pub fn World.to_number(mut w: World, v: Val) -> f64 fails { Err } {
+fn World.to_number(mut w: World, v: Val) -> f64 fails { Err } {
     let x = w.first(v) ?? { return std.f64.NAN }
     w.number_fn(x)?
 }
 
 /// The first item as an integer, when it is one that an `i64` can hold.
-pub fn World.to_integer(mut w: World, v: Val) -> Option<i64> fails { Err } {
+fn World.to_integer(mut w: World, v: Val) -> Option<i64> fails { Err } {
     let x = w.first(v) ?? { return .None }
     w.integer_of(x)?
 }
@@ -110,11 +103,11 @@ fn World.integer_of(mut w: World, x: Item) -> Option<i64> fails { Err } {
 // ---- The parts ------------------------------------------------------------------------------------------------------
 
 /// The document at a URI, as a value to start from.
-pub fn World.load_doc(mut w: World, uri: SourceUri) -> Val needs { Outside } fails { Err } { w.keep_one(.Node(w.doc_at(uri.text)?)) }
+fn World.load_doc(mut w: World, uri: SourceUri) -> Val needs { Outside } fails { Err } { w.keep_one(.Node(w.doc_at(uri.text)?)) }
 
 /// Reads a source document from a text, as `load_doc` does from a URI: with the stylesheet's `xsl:strip-space`, so compile
 /// that first. `uri` is what relative references in it start from.
-pub fn World.parse_doc(mut w: World, text: str, uri: SourceUri = SourceUri.NONE) -> Val needs { Outside } fails { Err } {
+fn World.parse_doc(mut w: World, text: str, uri: SourceUri = SourceUri.NONE) -> Val needs { Outside } fails { Err } {
     let d = w.parse_xml(line_ends(text), XmlOpts { base: uri.text(), doc_uri: uri.text(), external: w.external })?
     if w.xinclude { d = w.xincluded(d, if uri.text.is_empty() { [] } else { [uri.text()] })? }
     w.keep_one(.Node(w.strip_doc(d)))
@@ -130,7 +123,7 @@ fn World.parse_sheet(mut w: World, text: str, uri: str) -> u32 needs { Outside }
 
 /// What an XPath expression can see: the usual prefixes (`fn`, `xs`, `math`, `map`, `array`, `err`), and `base` for relative
 /// URIs. Prefixes of your own go in with [[World.bind]].
-pub fn World.xpath_context(mut w: World, base: SourceUri = SourceUri.NONE) -> Comp {
+fn World.xpath_context(mut w: World, base: SourceUri = SourceUri.NONE) -> Comp {
     let c = Comp {}
     for p in [("fn", NS_FN), ("xs", NS_XS), ("math", NS_MATH), ("map", NS_MAP), ("array", NS_ARRAY), ("err", NS_ERR)] { w.bind(mut c, p.0, p.1) }
     c.sc.base = w.sym(base.text)
@@ -138,14 +131,14 @@ pub fn World.xpath_context(mut w: World, base: SourceUri = SourceUri.NONE) -> Co
 }
 
 /// Declares a prefix. The empty one is for elements without a prefix.
-pub fn World.bind(mut w: World, mut c: Comp, prefix: str, uri: str) {
+fn World.bind(mut w: World, mut c: Comp, prefix: str, uri: str) {
     let a = w.sym(prefix)
     let b = w.sym(uri)
     if prefix.is_empty() { c.sc.elem_ns = b } else { c.sc.nsm = w.ns_with(c.sc.nsm, a, b) }
 }
 
 /// The value of an expression that `compile` made with `c`. The first item of `on` is the context item: `.`.
-pub fn World.run_xpath(mut w: World, c: Comp, e: u32, on: Val = Val {}) -> Val needs { Outside } fails { Err } { w.run_slots(e, c.frames[0].slots, on)? }
+fn World.run_xpath(mut w: World, c: Comp, e: u32, on: Val = Val {}) -> Val needs { Outside } fails { Err } { w.run_slots(e, c.frames[0].slots, on)? }
 
 fn World.run_slots(mut w: World, e: u32, slots: u32, on: Val) -> Val needs { Outside } fails { Err } {
     let b = w.st.len()
@@ -170,7 +163,7 @@ fn World.is_kept(w: World, v: Val) -> bool { v.at >= HEAP && (v.at - HEAP).to_u6
 
 /// Calls a function that an expression gave: `w.xpath("function($$a) { .. }")`. This is how values of a program get into an
 /// expression. Putting them into its text would let them change what it does.
-pub fn World.call(mut w: World, f: Val, args: Vec<Val>) -> Val needs { Outside } fails { Err } {
+fn World.call(mut w: World, f: Val, args: Vec<Val>) -> Val needs { Outside } fails { Err } {
     let .Some(g) = w.first(f) else { fail err("XPTY0004", "there is no function to call") }
     let m = w.save()
     let b = w.st.len()
@@ -181,14 +174,14 @@ pub fn World.call(mut w: World, f: Val, args: Vec<Val>) -> Val needs { Outside }
 }
 
 /// The value of an expression, all in one. `on` is what it starts from: a document, or whatever `.` is to be.
-pub fn World.xpath(mut w: World, text: str, on: Val = Val {}) -> Val needs { Outside } fails { Err } {
+fn World.xpath(mut w: World, text: str, on: Val = Val {}) -> Val needs { Outside } fails { Err } {
     let c = w.xpath_context()
     let e = w.compile(mut c, text)?
     w.run_xpath(c, e, on)?
 }
 
 /// The items of a value, one by one.
-pub fn World.items(mut w: World, v: Val) -> Vec<Item> fails { Err } {
+fn World.items(mut w: World, v: Val) -> Vec<Item> fails { Err } {
     let b = w.st.len()
     w.load(v)
     let r = try { w.expand(b)? }
@@ -199,7 +192,7 @@ pub fn World.items(mut w: World, v: Val) -> Vec<Item> fails { Err } {
 }
 
 /// The first item of a value, if there is one.
-pub fn World.first(w: World, v: Val) -> Option<Item> {
+fn World.first(w: World, v: Val) -> Option<Item> {
     if v.n == 0 { return .None }
     let x = w.val_at(v, 0)
     if x is .Range { a, .. } { return .Some(int(a)) }
@@ -208,20 +201,30 @@ pub fn World.first(w: World, v: Val) -> Option<Item> {
 
 /// What time it is for `current-dateTime()`: nanoseconds since 1970, as `std.sys.Clock.wall().ns` says. For
 /// another time zone than UTC, set `tz` first, in minutes.
-pub fn World.set_now(mut w: World, ns: i64) {
+fn World.set_now(mut w: World, ns: i64) {
     let part = floor_mod(ns, 1_000_000_000)
     w.now = .Dt { t: .DateTime, tz: w.tz, ns: part.to_u32(), s: (ns - part) / 1_000_000_000 + w.tz.to_i64() * 60 }
 }
 
 /// What is wrong with a stylesheet, a line for each mistake, or nothing at all. For tests: `assert salt.mistakes(SHEET) == ""`.
-/// `uri` is what `xsl:import` starts from. See [[Xslt]] for having the compiler do it.
+/// `uri` is what `xsl:import` starts from. See [[Xslt]] for having the compiler do it, and [[Stylesheet.check]] for one at a URI.
 pub fn mistakes(text: str, uri: SourceUri = SourceUri.NONE, how: Setup = Setup {}) -> str needs { Outside } {
     let w = World.with(how) catch { e => { return "${e.show()}\n" } }
     let r = try { w.compile_text(text, uri)? }
-    let .Err(first) = r else { return "" }
-    // What is not even XML, or no stylesheet, is not in that list.
-    if w.reported.len() == 0 { return "${first.show()}\n" }
     let out: str = ""
-    for e in w.reported { out.push("${e.show()}\n") }
+    for e in w.all_wrong(r) { out.push("${e.show()}\n") }
     out
+}
+
+/// All mistakes in the stylesheet at a URI, in the order in which they are found: after `load` has told you of the first.
+pub fn Stylesheet.check(uri: SourceUri, how: Setup = Setup {}) -> Vec<Err> needs { Outside } {
+    let w = World.with(how) catch { e => { return [e] } }
+    let r = try { w.compile_sheet(uri)? }
+    w.all_wrong(r)
+}
+
+fn World.all_wrong(w: World, compiled: Result<(), Err>) -> Vec<Err> {
+    let .Err(first) = compiled else { return [] }
+    // What is not even XML, or no stylesheet, is not in that list.
+    if w.reported.len() == 0 { [first.clone()] } else { w.reported.clone() }
 }

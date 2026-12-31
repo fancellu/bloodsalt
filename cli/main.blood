@@ -189,22 +189,17 @@ test "dots in paths" {
     }
 }
 
-fn read_source(mut w: salt.World, path: str) -> salt.Val needs { salt.Outside, std.sys.Stdio, std.sys.FsSys } fails { salt.Err } {
-    if path != "-" { return w.load_doc(source(path))? }
+/// What comes in on standard input, as text.
+fn piped() -> str needs { std.sys.Stdio } fails { salt.Err } {
     let bytes = std.sys.Stdio.read_all_bytes(std.u64.MAX) catch { std.sys.IoError { .. } => { fail salt.err("FODC0002", "cannot read standard input") } }
-    w.parse_doc(salt.decode_xml(bytes.into_vec())?)?
+    salt.decode_xml(bytes.into_vec())?
 }
 
-/// The value of an XPath expression on the command line.
-fn xpath_value(mut w: salt.World, text: str, on: salt.Val) -> salt.Val needs { salt.Outside, std.sys.FsSys } fails { salt.Err } {
-    let c = w.xpath_context(source("x"))
-    let e = w.compile(mut c, text) catch {
-        e => {
-            if e.code == "XPST0003" && lost_names(text) { fail salt.Err { msg: "${e.msg}\n  The names after $$ are gone: in double quotes the shell replaces them. Use single quotes.", ..e } }
-            fail e
-        },
-    }
-    w.run_xpath(c, e, on)?
+/// An error in one of these expressions, which are from the command line, with a hint when a shell has spoiled it.
+fn with_hint(e: salt.Err, texts: Vec<str>) -> salt.Err {
+    if e.code != "XPST0003" || !e.module.is_empty() { return e.clone() }
+    for t in texts { if lost_names(t) { return salt.Err { msg: "${e.msg}\n  The names after $$ are gone: in double quotes the shell replaces them. Use single quotes.", ..e.clone() } } }
+    e.clone()
 }
 
 /// Does an expression look as if the shell took its variables away, as in `for  in 1 to 3 return  * `?
@@ -232,69 +227,60 @@ test "variables that the shell took away" {
     assert !lost_names("\"for  in \" +")
 }
 
-fn run(o: Options, stack: u64) needs { salt.Outside, std.sys.Fs, std.sys.FsSys, std.sys.Clock, std.sys.Stdio } fails { salt.Err } {
-    let w = salt.World.new()
-    w.on_stack(stack)
-    w.external = o.external
-    w.xinclude = o.xinclude
-    w.assertions = o.assertions
-    let ns: i64 = std.sys.Clock.wall().ns
-    // Milliseconds are enough.
-    w.set_now(ns - ns % 1_000_000)
-    if o.xpath is .Some(text) {
-        let on = if o.source.is_empty() { salt.Val {} } else { read_source(mut w, o.source)? }
-        let v = xpath_value(mut w, text, on)?
-        print("${w.show(v)?}\n")?
-        return
-    }
-    let main = source(o.xsl)
-    for l in o.libs { w.add_package(source(l))? }
-    let r = salt.Run {}
+fn run(o: Options, stack: u64) needs { salt.Outside, std.sys.FsSys, std.sys.Stdio } fails { salt.Err } {
+    let how = salt.Setup { stack, external: o.external, xinclude: o.xinclude, assertions: o.assertions, base: source("x"), packages: [source(l) for l in o.libs] }
+    let piped_in = o.source == "-"
+    let at = if o.source.is_empty() || piped_in { salt.SourceUri.NONE } else { source(o.source) }
+    if o.xpath is .Some(text) { return print("${ask(text, at, piped_in, how) catch { e => { fail with_hint(e, [text.clone()]) } }}\n")? }
+
+    let output: Vec<(str, str)> = []
     for p in o.params {
-        if p.0 == '!' { continue }
-        let v: salt.Val = match p.0 {
-            '?' => xpath_value(mut w, p.2, salt.Val {})?,
-            '+' => w.load_doc(source(p.2))?,
-            // Untyped, so that it becomes whatever the parameter wants.
-            _ => w.untyped(p.2),
+        match p.0 {
+            '!' => output.push((p.1.clone(), p.2.clone())),
+            '?' => how.params.push((p.1.clone(), .XPath(p.2.clone()))),
+            '+' => how.params.push((p.1.clone(), .Document(source(p.2)))),
+            _ => how.params.push((p.1.clone(), .Text(p.2.clone()))),
         }
-        // Before anything is compiled, as it may be static.
-        w.param_val(p.1, v)
     }
-    // Documents that are parameters keep their whitespace. When the source is one of them, it is read again, and loses what the stylesheet strips.
-    w.loaded.clear()
-    w.compile_sheet(main) catch {
+    let sheet = salt.Stylesheet.load(source(o.xsl), how) catch {
         e => {
             // All that is wrong with the stylesheet, not only the first thing.
-            let n = w.reported.len()
-            if n < 2 { fail e }
-            for q in w.reported { tell(q) }
-            fail salt.err("", "The stylesheet has $n errors")
+            let all = salt.Stylesheet.check(source(o.xsl), how)
+            if all.len() < 2 { fail with_hint(e, [p.2.clone() for p in o.params if p.0 == '?']) }
+            for q in all { tell(q) }
+            fail salt.err("", "The stylesheet has ${all.len()} errors")
         },
     }
-    if !o.source.is_empty() { r.context = read_source(mut w, o.source)? }
+    let r = salt.Run { output, text: if piped_in { .Some(piped()?) } else { .None } }
     if o.template is .Some(t) { r.template = salt.Name.parse(t) catch { e => { fail salt.err("XTDE0040", e.msg) } } }
     if o.mode is .Some(m) { r.mode = if m == "#unnamed" { salt.Name.UNNAMED } else { salt.Name.parse(m) catch { e => { fail salt.err("XTDE0045", e.msg) } } } }
     r.base_out = destination(if !o.baseout.is_empty() { o.baseout } else if !o.out.is_empty() { o.out } else { "x" })
-    let v = w.run_sheet(r)?
-    let p = w.main_props()
-    for q in o.params { if q.0 == '!' { w.set_param(mut p, q.1, q.2, 0, true, "SEPM0016")? } }
-    let bytes = w.write_bytes(v, p)?
-    let others = w.result_files()?
-    if o.out.is_empty() { print(bytes)? } else { salt.Outside.store(destination(o.out), bytes)? }
-    for f in others { salt.Outside.store(f.0, f.1)? }
+    let all = sheet.results(at, r)?
+    if o.out.is_empty() { print(all.main)? } else { salt.Outside.store(destination(o.out), all.main)? }
+    for f in all.others { salt.Outside.store(f.0, f.1)? }
+}
+
+/// The answer to `-xpath`.
+fn ask(text: str, at: salt.SourceUri, piped_in: bool, how: salt.Setup) -> str needs { salt.Outside, std.sys.Stdio } fails { salt.Err } {
+    let x = if piped_in { salt.XPath.parse(piped()?, salt.SourceUri.NONE, how)? } else if at.text().is_empty() { salt.XPath.none(how)? } else { salt.XPath.load(at, how)? }
+    x.show(text)?
 }
 
 fn print(bytes: [u8]) needs { std.sys.Stdio } fails { salt.Err } {
     std.sys.Stdio.write_out(bytes) catch { std.sys.IoError { .. } => { fail salt.err("SENR0001", "cannot write to standard output") } }
 }
 
-test "one version everywhere" {
+test "one version everywhere, and only what is meant for programs is public" {
     provide { std.sys.Host } {
         // Tests can be started in a folder of the repository too.
         let up: str = for d in ["", "../", "../../"] { if std.sys.Fs.exists("${d}salt/package.blood")? { break d } } else { "" }
         for p in ["salt", "files", "cli"] {
             assert std.sys.Fs.read_text("$up$p/package.blood")?.contains("version: \"${salt.VERSION}\"")
+        }
+        // `World` is the inside of the engine, and `pub` there is for programs.
+        for f in std.sys.Fs.list("${up}salt")? {
+            if !f.name.ends_with(".blood") { continue }
+            for l in std.sys.Fs.read_text("${up}salt/${f.name}")?.lines() { assert !l.starts_with("pub fn World.") && !l.starts_with("pub struct World") }
         }
     }
 }

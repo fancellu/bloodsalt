@@ -242,7 +242,7 @@ fn World.str_op(mut w: World, e: u32) -> (u64, u32) needs { Outside } fails { Er
 }
 
 /// The text of an attribute value template, or a default.
-pub fn World.avt_str(mut w: World, e: u32, default: str) -> str needs { Outside } fails { Err } {
+fn World.avt_str(mut w: World, e: u32, default: str) -> str needs { Outside } fails { Err } {
     if e == NONE { return own(default) }
     let (at, n) = w.str_op(e)?
     own(w.view(at, n))
@@ -330,7 +330,7 @@ fn World.run_set(mut w: World, k: u32) needs { Outside } fails { Err } {
 
 // ---- Instructions ---------------------------------------------------------------------------------------------------
 
-pub fn World.eval_do(mut w: World, k: I, at: u32, n: u32, x: u32) needs { Outside } fails { Err } {
+fn World.eval_do(mut w: World, k: I, at: u32, n: u32, x: u32) needs { Outside } fails { Err } {
     match k {
         .Body => {
             let mark = w.vs.len()
@@ -970,7 +970,7 @@ fn World.eval_params(mut w: World, at: u32, n: u32, heap: bool) -> Vec<Passed> n
 }
 
 /// Runs a template with the context item as it is.
-pub fn World.run_template(mut w: World, t: u32, passed: Vec<Passed>) needs { Outside } fails { Err } {
+fn World.run_template(mut w: World, t: u32, passed: Vec<Passed>) needs { Outside } fails { Err } {
     let t = t
     let passed = passed.clone()
     let fp = w.fp
@@ -1082,7 +1082,7 @@ fn World.eval_part(mut w: World, e: u32) needs { Outside } fails { Err } {
 }
 
 /// Applies templates to everything above `base`, which is taken away.
-pub fn World.apply_all(mut w: World, base: u64, m: u32, passed: Vec<Passed>) needs { Outside } fails { Err } {
+fn World.apply_all(mut w: World, base: u64, m: u32, passed: Vec<Passed>) needs { Outside } fails { Err } {
     let end = w.st.len()
     let n = end - base
     let old = w.cx

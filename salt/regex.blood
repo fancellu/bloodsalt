@@ -132,13 +132,13 @@ enum In {
     Done
 }
 
-pub struct Regex {
+struct Regex {
     prog: Vec<In> = []
     sets: Vec<CharSet> = []
     /// The number of capturing groups.
-    pub groups: u32 = 0
+    groups: u32 = 0
     /// The group that holds each group; 0 is the whole match.
-    pub inside: Vec<u32> = [0]
+    inside: Vec<u32> = [0]
     fold: bool = false
     multi: bool = false
     regs: u32 = 0
@@ -552,7 +552,7 @@ fn RxGen.emit(mut g: RxGen, nodes: Vec<Rx>, n: u32) fails { Err } {
 }
 
 /// Compiles a pattern. Unknown flags are `FORX0001`, a bad pattern `FORX0002`.
-pub fn compile_regex(pattern: str, flags: str, xsd10: bool) -> Regex fails { Err } {
+fn compile_regex(pattern: str, flags: str, xsd10: bool) -> Regex fails { Err } {
     let p = RxParser { cs: [], xsd10 }
     let literal = false
     let multi = false
@@ -622,10 +622,10 @@ enum Undo {
 }
 
 /// Working storage that one search leaves for the next.
-pub struct Matcher {
+struct Matcher {
     todo: Vec<Undo> = []
     /// Where each group starts and ends, in bytes; `NOWHERE` when it took no part.
-    pub caps: Vec<u64> = []
+    caps: Vec<u64> = []
     regs: Vec<u64> = []
     /// Places that failed: an instruction and a position, counted from `base`. They stay the same for every start of one search.
     seen: Vec<u64> = []
@@ -801,7 +801,7 @@ fn Regex.run(r: Regex, mut m: Matcher, s: str, at: u64, whole: bool) -> bool fai
 }
 
 /// The first match at or after `from`.
-pub fn Regex.find(r: Regex, mut m: Matcher, s: str, from: u64) -> bool fails { Err } {
+fn Regex.find(r: Regex, mut m: Matcher, s: str, from: u64) -> bool fails { Err } {
     let b: [u8] = s
     m.base = from
     m.steps = 0
@@ -824,14 +824,14 @@ pub fn Regex.find(r: Regex, mut m: Matcher, s: str, from: u64) -> bool fails { E
     false
 }
 
-pub fn Regex.matches_empty(r: Regex) -> bool fails { Err } {
+fn Regex.matches_empty(r: Regex) -> bool fails { Err } {
     let m = Matcher {}
     r.run(mut m, "", 0, true)?
 }
 
 /// Every match from left to right, as the captures of each one after another. After an empty match the search moves on
 /// by one character.
-pub fn Regex.find_all(r: Regex, s: str) -> Vec<u64> fails { Err } {
+fn Regex.find_all(r: Regex, s: str) -> Vec<u64> fails { Err } {
     let out: Vec<u64> = []
     let m = Matcher {}
     let at: u64 = 0
@@ -850,7 +850,7 @@ pub fn Regex.find_all(r: Regex, s: str) -> Vec<u64> fails { Err } {
 }
 
 /// A compiled pattern, kept for the next time. Answers its number.
-pub fn World.regex(mut w: World, pattern: str, flags: str) -> u32 fails { Err } {
+fn World.regex(mut w: World, pattern: str, flags: str) -> u32 fails { Err } {
     let key = "$flags/$pattern"
     if w.regex_ix.get_view_str(key) is .Some(i) { return i }
     let r = compile_regex(pattern, flags, w.xsd10)?

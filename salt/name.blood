@@ -40,7 +40,7 @@ impl std.Show for Name { fn show(x: Name, mut s: str) { s.push(if x.ns.is_empty(
 fn World.number_of(mut w: World, n: Name) -> u32 { if n.is_none() || n == Name.UNNAMED { NONE } else { w.name_in(n.ns, n.local) } }
 
 /// The name behind a number.
-pub fn World.name_at(w: World, n: u32) -> Name { if n == NONE { Name.UNNAMED } else { Name { local: own(w.local(n)), ns: own(w.uri(n)) } } }
+fn World.name_at(w: World, n: u32) -> Name { if n == NONE { Name.UNNAMED } else { Name { local: own(w.local(n)), ns: own(w.uri(n)) } } }
 
 /// A value for a parameter.
-pub struct Given { pub name: Name, pub val: Val, pub tunnel: bool = false }
+struct Given { name: Name, val: Val, tunnel: bool = false }

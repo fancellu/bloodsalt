@@ -2,9 +2,9 @@ namespace salt
 
 // Character classes of XML, decoding, and URIs.
 
-pub fn is_ws(c: u8) -> bool { c == ' ' || c == '\n' || c == '\t' || c == '\r' }
+fn is_ws(c: u8) -> bool { c == ' ' || c == '\n' || c == '\t' || c == '\r' }
 
-pub fn all_ws(s: str) -> bool {
+fn all_ws(s: str) -> bool {
     let b: [u8] = s
     for c in b {
         if !is_ws(c) { return false }
@@ -12,7 +12,7 @@ pub fn all_ws(s: str) -> bool {
     true
 }
 
-pub fn is_name_start(c: u32) -> bool {
+fn is_name_start(c: u32) -> bool {
     if c < 128 {
         return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c == '_' || c == ':'
     }
@@ -21,7 +21,7 @@ pub fn is_name_start(c: u32) -> bool {
         || c >= 0xF900 && c <= 0xFDCF || c >= 0xFDF0 && c <= 0xFFFD || c >= 0x10000 && c <= 0xEFFFF
 }
 
-pub fn is_name_char(c: u32) -> bool {
+fn is_name_char(c: u32) -> bool {
     if c < 128 {
         return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' || c == ':' || c == '-'
             || c == '.'
@@ -30,12 +30,12 @@ pub fn is_name_char(c: u32) -> bool {
 }
 
 /// A character that XML 1.0 allows in a document.
-pub fn is_xml_char(c: u32) -> bool {
+fn is_xml_char(c: u32) -> bool {
     c >= 0x20 && c <= 0xD7FF || c == 9 || c == 10 || c == 13 || c >= 0xE000 && c <= 0xFFFD || c >= 0x10000 && c <= 0x10FFFF
 }
 
 /// Where the name that starts at `at` ends; `at` itself when none does.
-pub fn name_end(s: str, at: u64) -> u64 {
+fn name_end(s: str, at: u64) -> u64 {
     let b: [u8] = s
     let i = at
     while i < b.len() {
@@ -54,9 +54,9 @@ pub fn name_end(s: str, at: u64) -> u64 {
     i
 }
 
-pub fn is_ncname(s: str) -> bool { s.len() > 0 && name_end(s, 0) == s.len() && !s.contains(":") }
+fn is_ncname(s: str) -> bool { s.len() > 0 && name_end(s, 0) == s.len() && !s.contains(":") }
 
-pub fn is_qname(s: str) -> bool {
+fn is_qname(s: str) -> bool {
     match (try s.find(":")).ok() {
         .None => is_ncname(s),
         .Some(i) => is_ncname(s[..i]) && is_ncname(s[i + 1..]),
@@ -64,7 +64,7 @@ pub fn is_qname(s: str) -> bool {
 }
 
 /// The parts of `prefix:local`. The prefix is empty when there is none.
-pub fn split_qname(s: str) -> (str, str) {
+fn split_qname(s: str) -> (str, str) {
     match (try s.find(":")).ok() {
         .None => ("", s.clone()),
         .Some(i) => (s[..i].clone(), s[i + 1..].clone()),
@@ -82,7 +82,7 @@ pub fn trim_ws(s: str) -> view str from { s } {
 }
 
 /// The words of a whitespace-separated list.
-pub fn words(s: str) -> Vec<str> {
+fn words(s: str) -> Vec<str> {
     let out: Vec<str> = []
     let b: [u8] = s
     let i: u64 = 0
@@ -96,7 +96,7 @@ pub fn words(s: str) -> Vec<str> {
 }
 
 /// Runs of whitespace become one space, and none at the ends.
-pub fn collapse_ws(s: str) -> str {
+fn collapse_ws(s: str) -> str {
     let out: str = ""
     let b: [u8] = s
     let i: u64 = 0
@@ -112,7 +112,7 @@ pub fn collapse_ws(s: str) -> str {
     out
 }
 
-pub fn char_count(s: str) -> u64 {
+fn char_count(s: str) -> u64 {
     let b: [u8] = s
     let n: u64 = 0
     for c in b {
@@ -193,7 +193,7 @@ pub fn decode_xml(b: [u8]) -> str fails { Err } {
 }
 
 /// The encoding that an XML declaration names, or nothing.
-pub fn declared_encoding(b: [u8]) -> str {
+fn declared_encoding(b: [u8]) -> str {
     let enc: str = ""
     if b.len() > 5 && b[0] == '<' && b[1] == '?' && b[2] == 'x' && b[3] == 'm' && b[4] == 'l' {
         let head: str = ""
@@ -217,7 +217,7 @@ pub fn declared_encoding(b: [u8]) -> str {
     enc
 }
 
-pub fn line_ends(s: str) -> str {
+fn line_ends(s: str) -> str {
     if !s.contains("\r") { return s.clone() }
     let out = std.bytes.Bytes.with_capacity(s.len())
     let b: [u8] = s
@@ -242,7 +242,7 @@ pub fn own(s: str) -> str {
 }
 
 /// Text as bytes in an encoding that [[World.serialize]] has written it for: it holds only characters that are there.
-pub fn encode(s: str, encoding: str) -> Vec<u8> {
+fn encode(s: str, encoding: str) -> Vec<u8> {
     let e = std.text.ascii_lower_str(encoding)
     let out: Vec<u8> = []
     if e.starts_with("utf-16") || e == "utf-32" {

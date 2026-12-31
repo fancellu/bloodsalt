@@ -6,8 +6,11 @@ pub struct Setup {
     pub stack: u64 = 0
     /// For stylesheets: packages that `xsl:use-package` can find, by the name and version that they say they have.
     pub packages: Vec<SourceUri> = []
-    /// For stylesheets: static parameters, as texts.
-    pub statics: Vec<(str, str)> = []
+    /// For stylesheets: parameters that have to be there before it is compiled, as static ones do, and those that are a document or an expression. See [[Input]].
+    /// For all others there is [[Stylesheet.param]].
+    pub params: Vec<(str, Input)> = []
+    /// Where relative URIs in expressions start from: those in `params`, and questions to an [[XPath]], which without this start from its document.
+    pub base: SourceUri = SourceUri.NONE
     /// For stylesheets: check `xsl:assert`.
     pub assertions: bool = true
     /// Expand `xi:include` in documents.
@@ -20,6 +23,16 @@ pub struct Setup {
     pub language: str = "en"
 }
 
+/// What a parameter is made of: `params: [("title", .Text("Old & red")), ("stock", .Document(STOCK))]`.
+pub enum Input {
+    /// A text, which becomes what the stylesheet declares.
+    Text(str),
+    /// The value of an expression, which has no context item.
+    XPath(str),
+    /// A document, with all its whitespace.
+    Document(SourceUri),
+}
+
 /// A world that is set up like that.
 fn World.with(how: Setup) -> World needs { Outside } fails { Err } {
     let w = World.new()
@@ -30,8 +43,21 @@ fn World.with(how: Setup) -> World needs { Outside } fails { Err } {
     w.tz = how.tz
     w.language = how.language.clone()
     w.set_clock()
-    for s in how.statics { w.param(s.0, s.1) }
     for p in how.packages { w.add_package(p)? }
+    for p in how.params {
+        let v: Val = match p.1 {
+            .Text(t) => w.untyped(t),
+            .XPath(t) => {
+                let c = w.xpath_context(how.base)
+                let e = w.compile(mut c, t)?
+                w.run_xpath(c, e)?
+            },
+            .Document(uri) => w.load_doc(uri)?,
+        }
+        w.param_val(p.0, v)
+    }
+    // Documents that are parameters keep their whitespace. When the source is one of them, it is read again, and loses what the stylesheet strips.
+    w.loaded.clear()
     w
 }
 

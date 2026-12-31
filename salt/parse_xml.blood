@@ -3,18 +3,18 @@ namespace salt
 // An XML 1.0 parser that writes straight into the node arena: namespaces, entities, and enough of the DTD for
 // entities, default attributes, ID types and element-only content. It does not validate.
 
-pub struct XmlOpts {
-    pub base: str = ""
+struct XmlOpts {
+    base: str = ""
     /// `fn:document-uri` of the result; empty for none.
-    pub doc_uri: str = ""
+    doc_uri: str = ""
     /// Accept several roots and text between them: `fn:parse-xml-fragment`.
-    pub fragment: bool = false
+    fragment: bool = false
     /// Drop whitespace that the DTD says is not content.
-    pub drop_ignorable: bool = true
+    drop_ignorable: bool = true
     /// Read external entities and DTDs, through [[Outside]]. Turn it off for documents that are not trusted.
-    pub external: bool = true
+    external: bool = true
     /// A stylesheet: comments and processing instructions go, and the text around them becomes one node.
-    pub sheet: bool = false
+    sheet: bool = false
 }
 
 priv struct Entity {
@@ -75,7 +75,7 @@ priv fn bad(x: Reader, s: str, at: u64, msg: str) -> Err {
 }
 
 /// Parses a document. The answer is its document node.
-pub fn World.parse_xml(mut w: World, src: str, move opts: XmlOpts) -> u32 needs { Outside } fails { Err } {
+fn World.parse_xml(mut w: World, src: str, move opts: XmlOpts) -> u32 needs { Outside } fails { Err } {
     let height = w.bs.len()
     errdefer w.abandon(height)
     let base = w.sym(opts.base)

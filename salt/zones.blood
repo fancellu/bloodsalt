@@ -3,10 +3,10 @@ namespace salt
 // Time zones by name, such as `Europe/Paris`: how far from UTC they are at a moment, and what they are called then.
 
 /// Minutes east of UTC, and an abbreviation such as `EST`.
-pub struct ZoneTime { pub min: i64, pub abbr: str }
+struct ZoneTime { min: i64, abbr: str }
 
 /// What holds in a zone at a moment, in seconds since 1970. [[None]] when there is no zone with this name.
-pub fn zone_at(name: str, t: i64) -> Option<ZoneTime> {
+fn zone_at(name: str, t: i64) -> Option<ZoneTime> {
     let line = zone_line(name)?
     let parts = line.split("|")
     let kinds: Vec<ZoneTime> = []

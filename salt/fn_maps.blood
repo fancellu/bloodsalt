@@ -14,7 +14,7 @@ fn World.arg_keep(mut w: World, a: Args, i: u64) -> Val fails { Err } {
 }
 
 /// An option in a map of options, by its name.
-pub fn World.option(mut w: World, m: u32, name: str) -> Option<Val> {
+fn World.option(mut w: World, m: u32, name: str) -> Option<Val> {
     let k = w.str(name)
     let e = w.map_find(m, k)
     if e == NONE { .None } else { .Some(w.entries[e].val) }

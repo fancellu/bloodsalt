@@ -193,13 +193,13 @@ fn World.fn_sequence(mut w: World, g: Builtin, sc: u32, a: Args) fails { Err } {
     }
 }
 
-pub fn round_half_up(d: f64) -> f64 {
+fn round_half_up(d: f64) -> f64 {
     if d.is_nan() || d.is_infinite() || d.abs() > 4_503_599_627_370_496.0 { return d }
     (d + 0.5).floor()
 }
 
 /// Exactly how many integers there are from `a` to `b`.
-pub fn range_len(a: i64, b: i64) -> std.bigint.BigInt {
+fn range_len(a: i64, b: i64) -> std.bigint.BigInt {
     let d = std.bigint.BigInt.sub(std.bigint.BigInt.from_i64(b), std.bigint.BigInt.from_i64(a))
     std.bigint.BigInt.add(d, std.bigint.BigInt.from_i64(1))
 }
@@ -231,7 +231,7 @@ fn World.both_nan(w: World, a: Item, b: Item) -> bool {
 }
 
 /// `eq`, where values of different types are different and not an error.
-pub fn World.equal_atoms(w: World, a: Item, b: Item, coll: u32) -> bool {
+fn World.equal_atoms(w: World, a: Item, b: Item, coll: u32) -> bool {
     (try w.atom_cmp(a, b, coll, true)).ok() is .Some(.Some(.Equal))
 }
 
@@ -243,7 +243,7 @@ fn World.summand(mut w: World, x: Item) -> Item fails { Err } {
 }
 
 /// `fn:deep-equal` for two items.
-pub fn World.deep_equal(mut w: World, a: Item, b: Item, coll: u32) -> bool fails { Err } {
+fn World.deep_equal(mut w: World, a: Item, b: Item, coll: u32) -> bool fails { Err } {
     if a is .Fun(_) || b is .Fun(_) { fail err("FOTY0015", "deep-equal() cannot compare functions") }
     if is_atomic(a) && is_atomic(b) { return w.equal_atoms(w.typed(a), w.typed(b), coll) || w.both_nan(a, b) }
     w.deeper()?
@@ -301,7 +301,7 @@ fn World.next_content(w: World, i: u32, end: u32) -> u32 {
     end
 }
 
-pub fn World.deep_equal_nodes(w: World, a: u32, b: u32, coll: u32) -> bool {
+fn World.deep_equal_nodes(w: World, a: u32, b: u32, coll: u32) -> bool {
     if w.nodes[a].kind is .Elem | .Doc && !w.same_start(a, b, coll) { return false }
     if !(w.nodes[a].kind is .Elem | .Doc) { return w.nodes[a].kind == w.nodes[b].kind && w.nodes[a].name == w.nodes[b].name && w.same_text(w.nodes[a], w.nodes[b], coll) }
     // Where the open elements end, on both sides.

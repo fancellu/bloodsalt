@@ -2,14 +2,14 @@ namespace salt
 
 // Building trees. One builder is on top; what is written goes into the element that is open there.
 
-pub fn World.begin(mut w: World, base: u32) {
+fn World.begin(mut w: World, base: u32) {
     let b: Builder = (try w.spare.pop()).ok() ?? Builder {}
     b.base = base
     w.bs.push(b)
 }
 
 /// Moves the finished tree in with the others. The answer is its root, or [[NONE]] for an empty one.
-pub fn World.finish(mut w: World) -> u32 {
+fn World.finish(mut w: World) -> u32 {
     w.settle()
     let k = w.bs.len() - 1
     w.end_text()
@@ -48,7 +48,7 @@ pub fn World.finish(mut w: World) -> u32 {
 }
 
 /// Throws away the tree on top: an error happened while it was made.
-pub fn World.abandon(mut w: World, height: u64) {
+fn World.abandon(mut w: World, height: u64) {
     w.bs.truncate(height)
 }
 
@@ -74,7 +74,7 @@ priv fn put(mut w: World, n: Node) -> u32 {
 }
 
 /// Fixes the namespaces of an element whose attributes are all there.
-pub fn World.settle(mut w: World) {
+fn World.settle(mut w: World) {
     let k = w.bs.len() - 1
     if !w.bs[k].starting { return }
     w.bs[k].starting = false
@@ -94,7 +94,7 @@ pub fn World.settle(mut w: World) {
     w.bs[k].pass[depth - 1] = if w.bs[k].inherit[depth - 1] { m } else { up }
 }
 
-pub fn World.start_doc(mut w: World, info: u32) {
+fn World.start_doc(mut w: World, info: u32) {
     let id = put(mut w, Node { kind: .Doc, nsm: info })
     let k = w.bs.len() - 1
     w.bs[k].open.push(Open { node: id })
@@ -104,7 +104,7 @@ pub fn World.start_doc(mut w: World, info: u32) {
 }
 
 /// `nsm` is what the element declares itself.
-pub fn World.start_elem(mut w: World, name: u32, pfx: u32, nsm: u32, inherit: bool) {
+fn World.start_elem(mut w: World, name: u32, pfx: u32, nsm: u32, inherit: bool) {
     w.settle()
     let id = put(mut w, Node { kind: .Elem, name, pfx, nsm })
     let k = w.bs.len() - 1
@@ -117,7 +117,7 @@ pub fn World.start_elem(mut w: World, name: u32, pfx: u32, nsm: u32, inherit: bo
 }
 
 /// Closes the element or document on top.
-pub fn World.end_node(mut w: World) {
+fn World.end_node(mut w: World) {
     w.settle()
     let k = w.bs.len() - 1
     if w.bs[k].tail.len() > 0 { w.end_text() }
@@ -132,7 +132,7 @@ pub fn World.end_node(mut w: World) {
 }
 
 /// Adds an attribute; one with the same name is replaced.
-pub fn World.add_attr(mut w: World, name: u32, pfx: u32, at: u64, n: u32, flags: u8) {
+fn World.add_attr(mut w: World, name: u32, pfx: u32, at: u64, n: u32, flags: u8) {
     let k = w.bs.len() - 1
     let depth = w.bs[k].open.len()
     if depth > 0 {
@@ -149,7 +149,7 @@ pub fn World.add_attr(mut w: World, name: u32, pfx: u32, at: u64, n: u32, flags:
 }
 
 /// Adds an attribute that the element does not have yet.
-pub fn World.new_attr(mut w: World, name: u32, pfx: u32, at: u64, n: u32, flags: u8) { let _ = put(mut w, Node { kind: .Attr, name, pfx, at, n, flags }) }
+fn World.new_attr(mut w: World, name: u32, pfx: u32, at: u64, n: u32, flags: u8) { let _ = put(mut w, Node { kind: .Attr, name, pfx, at, n, flags }) }
 
 /// The attribute with this name of the element `el`, which is being built and has nothing but attributes. Few are looked at
 /// one by one; when there are many a map knows them.
@@ -173,7 +173,7 @@ fn World.att_named(mut w: World, k: u64, el: u32, name: u32) -> u32 {
 }
 
 /// Adds text that is already in the buffer. Text next to text becomes one node.
-pub fn World.add_text(mut w: World, at: u64, n: u32, flags: u8) {
+fn World.add_text(mut w: World, at: u64, n: u32, flags: u8) {
     if n == 0 { return }
     w.settle()
     let k = w.bs.len() - 1
@@ -215,12 +215,12 @@ fn World.end_text(mut w: World) {
 }
 
 /// Appends a range of the text buffer to its own end.
-pub fn copy_text(mut w: World, at: u64, n: u32) {
+fn copy_text(mut w: World, at: u64, n: u32) {
     let s: str = w.text[at..at + n.to_u64()].clone()
     w.text.push(s)
 }
 
-pub fn World.add_leaf(mut w: World, kind: Kind, name: u32, at: u64, n: u32) {
+fn World.add_leaf(mut w: World, kind: Kind, name: u32, at: u64, n: u32) {
     w.settle()
     let _ = put(mut w, Node { kind, name, at, n })
     w.bs[w.bs.len() - 1].atom = false

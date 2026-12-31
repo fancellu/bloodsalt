@@ -4,18 +4,18 @@ namespace salt
 
 // ---- Values ---------------------------------------------------------------------------------------------------------
 
-pub fn World.val_at(w: World, v: Val, i: u32) -> Item {
+fn World.val_at(w: World, v: Val, i: u32) -> Item {
     if v.at >= HEAP { w.heap[v.at - HEAP + i] } else { w.vs[v.at + i] }
 }
 
 /// How many items there are, counting those of a compressed range.
-pub fn World.val_len(w: World, v: Val) -> u64 {
+fn World.val_len(w: World, v: Val) -> u64 {
     if v.n != 1 { return v.n.to_u64() }
     if w.val_at(v, 0) is .Range { a, b } { span(a, b) } else { 1 }
 }
 
 /// Moves everything on the operand stack from `from` up into the heap.
-pub fn World.keep(mut w: World, from: u64) -> Val {
+fn World.keep(mut w: World, from: u64) -> Val {
     let at = w.heap.len().to_u32() + HEAP
     let n = (w.st.len() - from).to_u32()
     for i in from..w.st.len() {
@@ -26,13 +26,13 @@ pub fn World.keep(mut w: World, from: u64) -> Val {
     Val { at, n }
 }
 
-pub fn World.keep_one(mut w: World, x: Item) -> Val {
+fn World.keep_one(mut w: World, x: Item) -> Val {
     w.heap.push(x)
     Val { at: (w.heap.len() - 1).to_u32() + HEAP, n: 1 }
 }
 
 /// A copy of `v` that outlives the variable stack.
-pub fn World.to_heap(mut w: World, v: Val) -> Val {
+fn World.to_heap(mut w: World, v: Val) -> Val {
     if v.at >= HEAP || v.n == 0 { return if v.n == 0 { Val { at: HEAP, n: 0 } } else { v } }
     let at = w.heap.len().to_u32() + HEAP
     for i in v.at..v.at + v.n {
@@ -43,7 +43,7 @@ pub fn World.to_heap(mut w: World, v: Val) -> Val {
 }
 
 /// Pushes a copy of `v` on the operand stack.
-pub fn World.load(mut w: World, v: Val) {
+fn World.load(mut w: World, v: Val) {
     if v.at >= HEAP {
         let at = v.at - HEAP
         for i in at..at + v.n {
@@ -62,9 +62,9 @@ pub fn World.load(mut w: World, v: Val) {
 
 /// A map entry. Entries form a tree by the hash of the key: persistent, because a changed path is copied.
 @derive(Copy)
-pub struct Entry {
-    pub key: Item
-    pub val: Val
+struct Entry {
+    key: Item
+    val: Val
     hash: u64
     /// When it was added, so that a map can be walked in that order.
     ord: u64
@@ -75,9 +75,9 @@ pub struct Entry {
 }
 
 @derive(Copy)
-pub struct MapVal {
-    pub root: u32 = NONE
-    pub n: u32 = 0
+struct MapVal {
+    root: u32 = NONE
+    n: u32 = 0
     next: u64 = 0
 }
 
@@ -89,7 +89,7 @@ priv fn mix(x: u64) -> u64 {
 }
 
 @overflow(wrap)
-pub fn hash_str(s: str) -> u64 {
+fn hash_str(s: str) -> u64 {
     let h: u64 = 0xCBF2_9CE4_8422_2325
     let b: [u8] = s
     for c in b { h = (h ^ c.to_u64()) * 0x100_0000_01B3 }
@@ -97,7 +97,7 @@ pub fn hash_str(s: str) -> u64 {
 }
 
 /// Equal keys have equal hashes.
-pub fn World.key_hash(w: World, x: Item) -> u64 {
+fn World.key_hash(w: World, x: Item) -> u64 {
     match x {
         .Str { at, n, .. } => hash_str(w.view(at, n)),
         .Bin { at, n, .. } => {
@@ -120,7 +120,7 @@ pub fn World.key_hash(w: World, x: Item) -> u64 {
 }
 
 /// `op:same-key`.
-pub fn World.same_key(w: World, a: Item, b: Item) -> bool {
+fn World.same_key(w: World, a: Item, b: Item) -> bool {
     if a is .Str { at: p, n: i, .. } && b is .Str { at: q, n: j, .. } { return i == j && w.view(p, i) == w.view(q, j) }
     if !(num_kind(a) is .Not) && !(num_kind(b) is .Not) {
         if a is .Int { v: x, .. } && b is .Int { v: y, .. } { return x == y }
@@ -141,7 +141,7 @@ pub fn World.same_key(w: World, a: Item, b: Item) -> bool {
 }
 
 /// Any finite number as a decimal, without rounding.
-pub fn World.exact(w: World, x: Item) -> BigDec {
+fn World.exact(w: World, x: Item) -> BigDec {
     match x {
         .Dbl(d) => BigDec.from_f64(d),
         .Flt(f) => BigDec.from_f64(f.to_f64()),
@@ -150,7 +150,7 @@ pub fn World.exact(w: World, x: Item) -> BigDec {
 }
 
 /// The entry with this key, or [[NONE]].
-pub fn World.map_find(w: World, m: u32, key: Item) -> u32 {
+fn World.map_find(w: World, m: u32, key: Item) -> u32 {
     let h = w.key_hash(key)
     let i = w.maps[m].root
     while i != NONE {
@@ -165,7 +165,7 @@ pub fn World.map_find(w: World, m: u32, key: Item) -> u32 {
     NONE
 }
 
-pub fn World.new_map(mut w: World) -> u32 {
+fn World.new_map(mut w: World) -> u32 {
     w.maps.push(MapVal {})
     (w.maps.len() - 1).to_u32()
 }
@@ -229,7 +229,7 @@ priv fn treap_put(mut w: World, t: u32, e: Entry, fresh: u32, mut old: bool) -> 
 }
 
 /// Puts an entry into a map that nobody else has seen yet.
-pub fn World.map_set(mut w: World, m: u32, key: Item, val: Val, fresh: u32) -> bool {
+fn World.map_set(mut w: World, m: u32, key: Item, val: Val, fresh: u32) -> bool {
     let v = w.maps[m]
     let old = false
     let h = w.key_hash(key)
@@ -239,10 +239,10 @@ pub fn World.map_set(mut w: World, m: u32, key: Item, val: Val, fresh: u32) -> b
 }
 
 /// Where fresh entries start: take this before making a map.
-pub fn World.fresh(w: World) -> u32 { w.entries.len().to_u32() }
+fn World.fresh(w: World) -> u32 { w.entries.len().to_u32() }
 
 /// `map:put`: a new map.
-pub fn World.map_put(mut w: World, m: u32, key: Item, val: Val) -> u32 {
+fn World.map_put(mut w: World, m: u32, key: Item, val: Val) -> u32 {
     let r = w.new_map()
     w.maps[r] = w.maps[m]
     let f = w.fresh()
@@ -300,7 +300,7 @@ priv fn treap_del(mut w: World, t: u32, h: u64, key: Item) -> u32 {
 }
 
 /// `map:remove` for one key.
-pub fn World.map_del(mut w: World, m: u32, key: Item) -> u32 {
+fn World.map_del(mut w: World, m: u32, key: Item) -> u32 {
     if w.map_find(m, key) == NONE { return m }
     let v = w.maps[m]
     let h = w.key_hash(key)
@@ -311,7 +311,7 @@ pub fn World.map_del(mut w: World, m: u32, key: Item) -> u32 {
 }
 
 /// The entries of a map in the order they were added.
-pub fn World.map_entries(w: World, m: u32) -> Vec<u32> {
+fn World.map_entries(w: World, m: u32) -> Vec<u32> {
     let out: Vec<u32> = Vec.with_capacity(w.maps[m].n.to_u64())
     let todo: Vec<u32> = [w.maps[m].root]
     while (try todo.pop()).ok() is .Some(i) {
@@ -332,14 +332,14 @@ pub fn World.map_entries(w: World, m: u32) -> Vec<u32> {
 // ---- Arrays ---------------------------------------------------------------------------------------------------------
 
 /// An array of these members.
-pub fn World.mk_arr(mut w: World, ms: Vec<Val>) -> Item {
+fn World.mk_arr(mut w: World, ms: Vec<Val>) -> Item {
     let at = w.members.len().to_u32()
     for m in ms { w.members.push(m) }
     w.arrs.push(Val { at, n: ms.len().to_u32() })
     .Arr((w.arrs.len() - 1).to_u32())
 }
 
-pub fn World.arr_members(w: World, a: u32) -> Vec<Val> {
+fn World.arr_members(w: World, a: u32) -> Vec<Val> {
     let r = w.arrs[a]
     [w.members[r.at + i] for i in 0u32..r.n]
 }

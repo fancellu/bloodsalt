@@ -2,10 +2,6 @@ namespace suite
 
 // The W3C QT3 suite: XPath expressions with expected results.
 
-const NS_QT3: str = "http://www.w3.org/2010/09/qt-fots-catalog"
-
-pub struct Case { pub name: str, pub ok: bool, pub why: str }
-
 fn attr(w: salt.World, n: u32, name: str) -> Option<str> {
     let i = n + 1
     while i < w.nodes[n].end && w.nodes[i].kind is .Attr {

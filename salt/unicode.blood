@@ -2,7 +2,7 @@ namespace salt
 
 // Unicode properties, normalization, and case mapping over the generated tables.
 
-pub const CATEGORIES: [str; 30] = [
+const CATEGORIES: [str; 30] = [
     "Lu", "Ll", "Lt", "Lm", "Lo", "Mn", "Mc", "Me", "Nd", "Nl", "No", "Pc", "Pd", "Ps", "Pe", "Pi", "Pf", "Po", "Sm",
     "Sc", "Sk", "So", "Zs", "Zl", "Zp", "Cc", "Cf", "Cs", "Co", "Cn",
 ]
@@ -19,10 +19,10 @@ priv fn floor_index(t: [u32], x: u32, mask: u32) -> u64 {
 }
 
 /// The general category, an index into [[CATEGORIES]].
-pub fn category(c: u32) -> u32 { GC_RUNS[floor_index(GC_RUNS, c, 0x1F_FFFF)] >> 21 }
+fn category(c: u32) -> u32 { GC_RUNS[floor_index(GC_RUNS, c, 0x1F_FFFF)] >> 21 }
 
 /// The value of a decimal digit in any script, or `.None`.
-pub fn digit_value(c: u32) -> Option<u32> {
+fn digit_value(c: u32) -> Option<u32> {
     if c >= '0' && c <= '9' { return .Some(c - '0') }
     if c < 128 { return .None }
     let z = DIGIT_ZEROS[floor_index(DIGIT_ZEROS, c, 0x1F_FFFF)]
@@ -30,7 +30,7 @@ pub fn digit_value(c: u32) -> Option<u32> {
 }
 
 /// The characters that differ from `c` only in case.
-pub fn case_variants(c: u32) -> Vec<u32> {
+fn case_variants(c: u32) -> Vec<u32> {
     let out: Vec<u32> = []
     let i = floor_index(FOLD_A, c, 0x1F_FFFF)
     while i > 0 && FOLD_A[i - 1] == c { i -= 1 }
@@ -72,7 +72,7 @@ priv fn decompose_into(mut out: Vec<u32>, c: u32, k: bool) {
 priv fn ccc(c: u32) -> u8 { std.text.combining_class(std.text.Char(c)) }
 
 /// The full decomposition with marks in canonical order.
-pub fn decomposed(s: str, k: bool) -> Vec<u32> {
+fn decomposed(s: str, k: bool) -> Vec<u32> {
     let out: Vec<u32> = []
     for c in s.chars() { decompose_into(mut out, c, k) }
     let i: u64 = 0
@@ -100,7 +100,7 @@ pub fn decomposed(s: str, k: bool) -> Vec<u32> {
 }
 
 /// `fn:normalize-unicode`. `form` is one of NFC, NFD, NFKC and NFKD.
-pub fn normalize(s: str, form: str) -> str {
+fn normalize(s: str, form: str) -> str {
     if std.text.is_ascii(s) { return s.clone() }
     let cs = decomposed(s, form == "NFKC" || form == "NFKD")
     if form == "NFC" || form == "NFKC" {
@@ -132,7 +132,7 @@ pub fn normalize(s: str, form: str) -> str {
 }
 
 /// The characters of a block, by its name after `Is`.
-pub fn block(name: str) -> Vec<(u32, u32)> {
+fn block(name: str) -> Vec<(u32, u32)> {
     let out: Vec<(u32, u32)> = []
     for i in 0..BLOCK_NAMES.len() {
         if BLOCK_NAMES[i] == name { out.push((BLOCK_BOUNDS[i * 2], BLOCK_BOUNDS[i * 2 + 1] + 1)) }
@@ -141,7 +141,7 @@ pub fn block(name: str) -> Vec<(u32, u32)> {
 }
 
 /// `fn:upper-case` and `fn:lower-case`: full mappings, so one character can become several.
-pub fn change_case(s: str, upper: bool) -> str {
+fn change_case(s: str, upper: bool) -> str {
     if std.text.is_ascii(s) { return if upper { std.text.ascii_upper_str(s) } else { std.text.ascii_lower_str(s) } }
     let out = std.bytes.Bytes.with_capacity(s.len())
     for c in s.chars() {

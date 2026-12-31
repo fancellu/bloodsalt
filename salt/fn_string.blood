@@ -264,7 +264,7 @@ fn World.fn_string(mut w: World, g: Builtin, sc: u32, a: Args) fails { Err } {
 fn Args.len_or(a: Args, i: u64) -> u64 { if i < a.n.to_u64() { a.len(i) } else { 0 } }
 
 /// Appends a character to a buffer.
-pub fn push_char(mut out: std.bytes.Bytes, c: u32) {
+fn push_char(mut out: std.bytes.Bytes, c: u32) {
     if c < 128 { out.push_byte(c.to_u8()) } else {
         let s: str = ""
         s.push_scalar(c)
@@ -273,7 +273,7 @@ pub fn push_char(mut out: std.bytes.Bytes, c: u32) {
 }
 
 /// Could this be a URI? Only what is certainly wrong is refused.
-pub fn good_uri(s: str) -> bool {
+fn good_uri(s: str) -> bool {
     let b: [u8] = s
     for i in 0..b.len() {
         let c = b[i]
@@ -393,7 +393,7 @@ fn World.analyze_string(mut w: World, r: u32, s: str) -> u32 fails { Err } {
     w.finish()
 }
 
-pub fn World.write_text(mut w: World, s: str) {
+fn World.write_text(mut w: World, s: str) {
     let at = w.text.len()
     w.text.push(s)
     w.add_text(at, s.len().to_u32(), 0)

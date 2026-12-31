@@ -2,20 +2,20 @@ namespace salt
 
 // The built-in functions: dispatch, and the short ones.
 
-pub fn Args.len(a: Args, i: u64) -> u64 { a.b[i + 1] - a.b[i] }
+fn Args.len(a: Args, i: u64) -> u64 { a.b[i + 1] - a.b[i] }
 
-pub fn World.arg(w: World, a: Args, i: u64) -> Option<Item> {
+fn World.arg(w: World, a: Args, i: u64) -> Option<Item> {
     if i >= a.n.to_u64() || a.len(i) == 0 { return .None }
     .Some(w.st[a.b[i]])
 }
 
 /// A string argument; empty when there is none.
-pub fn World.arg_str(w: World, a: Args, i: u64) -> str {
+fn World.arg_str(w: World, a: Args, i: u64) -> str {
     match w.arg(a, i) { .Some(x) => w.atom_str(x), .None => "" }
 }
 
 /// An integer argument, cut to 64 bits.
-pub fn World.arg_int(w: World, a: Args, i: u64) -> i64 {
+fn World.arg_int(w: World, a: Args, i: u64) -> i64 {
     match w.arg(a, i) {
         .Some(x) => match x {
             .Int { v, .. } => v,
@@ -26,25 +26,25 @@ pub fn World.arg_int(w: World, a: Args, i: u64) -> i64 {
     }
 }
 
-pub fn World.arg_dbl(w: World, a: Args, i: u64) -> f64 {
+fn World.arg_dbl(w: World, a: Args, i: u64) -> f64 {
     match w.arg(a, i) { .Some(x) => w.to_dbl(x), .None => std.f64.NAN }
 }
 
 /// The collation in argument `i`, or the default one.
-pub fn World.arg_coll(mut w: World, a: Args, i: u64, sc: u32) -> u32 fails { Err } {
+fn World.arg_coll(mut w: World, a: Args, i: u64, sc: u32) -> u32 fails { Err } {
     if w.arg(a, i) is .None { return w.scs[sc].coll }
     let base: str = w.symv(w.scs[sc].base).to_owned()
     let s = w.arg_str(a, i)
     w.coll_id(s, base)?
 }
 
-pub fn World.push(mut w: World, x: Item) { w.st.push(x) }
-pub fn World.push_str(mut w: World, s: str) { let x = w.str(s); w.st.push(x) }
-pub fn World.push_bool(mut w: World, b: bool) { w.st.push(.Bool(b)) }
-pub fn World.push_int(mut w: World, v: i64) { w.st.push(int(v)) }
+fn World.push(mut w: World, x: Item) { w.st.push(x) }
+fn World.push_str(mut w: World, s: str) { let x = w.str(s); w.st.push(x) }
+fn World.push_bool(mut w: World, b: bool) { w.st.push(.Bool(b)) }
+fn World.push_int(mut w: World, v: i64) { w.st.push(int(v)) }
 
 /// Pushes a copy of argument `i`.
-pub fn World.push_arg(mut w: World, a: Args, i: u64) {
+fn World.push_arg(mut w: World, a: Args, i: u64) {
     for k in a.b[i]..a.b[i + 1] {
         let x = w.st[k]
         w.st.push(x)
@@ -52,7 +52,7 @@ pub fn World.push_arg(mut w: World, a: Args, i: u64) {
 }
 
 /// Moves argument `i` to the variable stack.
-pub fn World.arg_val(mut w: World, a: Args, i: u64) -> Val {
+fn World.arg_val(mut w: World, a: Args, i: u64) -> Val {
     let at = w.vs.len().to_u32()
     for k in a.b[i]..a.b[i + 1] {
         let x = w.st[k]
@@ -76,7 +76,7 @@ fn World.with_node(mut w: World, mut a: Args) fails { Err } {
 }
 
 /// Calls a built-in function; it pushes its result above its arguments.
-pub fn World.builtin(mut w: World, f: u32, sc: u32, a: Args) needs { Outside } fails { Err } {
+fn World.builtin(mut w: World, f: u32, sc: u32, a: Args) needs { Outside } fails { Err } {
     let g = w.builtins[f]
     if g.arity == 0 && g.focus {
         let wants: u32 = match g.f {
@@ -196,7 +196,7 @@ fn World.plain(w: World, x: Item) -> Item {
     match x { .Int { v, .. } => int(v), .BigInt { h, .. } => .BigInt { t: .Int, h }, _ => x }
 }
 
-pub fn World.count_arg(w: World, a: Args, i: u64) -> u64 {
+fn World.count_arg(w: World, a: Args, i: u64) -> u64 {
     let n = a.len(i)
     if n == 1 && w.st[a.b[i]] is .Range { a: x, b: y } { span(x, y) } else { n }
 }

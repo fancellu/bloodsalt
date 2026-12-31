@@ -2,8 +2,8 @@ namespace salt
 
 // Compiling a stylesheet and running it: what the command line, fn:transform and the test driver use.
 
-/// How to start a transformation. Everything is optional.
-pub struct Run {
+/// How to start a transformation: what [[Run]] becomes, for this world. Everything is optional.
+struct Start {
     /// The template to start with, or the mode, or the function with its `args`.
     pub template: Name = Name.NONE
     pub mode: Name = Name.NONE
@@ -20,17 +20,19 @@ pub struct Run {
     pub base_out: DestinationUri = DestinationUri.NONE
     /// Give the items as they are, without a document around them.
     pub raw: bool = false
+    /// Settings that come before those of `xsl:output`.
+    pub output: Vec<(str, str)> = []
 }
 
 /// Reads the stylesheet at a URI and compiles it, with the packages in `library` and the static parameters in `params`.
-pub fn World.compile_sheet(mut w: World, uri: SourceUri) needs { Outside } fails { Err } {
+fn World.compile_sheet(mut w: World, uri: SourceUri) needs { Outside } fails { Err } {
     let top = w.open_sheet(uri.text)?
     let x = Xc { c: Comp {}, library: w.library.clone(), statics: w.params.clone() }
     w.compile_top(mut x, uri.text, top)?
 }
 
 /// The same for a stylesheet in a text. `uri` is what `xsl:import` and the like start from.
-pub fn World.compile_text(mut w: World, text: str, uri: SourceUri = SourceUri.NONE) needs { Outside } fails { Err } {
+fn World.compile_text(mut w: World, text: str, uri: SourceUri = SourceUri.NONE) needs { Outside } fails { Err } {
     let top = w.parse_sheet(text, uri.text)?
     let x = Xc { c: Comp {}, library: w.library.clone(), statics: w.params.clone() }
     w.compile_top(mut x, uri.text, top)?
@@ -64,7 +66,7 @@ fn World.compile_top(mut w: World, mut x: Xc, uri: str, top: u32) needs { Outsid
 }
 
 /// Makes the package at a URI known, for `xsl:use-package`: by the name and version that it says it has. Before compiling.
-pub fn World.add_package(mut w: World, uri: SourceUri) needs { Outside } fails { Err } {
+fn World.add_package(mut w: World, uri: SourceUri) needs { Outside } fails { Err } {
     let (name, version) = w.package_id(w.open_sheet(uri.text)?)
     w.library.push(PkgSource { name, version, uri: uri.clone() })
 }
@@ -97,7 +99,7 @@ fn World.start_at(w: World, k: CKey, code: str, what: str) -> u32 fails { Err } 
 }
 
 /// Runs the stylesheet. The answer is the principal result: a document, or items when nothing builds a tree.
-pub fn World.run_sheet(mut w: World, r: Run = Run {}) -> Val needs { Outside } fails { Err } {
+fn World.run_sheet(mut w: World, r: Start = Start {}) -> Val needs { Outside } fails { Err } {
     if !w.is_xslt { fail err("", "there is no stylesheet in this World: begin with salt.Stylesheet") }
     if w.pr.ran { fail err("", "a World runs once: get the next one from the Stylesheet") }
     w.pr.ran = true
@@ -144,6 +146,9 @@ pub fn World.run_sheet(mut w: World, r: Run = Run {}) -> Val needs { Outside } f
         w.xc.tun = (w.tunnels.len() - 1).to_u32()
     }
     let props: OutProps = w.pr.pkgs[p].outputs.get_cloned(NONE) ?? OutProps {}
+    // A mistake in these is known before anything runs.
+    for q in r.output { w.set_param(mut props, q.0, q.1, 0, true, "SEPM0016")? }
+    w.pr.settings = r.output.clone()
     let plain = r.raw || props.build_tree == "no" || props.build_tree.is_empty() && (props.method == "json" || props.method == "adaptive")
     if !r.function.is_none() {
         let f = w.start_at(CKey { kind: .Function, name: w.number_of(r.function), n: r.args.len().to_u32() }, "XTDE0041", "function")?
@@ -258,9 +263,11 @@ fn World.principal(mut w: World, b: u64) -> Val fails { Err } {
 }
 
 /// How the principal result is to be written.
-pub fn World.main_props(w: World) -> OutProps {
-    if w.pr.main_props is .Some(p) { return p.clone() }
-    let p: OutProps = w.pr.pkgs[w.pr.main].outputs.get_cloned(NONE) ?? OutProps {}
+fn World.main_props(mut w: World) -> OutProps {
+    let p: OutProps = w.pr.main_props.clone() ?? w.pr.pkgs[w.pr.main].outputs.get_cloned(NONE) ?? OutProps {}
+    // `run_sheet` has refused those that are wrong.
+    for q in w.pr.settings.clone() { let _ = try w.set_param(mut p, q.0, q.1, 0, true, "SEPM0016") }
+    if w.pr.main_props is .Some(_) { return p }
     p.v1 = w.pr.pkgs[w.pr.main].v1
     // Nodes in adaptive output have an XML declaration, unless the stylesheet says that they do not.
     if p.method == "adaptive" && p.omit.is_empty() { p.omit = "no" }
@@ -268,16 +275,16 @@ pub fn World.main_props(w: World) -> OutProps {
 }
 
 /// The result of `run_sheet` as text, in the way that the stylesheet asks for.
-pub fn World.write_result(mut w: World, v: Val) -> str fails { Err } {
+fn World.write_result(mut w: World, v: Val) -> str fails { Err } {
     let how = w.main_props()
     w.write(v, how)?
 }
 
 /// The same as bytes, in the encoding that `how` says: for files.
-pub fn World.write_bytes(mut w: World, v: Val, how: OutProps) -> Vec<u8> fails { Err } { encode(w.write(v, how)?, how.encoding) }
+fn World.write_bytes(mut w: World, v: Val, how: OutProps) -> Vec<u8> fails { Err } { encode(w.write(v, how)?, how.encoding) }
 
 /// Serializes a value.
-pub fn World.write(mut w: World, v: Val, p: OutProps) -> str fails { Err } {
+fn World.write(mut w: World, v: Val, p: OutProps) -> str fails { Err } {
     // An error may leave anything behind, and there may be another question.
     let m = w.save()
     errdefer w.restore(m)
@@ -433,7 +440,7 @@ fn World.transform_with(mut w: World, m: u32, base: str) -> Vec<(str, Val)> need
         }
     }
     w.compile_top(mut x, uri, top)?
-    let r = Run {}
+    let r = Start {}
     for q in w.opt_params(m, "stylesheet-params")? { r.params.push(Given { name: w.name_at(q.0), val: q.1 }) }
     for q in w.opt_params(m, "template-params")? { r.passed.push(Given { name: w.name_at(q.0), val: q.1 }) }
     for q in w.opt_params(m, "tunnel-params")? { r.passed.push(Given { name: w.name_at(q.0), val: q.1, tunnel: true }) }
@@ -488,7 +495,7 @@ fn World.transform_with(mut w: World, m: u32, base: str) -> Vec<(str, Val)> need
 }
 
 /// The name and version that the package with this top element gives itself.
-pub fn World.package_id(mut w: World, top: u32) -> (str, str) {
+fn World.package_id(mut w: World, top: u32) -> (str, str) {
     let get: [str; 2] = ["name", "package-version"]
     let out: Vec<str> = []
     for g in get {

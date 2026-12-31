@@ -8,6 +8,20 @@ namespace salt
 ///     let csv = books.transform(BOOKS, mode: CSV)?
 pub struct Stylesheet { priv ready: World }
 
+/// What can be said about one run, by name: `books.transform(BOOKS, mode: CSV, output: [("indent", "yes")])`.
+pub struct Run {
+    /// The template to start with, instead of applying templates to the document.
+    pub template: Name = Name.NONE
+    /// The mode to start in.
+    pub mode: Name = Name.NONE
+    /// The document as a text, when it is at no URI.
+    pub text: Option<str> = .None
+    /// Where the result is going to be: `xsl:result-document` starts from there. `transform_to` knows it already.
+    pub base_out: DestinationUri = DestinationUri.NONE
+    /// Settings for the result that come before those of `xsl:output`.
+    pub output: Vec<(str, str)> = []
+}
+
 /// Reads and compiles a stylesheet.
 pub fn Stylesheet.load(uri: SourceUri, how: Setup = Setup {}) -> Stylesheet needs { Outside } fails { Err } { World.with(how)?.stylesheet(uri)? }
 
@@ -49,11 +63,9 @@ pub fn Stylesheet.transform(s: Stylesheet, source: SourceUri = SourceUri.NONE, r
 
 /// The same for a document in a text.
 pub fn Stylesheet.transform_text(s: Stylesheet, source: str, run: Run = Run {}) -> str needs { Outside } fails { Err } {
-    let w = s.to_world()
     let run = run.clone()
-    run.context = w.parse_doc(source)?
-    let v = w.run_sheet(run)?
-    w.write_result(v)?
+    run.text = .Some(source.clone())
+    s.transform(SourceUri.NONE, run)?
 }
 
 /// The same when you want to know what it said on the way, whether it went well or not.
@@ -66,17 +78,34 @@ pub fn Stylesheet.attempt(s: Stylesheet, source: SourceUri = SourceUri.NONE, run
 /// What came of a run: the text or the error, and what `xsl:message` said until then.
 pub struct Attempt { pub result: Result<str, Err>, pub messages: Vec<str> }
 
+/// Everything that a run writes, as bytes in the encoding that the stylesheet asks for. Nothing is stored yet.
+pub struct Results {
+    /// The result of the stylesheet itself.
+    pub main: Vec<u8>
+    /// Is there nothing in `main`, not even a text? It can still have an XML declaration.
+    pub is_blank: bool
+    /// Those of `xsl:result-document`, and where they go.
+    pub others: Vec<(DestinationUri, Vec<u8>)>
+}
+
+/// Applies it to a document, or to `SourceUri.NONE`, and gives all results, for programs that do something of their own with them.
+pub fn Stylesheet.results(s: Stylesheet, source: SourceUri = SourceUri.NONE, run: Run = Run {}) -> Results needs { Outside } fails { Err } {
+    let w = s.to_world()
+    let v = w.run_on(source, run)?
+    let main = w.write_bytes(v, w.main_props())?
+    Results { main, is_blank: w.is_blank(v), others: w.result_files()? }
+}
+
 /// Applies it to a document, or to `SourceUri.NONE`, and stores the results: that of the stylesheet itself at `out`, and those of `xsl:result-document` next to it.
 /// `Outside.store` does the writing. The answer is where everything is.
 pub fn Stylesheet.transform_to(s: Stylesheet, source: SourceUri, out: DestinationUri, run: Run = Run {}) -> Vec<DestinationUri> needs { Outside } fails { Err } {
-    let w = s.to_world()
     let run = run.clone()
     run.base_out = out.clone()
-    let v = w.run_on(source, run)?
+    let r = s.results(source, run)?
     let list: Vec<(DestinationUri, Vec<u8>)> = []
     // A stylesheet that writes all of it with xsl:result-document has nothing else to say.
-    if w.pr.results.len() == 0 || !w.is_blank(v) { list.push((out.clone(), w.write_bytes(v, w.main_props())?)) }
-    list.append_move(w.result_files()?)
+    if !r.is_blank || r.others.len() == 0 { list.push((out.clone(), r.main.clone())) }
+    list.append_move(r.others.clone())
     for f in list { Outside.store(f.0, f.1)? }
     [f.0.clone() for f in list]
 }

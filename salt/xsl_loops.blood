@@ -343,7 +343,7 @@ fn World.iterate_op(mut w: World, at: u32) needs { Outside } fails { Err } {
 struct MRow { it: Item, keys: Vec<Val>, src: u32 }
 
 /// What `current-merge-group()` gives: items with the source they came from.
-pub struct MergeGroup { pub items: Vec<(u32, Item)>, pub names: Vec<u32> }
+struct MergeGroup { items: Vec<(u32, Item)>, names: Vec<u32> }
 
 @inline(never)
 fn World.merge_op(mut w: World, x: u32, sc: u32) needs { Outside } fails { Err } {
@@ -586,6 +586,6 @@ fn World.calm(mut w: World) {
 }
 
 /// The code of an error as a name.
-pub fn World.err_name(mut w: World, e: Err) -> u32 {
+fn World.err_name(mut w: World, e: Err) -> u32 {
     w.name_in(if e.ns.is_empty() { NS_ERR } else if e.ns == "-" { "" } else { e.ns }, e.code)
 }

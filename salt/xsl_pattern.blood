@@ -3,7 +3,7 @@ namespace salt
 // Match patterns: parsing, default priorities, and matching from the node upwards.
 
 @derive(Copy)
-pub enum Pat {
+enum Pat {
     /// `.[p]`: any item. `at` and `n` are predicates in `kids`.
     Item { at: u32, n: u32 }
     Union { a: u32, b: u32 }
@@ -22,15 +22,15 @@ pub enum Pat {
     Paren { p: u32, up: u32, at: u32, n: u8, deep: bool }
 }
 
-pub struct Pattern {
-    pub p: u32
-    pub slots: u32 = 0
+struct Pattern {
+    p: u32
+    slots: u32 = 0
     /// The slot for `current()`.
-    pub cur: u32 = NONE
+    cur: u32 = NONE
     /// It has a frame of its own, and does not see local variables.
-    pub own: bool = true
+    own: bool = true
     /// The same nodes match every time: nothing in it is a local variable or `current()`.
-    pub fixed: bool = false
+    fixed: bool = false
 }
 
 fn World.pat(mut w: World, p: Pat) -> u32 {
@@ -39,7 +39,7 @@ fn World.pat(mut w: World, p: Pat) -> u32 {
 }
 
 /// Compiles a pattern. With `own`, local variables of the place where it stands are not visible.
-pub fn World.compile_pattern(mut w: World, mut c: Comp, text: str, own: bool) -> u32 fails { Err } {
+fn World.compile_pattern(mut w: World, mut c: Comp, text: str, own: bool) -> u32 fails { Err } {
     let old_s = std.mem.replace(mut c.s, text.clone())
     let old_i = c.i
     let old_cur = c.cur_slot
@@ -318,7 +318,7 @@ fn World.test_priority(w: World, nt: u32) -> f64 {
 
 /// Does an item match? An error while finding out means no, except for something
 /// that depends on itself or needs too much: trying the next one after that could go on for ever.
-pub fn World.matches(mut w: World, pattern: u32, x: Item) -> bool needs { Outside } fails { Err } {
+fn World.matches(mut w: World, pattern: u32, x: Item) -> bool needs { Outside } fails { Err } {
     let p = w.patterns[pattern].p
     // Most patterns are a plain step.
     if w.pats[p] is .Step { ax, nt, up, n, .. } && up == NONE && n == 0 && x is .Node(m) && ax is .Child | .Attribute | .SelfAx { return w.step_fits(m, ax, nt) }

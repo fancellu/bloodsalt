@@ -179,7 +179,7 @@ fn World.evaluate_op(mut w: World, at: u32, x: u32) needs { Outside } fails { Er
 
 /// A value of a key and a node that has it.
 @derive(Copy)
-pub struct KeyHit { pub v: Val, pub it: Item, pub n: u32 }
+struct KeyHit { v: Val, it: Item, n: u32 }
 
 fn World.hash_key(w: World, x: Item, coll: u32) -> u64 {
     if coll != 0 && x is .Str { at, n, .. } {
@@ -692,7 +692,7 @@ fn World.fn_document(mut w: World, sc: u32, a: Args) needs { Outside } fails { E
 }
 
 /// Takes away whitespace text that the stylesheet strips. The tree is written again without it.
-pub fn World.strip_doc(mut w: World, n: u32) -> u32 {
+fn World.strip_doc(mut w: World, n: u32) -> u32 {
     let p = if w.strip_pkg == NONE { w.pr.main } else { w.strip_pkg }
     if w.pr.pkgs[p].strips.len() == 0 { return n }
     let any = false

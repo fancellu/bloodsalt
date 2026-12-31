@@ -5,9 +5,9 @@ namespace salt
 // one item, alone.
 
 /// Ranges longer than this stay compressed.
-pub const BIG_RANGE: u64 = 100_000
+const BIG_RANGE: u64 = 100_000
 /// More items than this cannot be made from a range.
-pub const MAX_ITEMS: u64 = 100_000_000
+const MAX_ITEMS: u64 = 100_000_000
 /// The most rounds of a loop over a compressed range: Saxon's limit for the length of a sequence.
 const MAX_STEPS: u64 = 2_147_483_647
 /// The most that one step of nesting takes from the stack, together with everything up to the next step. The dearest that
@@ -17,20 +17,20 @@ const STEP_BYTES: u64 = 7_000
 /// Says how big the stack is that this runs on, which decides how deep things may nest. Without this it is taken to be 4 MB: half
 /// of the usual size, as a program that is not optimized takes about twice as much as is counted here. That is enough for about 100 calls in one another.
 /// The programs here run on a thread with 1 GB.
-pub fn World.on_stack(mut w: World, bytes: u64) { w.max_depth = std.num.min((bytes - bytes / 8) / STEP_BYTES, 1_000_000).to_u32() }
+fn World.on_stack(mut w: World, bytes: u64) { w.max_depth = std.num.min((bytes - bytes / 8) / STEP_BYTES, 1_000_000).to_u32() }
 
 /// One step deeper. Everything that can nest without end counts here, and takes 1 from `depth` when it is done. An error
 /// leaves it as it is: [[World.restore]] puts it back.
-pub fn World.deeper(mut w: World) fails { Err } {
+fn World.deeper(mut w: World) fails { Err } {
     w.depth += 1
     if w.depth > w.max_depth { fail err("XPDY0130", "too deeply nested: something calls itself without end, or is in itself too often") }
 }
 
 /// What to put back when an error is caught.
 @derive(Copy)
-pub struct Mark { st: u64, vs: u64, loc: u64, args: u64, fp: u64, cx: Focus, xc: XCx, depth: u32, bs: u64, tree: bool, copy_base: u32, anchor: u32 }
+struct Mark { st: u64, vs: u64, loc: u64, args: u64, fp: u64, cx: Focus, xc: XCx, depth: u32, bs: u64, tree: bool, copy_base: u32, anchor: u32 }
 
-pub fn World.save(w: World) -> Mark {
+fn World.save(w: World) -> Mark {
     Mark {
         st: w.st.len()
         vs: w.vs.len()
@@ -47,7 +47,7 @@ pub fn World.save(w: World) -> Mark {
     }
 }
 
-pub fn World.restore(mut w: World, m: Mark) {
+fn World.restore(mut w: World, m: Mark) {
     w.st.truncate(m.st)
     w.vs.truncate(m.vs)
     w.loc.truncate(m.loc)
@@ -66,7 +66,7 @@ pub fn World.restore(mut w: World, m: Mark) {
 }
 
 /// Moves the results above `base` to the variable stack.
-pub fn World.to_vars(mut w: World, base: u64) -> Val {
+fn World.to_vars(mut w: World, base: u64) -> Val {
     let at = w.vs.len().to_u32()
     let n = w.st.len()
     for i in base..n {
@@ -78,7 +78,7 @@ pub fn World.to_vars(mut w: World, base: u64) -> Val {
 }
 
 /// How many integers there are from `a` to `b`, at most all of 64 bits.
-pub fn span(a: i64, b: i64) -> u64 {
+fn span(a: i64, b: i64) -> u64 {
     let d = b.wrapping_sub(a).to_u64()
     if d == std.u64.MAX { d } else { d + 1 }
 }
@@ -94,16 +94,16 @@ fn World.push_ints(mut w: World, a: i64, b: i64) {
 }
 
 /// How many items there are from `base` up, and which is the `i`th: these see through a compressed range.
-pub fn World.count_from(w: World, base: u64) -> u64 {
+fn World.count_from(w: World, base: u64) -> u64 {
     let n = w.st.len() - base
     if n == 1 && w.st[base] is .Range { a, b } { return span(a, b) }
     n
 }
 
 /// The same for a loop over all of them. Nobody waits for the end of one that takes days, so it is an error, as in Saxon.
-pub fn World.steps_from(w: World, base: u64) -> u64 fails { Err } { few_steps(w.count_from(base))? }
+fn World.steps_from(w: World, base: u64) -> u64 fails { Err } { few_steps(w.count_from(base))? }
 
-pub fn few_steps(n: u64) -> u64 fails { Err } {
+fn few_steps(n: u64) -> u64 fails { Err } {
     if n > MAX_STEPS { fail err("XPDY0130", "a sequence of $n items is too long to go through") }
     n
 }
@@ -113,7 +113,7 @@ fn World.nth_from(w: World, base: u64, i: u64) -> Item {
 }
 
 /// Writes out a compressed range.
-pub fn World.expand(mut w: World, base: u64) fails { Err } {
+fn World.expand(mut w: World, base: u64) fails { Err } {
     if w.st.len() - base != 1 { return }
     if w.st[base] is .Range { a, b } {
         if span(a, b) > MAX_ITEMS { fail err("XPDY0130", "a sequence of ${span(a, b)} items is too long") }
@@ -134,7 +134,7 @@ fn order_key(x: Item) -> u64 {
 }
 
 /// Sorts the nodes above `base` and drops duplicates.
-pub fn World.sort_nodes(mut w: World, base: u64) {
+fn World.sort_nodes(mut w: World, base: u64) {
     let n = w.st.len()
     if n - base < 2 { return }
     let last = order_key(w.st[base])
@@ -160,28 +160,28 @@ pub fn World.sort_nodes(mut w: World, base: u64) {
     }
 }
 
-pub fn World.root_of(w: World, n: u32) -> u32 {
+fn World.root_of(w: World, n: u32) -> u32 {
     let i = n
     while w.nodes[i].parent != NONE { i = w.nodes[i].parent }
     i
 }
 
 /// The first child, or [[NONE]].
-pub fn World.first_child(w: World, n: u32) -> u32 {
+fn World.first_child(w: World, n: u32) -> u32 {
     let end = w.nodes[n].end
     let i = n + 1
     while i < end && w.nodes[i].kind is .Attr { i += 1 }
     if i < end { i } else { NONE }
 }
 
-pub fn World.next_sibling(w: World, n: u32) -> u32 {
+fn World.next_sibling(w: World, n: u32) -> u32 {
     let x = w.nodes[n]
     if x.parent == NONE || x.kind is .Attr { return NONE }
     if x.end < w.nodes[x.parent].end { x.end } else { NONE }
 }
 
 /// Pushes the nodes on an axis that pass the test, in the order of the axis.
-pub fn World.push_axis(mut w: World, n: u32, ax: Axis, nt: u32) {
+fn World.push_axis(mut w: World, n: u32, ax: Axis, nt: u32) {
     let x = w.nodes[n]
     match ax {
         .Child => {
@@ -303,7 +303,7 @@ fn World.need_cx(w: World) fails { Err } {
     if !w.cx.has { fail err("XPDY0002", "there is no context item here") }
 }
 
-pub fn World.eval(mut w: World, e: u32) needs { Outside } fails { Err } {
+fn World.eval(mut w: World, e: u32) needs { Outside } fails { Err } {
     let op = w.ops[e]
     match op {
         .Nil => {},
@@ -707,7 +707,7 @@ fn World.eval_more(mut w: World, op: Op) needs { Outside } fails { Err } {
 }
 
 /// `fn:string` of one item.
-pub fn World.string_fn(mut w: World, x: Item) -> str fails { Err } {
+fn World.string_fn(mut w: World, x: Item) -> str fails { Err } {
     match x {
         .Map(_) | .Arr(_) | .Fun(_) => { fail err("FOTY0014", "${w.show_kind(x)} has no string value") },
         _ => w.text_of(x),
@@ -715,7 +715,7 @@ pub fn World.string_fn(mut w: World, x: Item) -> str fails { Err } {
 }
 
 /// `fn:number` of one item.
-pub fn World.number_fn(mut w: World, x: Item) -> f64 fails { Err } {
+fn World.number_fn(mut w: World, x: Item) -> f64 fails { Err } {
     let base = w.st.len()
     if (try w.push_atoms(x)) is .Err(e) {
         w.st.truncate(base)
@@ -734,7 +734,7 @@ pub fn World.number_fn(mut w: World, x: Item) -> f64 fails { Err } {
 }
 
 /// Casts, and pushes the result; list types can give several values.
-pub fn World.cast_all(mut w: World, x: Item, t: T, nsm: u32) fails { Err } {
+fn World.cast_all(mut w: World, x: Item, t: T, nsm: u32) fails { Err } {
     if t is .Nmtokens | .Idrefs | .Entities {
         let part: T = match t { .Nmtokens => .Nmtoken, .Idrefs => .Idref, _ => .Entity }
         if !(type_of(x).prim() is .Str | .Untyped) { fail err("XPTY0004", "only a string can become xs:${t.name()}") }
@@ -785,7 +785,7 @@ fn World.range_end(mut w: World, x: Item) -> i64 fails { Err } {
     }
 }
 
-pub fn World.stack_is(w: World, base: u64, ty: u32) -> bool {
+fn World.stack_is(w: World, base: u64, ty: u32) -> bool {
     let s = w.stys[ty]
     if !s.occ.allows(w.count_from(base)) { return false }
     if w.itys[s.it] is .Any { return true }
@@ -845,7 +845,7 @@ fn World.two_nodes(mut w: World, a: u32, b: u32) -> Option<(Item, Item)> needs {
 }
 
 /// Evaluates an operand that must be one atomic value or nothing.
-pub fn World.operand(mut w: World, e: u32) -> Option<Item> needs { Outside } fails { Err } {
+fn World.operand(mut w: World, e: u32) -> Option<Item> needs { Outside } fails { Err } {
     if w.ready(e) is .Some(x) { return .Some(x) }
     if w.ops[e] is .Arith { op, a, b, v1 } && !v1 { return w.sum(op, a, b)? }
     let base = w.st.len()
@@ -1086,7 +1086,7 @@ fn World.passes(mut w: World, p: u32) -> bool needs { Outside } fails { Err } {
 }
 
 /// The effective boolean value of what is above `base`.
-pub fn World.ebv(w: World, base: u64) -> bool fails { Err } {
+fn World.ebv(w: World, base: u64) -> bool fails { Err } {
     let n = w.st.len() - base
     if n == 0 { return false }
     let x = w.st[base]
@@ -1109,7 +1109,7 @@ pub fn World.ebv(w: World, base: u64) -> bool fails { Err } {
 }
 
 /// Is this condition true?
-pub fn World.holds(mut w: World, e: u32) -> bool needs { Outside } fails { Err } {
+fn World.holds(mut w: World, e: u32) -> bool needs { Outside } fails { Err } {
     match w.ops[e] {
         .And { a, b } => w.holds(a)? && w.holds(b)?,
         .Or { a, b } => w.holds(a)? || w.holds(b)?,
@@ -1153,7 +1153,7 @@ fn World.quantified(mut w: World, slot: u32, e: u32, body: u32, some: bool) -> b
 
 // ---- Comparisons ----------------------------------------------------------------------------------------------------
 
-pub fn World.compare(w: World, op: Cmp, a: Item, b: Item, coll: u32) -> bool fails { Err } {
+fn World.compare(w: World, op: Cmp, a: Item, b: Item, coll: u32) -> bool fails { Err } {
     let eq = op is .Eq | .Ne
     let o = w.atom_cmp(a, b, coll, eq)? ?? { return op == .Ne }
     match op {
@@ -1457,7 +1457,7 @@ fn World.general_v1(mut w: World, op: Cmp, base: u64, mid: u64, sc: u32) -> bool
 // ---- Function conversion rules --------------------------------------------------------------------------------------
 
 /// Makes what is above `base` fit the type `ty`, as for a function's argument. `role` says what it is, for messages.
-pub fn World.convert(mut w: World, base: u64, ty: u32, role: u32) fails { Err } {
+fn World.convert(mut w: World, base: u64, ty: u32, role: u32) fails { Err } {
     let s = w.stys[ty]
     match w.itys[s.it] {
         .Any => {},
@@ -1523,7 +1523,7 @@ fn role_code(role: str) -> (str, str) {
 }
 
 /// One atomic value for a parameter of type `t`.
-pub fn World.promote(mut w: World, x: Item, t: T, role: u32) -> Item fails { Err } {
+fn World.promote(mut w: World, x: Item, t: T, role: u32) -> Item fails { Err } {
     let from = type_of(x)
     if from == t || t is .Any { return x }
     if from is .Untyped {
@@ -1545,7 +1545,7 @@ pub fn World.promote(mut w: World, x: Item, t: T, role: u32) -> Item fails { Err
 
 /// Where the arguments of a built-in function lie on the stack.
 @derive(Copy)
-pub struct Args { pub b: [u64; 7], pub n: u32 }
+struct Args { b: [u64; 7], n: u32 }
 
 fn World.eval_fn(mut w: World, f: u32, at: u32, n: u32, sc: u32) needs { Outside } fails { Err } {
     let base = w.st.len()
@@ -1609,7 +1609,7 @@ fn World.set_tail(mut w: World, f: u32, bound: u32, base: u64, counts: Vec<u32>)
 }
 
 /// Runs a function whose arguments are in `loc` from `lb` and on `vs` from `vs0`.
-pub fn World.invoke(mut w: World, f: u32, bound: u32, lb: u64, vs0: u64) needs { Outside } fails { Err } {
+fn World.invoke(mut w: World, f: u32, bound: u32, lb: u64, vs0: u64) needs { Outside } fails { Err } {
     if !w.fns[f].cache { return w.invoke_new(f, bound, lb, vs0)? }
     // It has said that equal arguments give the same result.
     let n = w.fns[f].arity.to_u64()
@@ -1820,7 +1820,7 @@ fn World.partial(mut w: World, g: Item, at: u32, n: u32) -> Item needs { Outside
 }
 
 /// Calls a function item, map or array. The arguments must be on `vs` or in the heap; the result is pushed.
-pub fn World.call_item(mut w: World, g: Item, vals: Vec<Val>) needs { Outside } fails { Err } {
+fn World.call_item(mut w: World, g: Item, vals: Vec<Val>) needs { Outside } fails { Err } {
     w.deeper()?
     w.call_it(g, vals)?
     w.depth -= 1
@@ -1986,7 +1986,7 @@ fn World.key_arg(mut w: World, vals: Vec<Val>) -> Item fails { Err } {
 }
 
 /// Member `k` of an array.
-pub fn World.member(mut w: World, a: u32, k: Item) -> Val fails { Err } {
+fn World.member(mut w: World, a: u32, k: Item) -> Val fails { Err } {
     let i: i64 = match k {
         .Int { v, .. } => v,
         .Str { t, .. } => {
@@ -2056,7 +2056,7 @@ fn World.eval_lookup(mut w: World, e: u32, key: u32) needs { Outside } fails { E
 // ---- Global variables -----------------------------------------------------------------------------------------------
 
 /// The value of a global variable, worked out when it is first needed.
-pub fn World.global(mut w: World, g: u32) -> Val needs { Outside } fails { Err } {
+fn World.global(mut w: World, g: u32) -> Val needs { Outside } fails { Err } {
     match w.globals[g].state {
         .Done => { return w.globals[g].val },
         .Busy => { fail err("XTDE0640", "the variable $$${w.eqname(w.globals[g].name)} depends on itself") },
@@ -2101,7 +2101,7 @@ fn World.global_value(mut w: World, g: u32) -> Val needs { Outside } fails { Err
 }
 
 /// Evaluates an expression with a frame of its own and pushes the result.
-pub fn World.run_expr(mut w: World, e: u32, slots: u32) needs { Outside } fails { Err } {
+fn World.run_expr(mut w: World, e: u32, slots: u32) needs { Outside } fails { Err } {
     let fp = w.fp
     let lb = w.loc.len()
     for _ in 0..slots { w.loc.push(Val {}) }

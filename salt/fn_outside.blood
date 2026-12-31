@@ -22,7 +22,7 @@ fn World.doc_at(mut w: World, uri: str) -> u32 needs { Outside } fails { Err } {
 }
 
 /// Loads a document as a package sees it: each has its own rules for whitespace.
-pub fn World.load_for(mut w: World, uri: str, pkg: u32) -> u32 needs { Outside } fails { Err } {
+fn World.load_for(mut w: World, uri: str, pkg: u32) -> u32 needs { Outside } fails { Err } {
     if pkg == w.pr.main || pkg.to_u64() >= w.pr.pkgs.len() || w.pr.pkgs[pkg].strips.len() == 0 && w.pr.pkgs[w.pr.main].strips.len() == 0 { return w.doc_at(uri)? }
     let old = w.strip_pkg
     w.strip_pkg = pkg
@@ -32,7 +32,7 @@ pub fn World.load_for(mut w: World, uri: str, pkg: u32) -> u32 needs { Outside }
 }
 
 /// A document, or the element in it that the URI's fragment names.
-pub fn World.doc_part(mut w: World, uri: str, pkg: u32) -> u32 needs { Outside } fails { Err } {
+fn World.doc_part(mut w: World, uri: str, pkg: u32) -> u32 needs { Outside } fails { Err } {
     let d = w.load_for(uri, pkg)?
     let k = (try uri.find("#")).ok() ?? { return d }
     let id = own(uri[k + 1..])

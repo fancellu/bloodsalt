@@ -5,25 +5,25 @@ namespace salt
 // The real algorithm needs a table of 35,000 weights. This one gets the order of letters from their decomposition:
 // base letters first, then accents, then case. It is right for European languages and only plausible for others.
 
-pub const HTML_CI: str = "http://www.w3.org/2005/xpath-functions/collation/html-ascii-case-insensitive"
-pub const UCA: str = "http://www.w3.org/2013/collation/UCA"
+const HTML_CI: str = "http://www.w3.org/2005/xpath-functions/collation/html-ascii-case-insensitive"
+const UCA: str = "http://www.w3.org/2013/collation/UCA"
 
 @derive(Copy, Eq)
-pub struct Collation {
-    pub uri: u32
-    pub ascii_ci: bool = false
+struct Collation {
+    uri: u32
+    ascii_ci: bool = false
     /// 1 to 5: how deep differences count. 0 is not UCA.
-    pub strength: u8 = 0
-    pub upper_first: bool = false
-    pub numeric: bool = false
+    strength: u8 = 0
+    upper_first: bool = false
+    numeric: bool = false
     /// Punctuation and spaces do not count.
-    pub blanked: bool = false
-    pub case_level: bool = false
-    pub backwards: bool = false
+    blanked: bool = false
+    case_level: bool = false
+    backwards: bool = false
 }
 
 /// The number of a collation; 0 is codepoint. A relative URI is resolved against `base`.
-pub fn World.coll_id(mut w: World, uri: str, base: str) -> u32 fails { Err } {
+fn World.coll_id(mut w: World, uri: str, base: str) -> u32 fails { Err } {
     let uri: str = if uri.contains(":") { uri.clone() } else { resolve_uri(base, uri) }
     if uri == CODEPOINT { return 0 }
     let s = w.sym(uri)
@@ -75,7 +75,7 @@ pub fn World.coll_id(mut w: World, uri: str, base: str) -> u32 fails { Err } {
 }
 
 /// Weights: equal strings under the collation have equal keys, and keys compare as the strings should.
-pub fn coll_key(c: Collation, s: str) -> Vec<u32> {
+fn coll_key(c: Collation, s: str) -> Vec<u32> {
     let out: Vec<u32> = []
     if c.ascii_ci {
         for x in s.chars() { out.push(if x >= 'A' && x <= 'Z' { x + 32 } else { x }) }
@@ -177,7 +177,7 @@ pub fn coll_key(c: Collation, s: str) -> Vec<u32> {
     out
 }
 
-pub fn cmp_keys(x: Vec<u32>, y: Vec<u32>) -> Ordering {
+fn cmp_keys(x: Vec<u32>, y: Vec<u32>) -> Ordering {
     let n = std.num.min(x.len(), y.len())
     for i in 0..n {
         if x[i] != y[i] { return x[i].cmp(y[i]) }
@@ -185,14 +185,14 @@ pub fn cmp_keys(x: Vec<u32>, y: Vec<u32>) -> Ordering {
     x.len().cmp(y.len())
 }
 
-pub fn World.coll_cmp(w: World, coll: u32, a: str, b: str) -> Ordering {
+fn World.coll_cmp(w: World, coll: u32, a: str, b: str) -> Ordering {
     if coll == 0 { return cmp_bytes(a, b) }
     let c = w.colls[coll - 1]
     cmp_keys(coll_key(c, a), coll_key(c, b))
 }
 
 /// Finds `needle` in `s` under a collation: where the match starts and ends, in bytes.
-pub fn World.coll_find(w: World, coll: u32, s: str, needle: str, at_start: bool, at_end: bool) -> Option<(u64, u64)> {
+fn World.coll_find(w: World, coll: u32, s: str, needle: str, at_start: bool, at_end: bool) -> Option<(u64, u64)> {
     if coll == 0 {
         if at_start { return if s.starts_with(needle) { .Some((0, needle.len())) } else { .None } }
         if at_end { return if s.ends_with(needle) { .Some((s.len() - needle.len(), s.len())) } else { .None } }

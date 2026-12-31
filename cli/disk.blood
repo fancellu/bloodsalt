@@ -24,7 +24,11 @@ pub layer Disk(net: bool, shares: bool, move vars: Vec<str>): salt.Outside needs
     fn message(text: str) -> () { std.sys.Stdio.eprintln(text) }
     fn env(name: str) -> Option<str> { variable(vars, name) }
     fn env_names() -> Vec<str> { [] }
-    fn now() -> i64 { std.sys.Clock.wall().ns }
+    fn now() -> i64 {
+        // Milliseconds are enough.
+        let ns: i64 = std.sys.Clock.wall().ns
+        ns - ns % 1_000_000
+    }
 }
 
 /// A variable from the environment. On Windows capitals do not matter.

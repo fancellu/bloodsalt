@@ -2,7 +2,7 @@ namespace salt
 
 // XInclude: `xi:include` elements give way to what they name. The tree is written again with everything in place.
 
-pub const NS_XI: str = "http://www.w3.org/2001/XInclude"
+const NS_XI: str = "http://www.w3.org/2001/XInclude"
 
 /// Files that include others twice, which do the same, grow without end long before anything includes itself.
 const XI_MAX_FILES: u64 = 100_000
@@ -13,7 +13,7 @@ fn World.is_xi(w: World, n: u32, local: str) -> bool {
 }
 
 /// The document with everything included. It is `d` itself when there is nothing to include.
-pub fn World.xincluded(mut w: World, d: u32, open: Vec<str>) -> u32 needs { Outside } fails { Err } {
+fn World.xincluded(mut w: World, d: u32, open: Vec<str>) -> u32 needs { Outside } fails { Err } {
     let any = false
     for i in d..w.nodes[d].end { if w.is_xi(i, "include") { any = true } }
     if !any { return d }

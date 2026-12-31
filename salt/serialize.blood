@@ -3,42 +3,42 @@ namespace salt
 // Serialization: xml, html, xhtml, text, json and adaptive. Indentation follows Saxon's XMLIndenter and HTMLIndenter,
 // so that the output is the same to the space.
 
-pub struct OutProps {
+struct OutProps {
     /// Empty until it is known: then it depends on the first element.
-    pub method: str = ""
-    pub version: str = ""
-    pub html_version: str = ""
-    pub encoding: str = "UTF-8"
+    method: str = ""
+    version: str = ""
+    html_version: str = ""
+    encoding: str = "UTF-8"
     /// Empty means the default: yes for html, xhtml and nothing else.
-    pub indent: str = ""
-    pub omit: str = ""
+    indent: str = ""
+    omit: str = ""
     /// yes, no or omit.
-    pub standalone: str = ""
-    pub public_id: str = ""
-    pub system_id: str = ""
-    pub has_public: bool = false
-    pub has_system: bool = false
-    pub cdata: Vec<u32> = []
-    pub no_indent: Vec<u32> = []
-    pub undeclare: bool = false
-    pub media: str = ""
-    pub form: str = ""
-    pub chars: Vec<(u32, str)> = []
-    pub meta: bool = true
-    pub escape_uris: bool = true
-    pub bom: bool = false
-    pub json_nodes: str = "xml"
-    pub json_dups: bool = false
-    pub separator: Option<str> = .None
-    pub build_tree: str = ""
+    standalone: str = ""
+    public_id: str = ""
+    system_id: str = ""
+    has_public: bool = false
+    has_system: bool = false
+    cdata: Vec<u32> = []
+    no_indent: Vec<u32> = []
+    undeclare: bool = false
+    media: str = ""
+    form: str = ""
+    chars: Vec<(u32, str)> = []
+    meta: bool = true
+    escape_uris: bool = true
+    bom: bool = false
+    json_nodes: str = "xml"
+    json_dups: bool = false
+    separator: Option<str> = .None
+    build_tree: str = ""
     /// Character maps to look up, by name.
-    pub map_names: Vec<u32> = []
+    map_names: Vec<u32> = []
     /// What was said at which import precedence, to find contradictions.
-    pub said: Vec<(str, u32, str)> = []
+    said: Vec<(str, u32, str)> = []
     /// The stylesheet is for version 1.0, which knows no XHTML.
-    pub v1: bool = false
+    v1: bool = false
     /// For adaptive output, which nothing can stop: what the encoding does not have is written as it is.
-    pub lenient: bool = false
+    lenient: bool = false
 }
 
 struct Ser {
@@ -643,7 +643,7 @@ fn World.is_content_type_meta(mut w: World, n: u32) -> bool {
     false
 }
 
-pub fn escape_html_uri(s: str) -> str {
+fn escape_html_uri(s: str) -> str {
     let out: str = ""
     let hex: [u8] = "0123456789ABCDEF"
     let b: [u8] = s
@@ -735,7 +735,7 @@ fn World.normalize_items(mut w: World, base: u64, sep: Option<str>) -> u32 fails
 }
 
 /// Copies a node and all in it into the builder on top.
-pub fn World.copy_node(mut w: World, n: u32, inherit: bool) {
+fn World.copy_node(mut w: World, n: u32, inherit: bool) {
     let x = w.nodes[n]
     match x.kind {
         .Doc => {
@@ -801,7 +801,7 @@ fn World.copy_inside(mut w: World, n: u32, extra: u32) {
 }
 
 /// Serializes what is on the stack above `base`.
-pub fn World.serialize(mut w: World, base: u64, p: OutProps) -> str fails { Err } {
+fn World.serialize(mut w: World, base: u64, p: OutProps) -> str fails { Err } {
     w.expand(base)?
     let limit = encoding_limit(p.encoding) ?? { fail sere("SESU0007", "the encoding ${p.encoding} is not supported") }
     if !p.form.is_empty() && !in_list(p.form, ["NFC", "NFD", "NFKC", "NFKD"]) { fail sere("SESU0011", "the normalization form ${p.form} is not supported") }
@@ -1151,7 +1151,7 @@ fn sci_dbl(d: f64) -> str {
 
 // ---- Parameters -----------------------------------------------------------------------------------------------------
 
-pub const NS_OUT: str = "http://www.w3.org/2010/xslt-xquery-serialization"
+const NS_OUT: str = "http://www.w3.org/2010/xslt-xquery-serialization"
 
 /// Sets one parameter from its text. `nsm` resolves prefixes in lists of names.
 /// Punctuation that a public identifier can have.
@@ -1161,7 +1161,7 @@ fn is_pubid(c: u8) -> bool {
     false
 }
 
-pub fn World.set_param(mut w: World, mut p: OutProps, name: str, value: str, nsm: u32, elem_ns: bool, bad: str) fails { Err } {
+fn World.set_param(mut w: World, mut p: OutProps, name: str, value: str, nsm: u32, elem_ns: bool, bad: str) fails { Err } {
     let v: str = trim_ws(value).to_owned()
     let flag: str = match v { "yes" | "true" | "1" => "yes", "no" | "false" | "0" => "no", _ => "" }
     let need = err(bad, "${show_short(value)} is not a value for the output parameter $name")
@@ -1246,7 +1246,7 @@ pub fn World.set_param(mut w: World, mut p: OutProps, name: str, value: str, nsm
 }
 
 /// A name written as `Q{uri}local`, `prefix:local` or `local`.
-pub fn World.eq_or_qname(mut w: World, s: str, nsm: u32, use_default: bool) -> u32 fails { Err } {
+fn World.eq_or_qname(mut w: World, s: str, nsm: u32, use_default: bool) -> u32 fails { Err } {
     if s.starts_with("Q{") {
         let e = (try s.find("}")).ok() ?? { fail err("XPST0003", "${show_short(s)} is not a name") }
         let u: str = s[2..e].clone()
@@ -1258,7 +1258,7 @@ pub fn World.eq_or_qname(mut w: World, s: str, nsm: u32, use_default: bool) -> u
 }
 
 /// The second argument of `fn:serialize`: a map or an `output:serialization-parameters` element.
-pub fn World.serialize_params(mut w: World, a: Args) -> OutProps fails { Err } {
+fn World.serialize_params(mut w: World, a: Args) -> OutProps fails { Err } {
     let p = OutProps { method: "xml", omit: "yes" }
     if a.n < 2 || a.len(1) == 0 { return p }
     match w.st[a.b[1]] {
@@ -1342,7 +1342,7 @@ fn World.only_atts(w: World, n: u32, good: Vec<str>) fails { Err } {
     }
 }
 
-pub fn World.params_from(mut w: World, mut p: OutProps, n: u32) fails { Err } {
+fn World.params_from(mut w: World, mut p: OutProps, n: u32) fails { Err } {
     let n = n
     if w.nodes[n].kind is .Doc { n = w.first_child(n) }
     if n == NONE || !(w.nodes[n].kind is .Elem) || w.uri(w.nodes[n].name) != NS_OUT || w.local(w.nodes[n].name) != "serialization-parameters" {

@@ -3,7 +3,7 @@ namespace salt
 // Reading a stylesheet: its modules, `use-when`, static variables, shadow attributes, import precedence and packages.
 
 /// A package that `xsl:use-package` can find.
-pub struct PkgSource { pub name: str, pub version: str, pub uri: SourceUri, pub node: u32 = NONE }
+struct PkgSource { name: str, version: str, uri: SourceUri, node: u32 = NONE }
 
 /// A module with all that it includes. Its imports are levels of their own, below it.
 struct Level { imports: Vec<Level> = [], decls: Vec<u32> = [] }
@@ -12,14 +12,14 @@ struct Level { imports: Vec<Level> = [], decls: Vec<u32> = [] }
 struct Decl { node: u32, prec: u32, lo: u32, pos: u32 }
 
 /// The state of a compilation.
-pub struct Xc {
-    pub c: Comp
+struct Xc {
+    c: Comp
     /// Elements that `use-when` takes away.
     gone: Set<u32> = Set.new()
     /// Values of shadow attributes: element, attribute name, text.
     shadow: Map<(u32, str), str> = Map.new()
     /// Values of static parameters given from outside.
-    pub statics: Map<u32, Val> = Map.new()
+    statics: Map<u32, Val> = Map.new()
     /// The static variables of the package that is being read.
     svars: Map<u32, u32> = Map.new()
     sprec: Map<u32, (u32, str, bool)> = Map.new()
@@ -33,7 +33,7 @@ pub struct Xc {
     set_uses: Vec<(u32, u32, u32)> = []
     /// xsl:break and xsl:next-iteration can be here.
     can_jump: bool = false
-    pub library: Vec<PkgSource> = []
+    library: Vec<PkgSource> = []
     /// Packages that are compiled, by name and version, when nothing was overridden.
     shared: Map<str, u32> = Map.new()
     /// Modules being read, against cycles.
@@ -123,8 +123,6 @@ fn Xc.return_to(mut x: Xc, p: Place) {
     x.c.depth = p.depth
     x.c.links = p.links
 }
-
-pub fn xerr(code: str, msg: str) -> Err { err(code, msg) }
 
 /// An error at an element of the stylesheet.
 fn World.at_node(w: World, code: str, n: u32, msg: str) -> Err {
@@ -354,10 +352,10 @@ fn World.static_avt(mut w: World, mut x: Xc, n: u32, text: str) -> str needs { O
     out
 }
 
-pub enum AvtPart { Lit(str), Code(str) }
+enum AvtPart { Lit(str), Code(str) }
 
 /// Splits an attribute or text value template into text and expressions.
-pub fn split_avt(s: str) -> Vec<AvtPart> fails { Err } {
+fn split_avt(s: str) -> Vec<AvtPart> fails { Err } {
     let out: Vec<AvtPart> = []
     let b: [u8] = s
     let lit: str = ""

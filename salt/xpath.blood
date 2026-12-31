@@ -4,32 +4,32 @@ namespace salt
 // writes instructions straight into the arena.
 
 @derive(Copy)
-pub struct LVar { pub name: u32, pub slot: u32, pub used: bool = false }
+struct LVar { name: u32, slot: u32, used: bool = false }
 
 /// The local variables of one function or template.
-pub struct Frame {
-    pub vars: Vec<LVar> = []
-    pub next: u32 = 0
-    pub slots: u32 = 0
+struct Frame {
+    vars: Vec<LVar> = []
+    next: u32 = 0
+    slots: u32 = 0
     /// Pairs of an outer and an inner slot, and the names of the variables they are for.
-    pub caps: Vec<u32> = []
+    caps: Vec<u32> = []
     captured: Vec<LVar> = []
     /// Variables of outer frames can be seen from here.
-    pub open: bool = false
+    open: bool = false
 }
 
 /// What the compiler knows while it reads an expression.
-pub struct Comp {
-    pub s: str = ""
-    pub i: u64 = 0
-    pub sc: StaticCx = StaticCx {}
-    pub frames: Vec<Frame> = [Frame {}]
+struct Comp {
+    s: str = ""
+    i: u64 = 0
+    sc: StaticCx = StaticCx {}
+    frames: Vec<Frame> = [Frame {}]
     /// The functions and variables of XSLT may be used.
-    pub xslt: bool = false
+    xslt: bool = false
     /// This is a static expression: `use-when` and the like.
-    pub is_static: bool = false
+    is_static: bool = false
     /// Compiled for xsl:evaluate, which has less to offer.
-    pub eval_only: bool = false
+    eval_only: bool = false
     /// `position()` or `last()` was seen.
     saw_pos: bool = false
     /// The expression is in a pattern.
@@ -37,16 +37,16 @@ pub struct Comp {
     /// The slot for `current()`, once it was asked for.
     cur_slot: u32 = NONE
     /// What `xsl:original` calls or refers to in an overriding component.
-    pub orig_fn: u32 = NONE
-    pub orig_var: u32 = NONE
+    orig_fn: u32 = NONE
+    orig_var: u32 = NONE
     /// Global variables by name.
-    pub globals: Map<u32, u32> = Map.new()
+    globals: Map<u32, u32> = Map.new()
     /// The package that they are from, and how often a variable was declared there before they were copied.
     globals_pkg: u32 = NONE
     globals_at: u64 = 0
     /// The one that is being declared, which its own value does not see.
     hidden: u32 = NONE
-    pub depth: u32 = 0
+    depth: u32 = 0
     /// How many operators are on the left of one another here: `1 + 1 + 1` is a tree that leans to the left.
     links: u32 = 0
 }
@@ -56,12 +56,12 @@ fn Comp.bad(c: Comp, msg: str) -> Err {
     err("XPST0003", "$msg in $s")
 }
 
-pub fn Comp.push_frame(mut c: Comp, open: bool) { c.frames.push(Frame { open }) }
+fn Comp.push_frame(mut c: Comp, open: bool) { c.frames.push(Frame { open }) }
 
-pub fn Comp.pop_frame(mut c: Comp) -> Frame { c.frames.pop() ?? Frame {} }
+fn Comp.pop_frame(mut c: Comp) -> Frame { c.frames.pop() ?? Frame {} }
 
 /// Declares a local variable and answers its slot.
-pub fn Comp.declare(mut c: Comp, name: u32) -> u32 {
+fn Comp.declare(mut c: Comp, name: u32) -> u32 {
     let k = c.frames.len() - 1
     let slot = c.frames[k].next
     c.frames[k].next += 1
@@ -72,14 +72,14 @@ pub fn Comp.declare(mut c: Comp, name: u32) -> u32 {
 
 /// The end of a scope: forgets the variables declared since `mark`.
 /// The slots of variables declared since `mark` that nothing refers to.
-pub fn Comp.unused(c: Comp, mark: u64) -> Vec<u32> {
+fn Comp.unused(c: Comp, mark: u64) -> Vec<u32> {
     let f = c.frames[c.frames.len() - 1].vars.len()
     [c.frames[c.frames.len() - 1].vars[i].slot for i in mark..f if !c.frames[c.frames.len() - 1].vars[i].used]
 }
 
-pub fn Comp.mark(c: Comp) -> u64 { c.frames[c.frames.len() - 1].vars.len() }
+fn Comp.mark(c: Comp) -> u64 { c.frames[c.frames.len() - 1].vars.len() }
 
-pub fn Comp.release(mut c: Comp, mark: u64) { c.frames[c.frames.len() - 1].vars.truncate(mark) }
+fn Comp.release(mut c: Comp, mark: u64) { c.frames[c.frames.len() - 1].vars.truncate(mark) }
 
 /// The slot of a local variable, capturing it from outer frames where needed.
 fn Comp.find_local(mut c: Comp, k: u64, name: u32) -> Option<u32> {
@@ -106,7 +106,7 @@ fn Comp.find_local(mut c: Comp, k: u64, name: u32) -> Option<u32> {
 }
 
 /// Compiles an expression.
-pub fn World.compile(mut w: World, mut c: Comp, text: str) -> u32 fails { Err } {
+fn World.compile(mut w: World, mut c: Comp, text: str) -> u32 fails { Err } {
     let old_s = std.mem.replace(mut c.s, text.clone())
     let old_i = c.i
     let old_cur = c.cur_slot
@@ -207,7 +207,7 @@ fn Comp.words2(mut c: Comp, a: str, b: str) -> bool fails { Err } {
     false
 }
 
-pub fn ncname_end(s: str, at: u64) -> u64 {
+fn ncname_end(s: str, at: u64) -> u64 {
     let b: [u8] = s
     let i = at
     while i < b.len() {
@@ -291,7 +291,7 @@ fn World.resolve_raw(mut w: World, c: Comp, n: RawName, default: u32) -> u32 fai
 
 // ---- Operators ------------------------------------------------------------------------------------------------------
 
-pub fn World.expr(mut w: World, mut c: Comp) -> u32 fails { Err } {
+fn World.expr(mut w: World, mut c: Comp) -> u32 fails { Err } {
     let first = w.single(mut c)?
     c.ws()?
     if c.at(0) != ',' { return first }
@@ -857,7 +857,7 @@ fn World.axis_step(mut w: World, mut c: Comp, ax: Axis) -> u32 fails { Err } {
 }
 
 /// A name test (for nodes of the given kinds) or a kind test.
-pub fn World.node_test(mut w: World, mut c: Comp, kinds: u8) -> u32 fails { Err } {
+fn World.node_test(mut w: World, mut c: Comp, kinds: u8) -> u32 fails { Err } {
     c.ws()?
     if c.at(0) == '*' {
         c.i += 1
@@ -1285,7 +1285,7 @@ fn World.inline_fn(mut w: World, mut c: Comp) -> u32 fails { Err } {
 
 /// Converts what `e` gives to `ty`. The conversion goes into branches, so that a call that already gives a `ty` stays in
 /// tail position.
-pub fn World.result_as(mut w: World, e: u32, ty: u32, role: u32) -> u32 {
+fn World.result_as(mut w: World, e: u32, ty: u32, role: u32) -> u32 {
     if ty == w.std_items { return e }
     match w.ops[e] {
         .If { c, t, e: other } => {
@@ -1303,7 +1303,7 @@ pub fn World.result_as(mut w: World, e: u32, ty: u32, role: u32) -> u32 {
 }
 
 /// Lets the calls in tail position reuse the frame.
-pub fn World.mark_tail(mut w: World, e: u32) {
+fn World.mark_tail(mut w: World, e: u32) {
     match w.ops[e] {
         .Call { f, at, n, .. } => { w.ops[e] = .Call { f, at, n, tail: true } },
         .Dyn { f, at, n, .. } => { w.ops[e] = .Dyn { f, at, n, tail: true } },
@@ -1324,7 +1324,7 @@ fn World.dyn_call(mut w: World, f: u32, args: Vec<u32>) -> u32 {
 }
 
 /// The function item for a name and arity, or `.None`.
-pub fn World.fn_item(mut w: World, mut c: Comp, name: u32, n: u32) -> Option<u32> fails { Err } {
+fn World.fn_item(mut w: World, mut c: Comp, name: u32, n: u32) -> Option<u32> fails { Err } {
     if c.orig_fn != NONE && w.is_name(name, NS_XSL, "original") && w.fns[c.orig_fn].arity == n {
         let g = w.fns[c.orig_fn]
         let v = FunVal { kind: .User { f: c.orig_fn, at: 0 }, arity: n, name, params: g.params, ret: g.ret }
@@ -1372,7 +1372,7 @@ pub fn World.fn_item(mut w: World, mut c: Comp, name: u32, n: u32) -> Option<u32
     .None
 }
 
-pub fn is_xslt_fn(f: F) -> bool {
+fn is_xslt_fn(f: F) -> bool {
     f is .Accumulator | .AccumulatorAfter | .SystemProperties | .CopyOf | .Current | .CurrentGroup | .CurrentGroupingKey
         | .CurrentMergeGroup | .CurrentMergeKey | .CurrentOutputUri | .Document | .ElementAvailable | .FunctionAvailable | .KeyFn
         | .RegexGroup | .Snapshot | .StreamAvailable | .SystemProperty | .TypeAvailable | .UnparsedEntityPublic | .UnparsedEntityUri
@@ -1389,7 +1389,7 @@ fn World.may_use(w: World, c: Comp, f: F) -> bool {
 }
 
 /// `name(args)`.
-pub fn World.static_call(mut w: World, mut c: Comp, name: u32, args: Vec<u32>) -> u32 fails { Err } {
+fn World.static_call(mut w: World, mut c: Comp, name: u32, args: Vec<u32>) -> u32 fails { Err } {
     let n = args.len().to_u32()
     if args.contains(NONE) {
         let f = w.fn_item(mut c, name, n)? ?? { fail w.no_function(name, n) }
@@ -1485,7 +1485,7 @@ fn World.no_function(w: World, name: u32, n: u32) -> Err {
 }
 
 /// Wraps an argument in the function conversion rules, unless anything goes.
-pub fn World.convert_op(mut w: World, e: u32, ty: u32, role: u32, v1: bool) -> u32 {
+fn World.convert_op(mut w: World, e: u32, ty: u32, role: u32, v1: bool) -> u32 {
     if ty == w.std_items { return e }
     let e = e
     if v1 {
@@ -1504,7 +1504,7 @@ pub fn World.convert_op(mut w: World, e: u32, ty: u32, role: u32, v1: bool) -> u
 // ---- Types ----------------------------------------------------------------------------------------------------------
 
 /// A whole sequence type in an `as` attribute.
-pub fn World.compile_type(mut w: World, mut c: Comp, text: str) -> u32 fails { Err } {
+fn World.compile_type(mut w: World, mut c: Comp, text: str) -> u32 fails { Err } {
     let old_s = std.mem.replace(mut c.s, text.clone())
     let old_i = c.i
     c.i = 0

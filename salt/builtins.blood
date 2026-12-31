@@ -3,7 +3,7 @@ namespace salt
 // The signatures of the built-in functions.
 
 @derive(Copy, Eq)
-pub enum F {
+enum F {
     Abs, Accumulator, AccumulatorAfter, AdjustDt, AnalyzeString, Apply, Avg, BaseUri, Boolean, Ceiling, CodepointEqual,
     CodepointsToString, CollationKey, Collection, Compare, Concat, Contains, ContainsToken, CopyOf, Count, Current,
     CurrentDate, CurrentDateTime, CurrentGroup, CurrentGroupingKey, CurrentMergeGroup, CurrentMergeKey, CurrentOutputUri,
@@ -29,16 +29,16 @@ pub enum F {
 }
 
 @derive(Copy)
-pub struct Builtin {
-    pub f: F
+struct Builtin {
+    f: F
     /// Which component, for functions that come in families (`year-from-date`, `month-from-date`).
-    pub part: u32 = 0
-    pub name: u32 = 0
-    pub arity: u32 = 0
-    pub params: u32 = 0
-    pub ret: u32 = 0
+    part: u32 = 0
+    name: u32 = 0
+    arity: u32 = 0
+    params: u32 = 0
+    ret: u32 = 0
     /// Depends on the focus, or on something else about where it is called.
-    pub focus: bool = false
+    focus: bool = false
 }
 
 struct Row { f: F, sig: str, part: u32 = 0 }
@@ -412,7 +412,7 @@ fn World.fun_type(mut w: World, ps: Vec<str>, ret: str) -> ItemType {
 }
 
 /// Fills `builtins` from the table.
-pub fn World.load_builtins(mut w: World) {
+fn World.load_builtins(mut w: World) {
     let fun = w.sym(NS_FN)
     let math = w.sym(NS_MATH)
     let maps = w.sym(NS_MAP)

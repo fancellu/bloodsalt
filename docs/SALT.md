@@ -68,7 +68,18 @@ let books = salt.Stylesheet.load(SHEET)?                      // or parse(text)
 let html = books.transform(BOOKS)?                            // or transform_text(text)
 let csv = books.transform(BOOKS, mode: salt.Name.of("csv"))?
 let written = books.transform_to(BOOKS, PAGE)?                // with everything from xsl:result-document
+let plain = books.transform(BOOKS, output: [("indent", "no")])?
 ```
+
+After the document come these, by name, in all four ways to run it (`transform`, `transform_to`, `results`, `attempt`):
+
+| Name | Meaning |
+| --- | --- |
+| `template` | the template to start with |
+| `mode` | the mode to start in |
+| `text` | the document as a text, when it is at no URI; `transform_text(text)` is short for that |
+| `output` | settings that come before those of `xsl:output`: `[("method", "json"), ("indent", "yes")]` |
+| `base_out` | where the result is going to be, for `xsl:result-document`; `transform_to` knows that already |
 
 This goes inside `provide { Memory(move files) } { .. }`, or for texts that refer to nothing, `provide { salt.Outside.Nothing } { .. }`.
 
@@ -97,8 +108,9 @@ let sum = prices.call_function(salt.Name.of("total", "urn:example:prices"), ("9.
 
 * **Names** of modes, templates and functions are a `salt.Name`: `Name.of("csv")`, `Name.of("total", uri)` with a namespace, and `Name.parse(text)?` for one from
   outside, which can be `Q{uri}local`. `Name.UNNAMED` is the mode without a name.
-* **Without a document** it starts with `xsl:initial-template`: `books.transform()?`, or `books.transform_to(salt.SourceUri.NONE, PAGE)?`. Another template is `template: salt.Name.of("start")`.
+* **Without a document** it starts with `xsl:initial-template`: `books.transform()?`. When more follows, `salt.SourceUri.NONE` says so: `books.transform(salt.SourceUri.NONE, template: salt.Name.of("start"))?`.
 * **Files:** `transform_to` writes with `Outside.store`, in the encoding that the stylesheet asks for, and says where everything is.
+* **Something else than files:** `results` stores nothing. It gives the bytes of the `main` result, and `others` with the place and the bytes of each `xsl:result-document`.
 
 ### XPath without a stylesheet
 
@@ -139,14 +151,21 @@ texts) stays until the `XPath` goes. For a loop without end, take a new one now 
 | `tz` | 0 | the implicit time zone, in minutes |
 | `language` | `en` | what `default-language()` says |
 | `packages` | none | only for stylesheets: where the packages for `xsl:use-package` are |
-| `statics` | none | only for stylesheets: static parameters, as texts, `[("debug", "true")]` |
+| `params` | none | only for stylesheets: parameters that are there before it is compiled, see below |
+| `base` | the document | where relative URIs in expressions start from |
 | `assertions` | `true` | only for stylesheets: check `xsl:assert` |
+
+Most parameters are best set with `param`, as above. `params` is for static ones, and for what is not a value of Blood:
+
+```
+let how = salt.Setup { params: [("debug", .Text("true")), ("years", .XPath("2020 to 2026")), ("stock", .Document(STOCK))] }
+```
 
 ### Errors
 
 Everything fails with `salt.Err`: `code` as in the specifications (`XPTY0004`), `msg` for people, and `line` and `module`
 when it comes from a stylesheet. `ns` is only set for a code outside the standard namespace. `e.show()` has all of it in one line. When a
-stylesheet does not compile, the error is the first mistake, and `salt.mistakes(text)` lists them all.
+stylesheet does not compile, the error is the first mistake. `salt.Stylesheet.check(SHEET)` gives all of them, and `salt.mistakes(text)` as well, as a text with a line for each.
 
 ### Mistakes, before it runs
 
@@ -181,6 +200,9 @@ That is address space, not memory: it is only used when it is needed. The comman
 calls. Without optimizing, say half of what there is, or less.
 
 ## Where things are
+
+What is `pub` is for programs: all of it is on this page. The rest, with `World` in the middle, is the inside of the engine, and may be different tomorrow. The [command line program](CLI.md) does
+without it. The [test driver](SUITE.md) does not, as it looks at nodes and types that no program sees.
 
 | File | What |
 | --- | --- |

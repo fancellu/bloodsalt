@@ -67,10 +67,10 @@ stylesheets and print the same.
 | `callFunction` | `call_function` |
 | `QName`, `setInitialMode` | `Name`, `mode:` |
 | `setStylesheetParameters` | `param` |
-| `Serializer` | `transform`, or `transform_to` for files |
+| `Serializer`, `setOutputProperty` | `transform`, or `transform_to` for files; `output:` |
 | `ResourceResolver`, `UnparsedTextURIResolver` | `Outside.fetch` |
-| `setResultDocumentHandler` | `Outside.store` |
-| `setErrorList`, `setMessageHandler` | `salt.mistakes`, `attempt` or `Outside.message` |
+| `setResultDocumentHandler` | `Outside.store`, or `results` |
+| `setErrorList`, `setMessageHandler` | `Stylesheet.check` or `salt.mistakes`; `attempt` or `Outside.message` |
 
 ## The words
 

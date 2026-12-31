@@ -5,7 +5,7 @@ namespace salt
 // ---- String values --------------------------------------------------------------------------------------------------
 
 /// The string value of a node, as a range of the text buffer.
-pub fn World.node_text(mut w: World, n: u32) -> (u64, u32) {
+fn World.node_text(mut w: World, n: u32) -> (u64, u32) {
     let x = w.nodes[n]
     if !(x.kind is .Elem | .Doc) { return (x.at, x.n) }
     let count: u64 = 0
@@ -29,12 +29,12 @@ pub fn World.node_text(mut w: World, n: u32) -> (u64, u32) {
     (at, s.len().to_u32())
 }
 
-pub fn World.node_str(mut w: World, n: u32) -> str {
+fn World.node_str(mut w: World, n: u32) -> str {
     let (at, len) = w.node_text(n)
     w.view(at, len).to_owned()
 }
 
-pub fn hex_of(b: [u8]) -> str {
+fn hex_of(b: [u8]) -> str {
     let out: str = ""
     let d: [u8] = "0123456789ABCDEF"
     for c in b {
@@ -46,7 +46,7 @@ pub fn hex_of(b: [u8]) -> str {
 
 const B64: str = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
 
-pub fn base64_of(b: [u8]) -> str {
+fn base64_of(b: [u8]) -> str {
     let out: str = ""
     let d: [u8] = B64
     let i: u64 = 0
@@ -64,7 +64,7 @@ pub fn base64_of(b: [u8]) -> str {
 }
 
 /// An atomic value or node as text.
-pub fn World.text_of(mut w: World, x: Item) -> str {
+fn World.text_of(mut w: World, x: Item) -> str {
     match x {
         .Node(n) => w.node_str(n),
         .Ns { uri, .. } => w.symv(uri).to_owned(),
@@ -72,7 +72,7 @@ pub fn World.text_of(mut w: World, x: Item) -> str {
     }
 }
 
-pub fn World.atom_str(w: World, x: Item) -> str {
+fn World.atom_str(w: World, x: Item) -> str {
     match x {
         .Str { at, n, .. } => w.view(at, n).to_owned(),
         .Bool(b) => if b { "true" } else { "false" },
@@ -87,14 +87,14 @@ pub fn World.atom_str(w: World, x: Item) -> str {
 // ---- Atomization ----------------------------------------------------------------------------------------------------
 
 /// The typed value of a node.
-pub fn World.node_atom(mut w: World, n: u32) -> Item {
+fn World.node_atom(mut w: World, n: u32) -> Item {
     let k = w.nodes[n].kind
     let (at, len) = w.node_text(n)
     .Str { t: if k is .Comment | .Pi | .Ns { .Str } else { .Untyped }, n: len, at }
 }
 
 /// Pushes the atomic values of `x`.
-pub fn World.push_atoms(mut w: World, x: Item) fails { Err } {
+fn World.push_atoms(mut w: World, x: Item) fails { Err } {
     match x {
         .Node(n) => { let a = w.node_atom(n); w.st.push(a) },
         .Ns { uri, .. } => { let s: str = w.symv(uri).to_owned(); let a = w.str(s); w.st.push(a) },
@@ -131,7 +131,7 @@ fn World.atoms_in_place(mut w: World, from: u64, to: u64) -> bool {
 }
 
 /// Replaces what is on the stack from `from` up by its atomic values.
-pub fn World.atomize(mut w: World, from: u64) fails { Err } {
+fn World.atomize(mut w: World, from: u64) fails { Err } {
     let end = w.st.len()
     if w.atoms_in_place(from, end) { return }
     for i in from..end {
@@ -142,7 +142,7 @@ pub fn World.atomize(mut w: World, from: u64) fails { Err } {
 }
 
 /// Takes away what is on the stack between `from` and `to`; what is above moves down.
-pub fn World.drop_under(mut w: World, from: u64, to: u64) {
+fn World.drop_under(mut w: World, from: u64, to: u64) {
     if from == to { return }
     let n = w.st.len()
     let d = to - from
@@ -160,7 +160,7 @@ priv fn cannot(w: World, x: Item, to: T) -> Err {
 }
 
 /// A string for a message: quoted, and not too long.
-pub fn show_short(s: str) -> str {
+fn show_short(s: str) -> str {
     if s.len() <= 60 { return "\"$s\"" }
     let k = s.floor_char_boundary(57)
     "\"${s[..k]}...\""
@@ -183,7 +183,7 @@ priv fn int_range(t: T) -> (i64, i64) {
 }
 
 /// Gives an integer the type `t` if it is in range.
-pub fn World.int_as(w: World, x: Item, t: T) -> Option<Item> {
+fn World.int_as(w: World, x: Item, t: T) -> Option<Item> {
     match x {
         .Int { v, .. } => {
             let r = int_range(t)
@@ -226,7 +226,7 @@ priv fn is_language(s: str) -> bool {
 }
 
 /// Reads a double as XML Schema writes them.
-pub fn parse_dbl(s: str) -> Option<f64> {
+fn parse_dbl(s: str) -> Option<f64> {
     match s {
         "INF" | "+INF" => { return .Some(std.f64.INFINITY) },
         "-INF" => { return .Some(std.f64.NEG_INFINITY) },
@@ -263,7 +263,7 @@ priv fn is_dbl(s: str) -> bool {
     i == b.len()
 }
 
-pub fn World.mk_bin(mut w: World, t: T, b: [u8]) -> Item {
+fn World.mk_bin(mut w: World, t: T, b: [u8]) -> Item {
     let at = w.bin.len()
     for c in b { w.bin.push(c) }
     .Bin { t, n: b.len().to_u32(), at }
@@ -405,7 +405,7 @@ priv fn World.read(mut w: World, raw: str, to: T) -> Result<Item, str> {
 }
 
 /// `prefix:local` to a QName, with the namespaces of a static context.
-pub fn World.read_qname(mut w: World, s: str, nsm: u32, use_default: bool) -> Item fails { Err } {
+fn World.read_qname(mut w: World, s: str, nsm: u32, use_default: bool) -> Item fails { Err } {
     let s: str = trim_ws(s).to_owned()
     if !is_qname(s) { fail err("FORG0001", "${show_short(s)} is not a QName") }
     let (p, l) = split_qname(s)
@@ -421,7 +421,7 @@ pub fn World.read_qname(mut w: World, s: str, nsm: u32, use_default: bool) -> It
 }
 
 /// `cast as`. `nsm` resolves prefixes when text becomes a QName.
-pub fn World.cast(mut w: World, x: Item, to: T, nsm: u32) -> Item fails { Err } {
+fn World.cast(mut w: World, x: Item, to: T, nsm: u32) -> Item fails { Err } {
     let from = type_of(x)
     if from == to { return x }
     let sf = from.prim()
@@ -527,7 +527,7 @@ pub fn World.cast(mut w: World, x: Item, to: T, nsm: u32) -> Item fails { Err } 
 }
 
 /// Makes an untyped value a string, and leaves others alone.
-pub fn World.typed(w: World, x: Item) -> Item {
+fn World.typed(w: World, x: Item) -> Item {
     let _ = w
     if x is .Str { t, n, at } && t is .Untyped { .Str { t: .Str, n, at } } else { x }
 }
@@ -535,10 +535,10 @@ pub fn World.typed(w: World, x: Item) -> Item {
 // ---- Comparing ------------------------------------------------------------------------------------------------------
 
 /// `eq` for values of comparable types; false for others. Strings compare by codepoint.
-pub fn World.atom_eq(w: World, a: Item, b: Item) -> bool { (try w.atom_cmp(a, b, 0, true)).ok() is .Some(.Some(.Equal)) }
+fn World.atom_eq(w: World, a: Item, b: Item) -> bool { (try w.atom_cmp(a, b, 0, true)).ok() is .Some(.Some(.Equal)) }
 
 /// Compares two atomic values. `.None` is NaN. `eq_only` allows types that have no order.
-pub fn World.atom_cmp(w: World, a: Item, b: Item, coll: u32, eq_only: bool) -> Option<Ordering> fails { Err } {
+fn World.atom_cmp(w: World, a: Item, b: Item, coll: u32, eq_only: bool) -> Option<Ordering> fails { Err } {
     if !(num_kind(a) is .Not) && !(num_kind(b) is .Not) { return w.num_cmp(a, b) }
     if a is .Str { at: p, n: i, .. } && b is .Str { at: q, n: j, .. } {
         if coll == 0 { return .Some(cmp_bytes(w.view(p, i), w.view(q, j))) }
@@ -567,7 +567,7 @@ pub fn World.atom_cmp(w: World, a: Item, b: Item, coll: u32, eq_only: bool) -> O
 }
 
 /// Codepoint order: the order of UTF-8 bytes.
-pub fn cmp_bytes(a: str, b: str) -> Ordering {
+fn cmp_bytes(a: str, b: str) -> Ordering {
     let x: [u8] = a
     let y: [u8] = b
     let n = std.num.min(x.len(), y.len())

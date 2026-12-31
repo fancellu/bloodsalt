@@ -3,225 +3,227 @@ namespace salt
 // What a compiled stylesheet consists of.
 
 @derive(Copy, Eq)
-pub enum Vis { Private, Public, Final, Abstract, Hidden }
+enum Vis { Private, Public, Final, Abstract, Hidden }
 
 @derive(Copy, Eq, Hash)
-pub enum CompKind { Template, Function, Variable, AttSet, Mode }
+enum CompKind { Template, Function, Variable, AttSet, Mode }
 
 /// A component as others refer to it: its kind, name and (for functions) arity.
 @derive(Copy, Eq, Hash)
-pub struct CKey { pub kind: CompKind, pub name: u32, pub n: u32 = 0 }
+struct CKey { kind: CompKind, name: u32, n: u32 = 0 }
 
 @derive(Copy)
-pub struct Component {
-    pub key: CKey
+struct Component {
+    key: CKey
     /// Where it is: an index into `tpls`, `fns`, `globals`, `attsets` or `modes`.
-    pub at: u32
-    pub vis: Vis = .Private
+    at: u32
+    vis: Vis = .Private
     /// The package that declared it.
-    pub home: u32 = 0
+    home: u32 = 0
     /// Import precedence, to see which of two counts.
-    pub prec: u32 = 0
+    prec: u32 = 0
     /// It came from a used package.
-    pub used: bool = false
+    used: bool = false
     /// A mode that is only mentioned, not declared.
-    pub implicit: bool = false
-    pub node: u32 = NONE
+    implicit: bool = false
+    node: u32 = NONE
 }
 
 /// One package, with everything that belongs to it alone.
-pub struct Pkg {
-    pub name: str = ""
-    pub version: str = ""
-    pub comps: Map<CKey, Component> = Map.new()
+struct Pkg {
+    name: str = ""
+    version: str = ""
+    comps: Map<CKey, Component> = Map.new()
     /// The functions, templates and so on that `xsl:original` means, by what overrides them.
-    pub origs: Map<CKey, u32> = Map.new()
+    origs: Map<CKey, u32> = Map.new()
     /// Components as they were before anyone overrode them.
-    pub own: Map<CKey, u32> = Map.new()
-    pub fn_ix: Map<FnKey, u32> = Map.new()
+    own: Map<CKey, u32> = Map.new()
+    fn_ix: Map<FnKey, u32> = Map.new()
     /// Global variables by name.
-    pub vars: Map<u32, u32> = Map.new()
+    vars: Map<u32, u32> = Map.new()
     /// How many times one was declared.
-    pub declared: u64 = 0
-    pub keys: Map<u32, u32> = Map.new()
-    pub accs: Map<u32, u32> = Map.new()
+    declared: u64 = 0
+    keys: Map<u32, u32> = Map.new()
+    accs: Map<u32, u32> = Map.new()
     /// The unnamed mode is [[NONE]].
-    pub modes: Map<u32, u32> = Map.new()
-    pub outputs: Map<u32, OutProps> = Map.new()
-    pub strips: Vec<StripRule> = []
-    pub charmaps: Map<u32, Vec<(u32, str)>> = Map.new()
-    pub default_mode: u32 = NONE
-    pub declared_modes: bool = false
+    modes: Map<u32, u32> = Map.new()
+    outputs: Map<u32, OutProps> = Map.new()
+    strips: Vec<StripRule> = []
+    charmaps: Map<u32, Vec<(u32, str)>> = Map.new()
+    default_mode: u32 = NONE
+    declared_modes: bool = false
     /// `xsl:global-context-item`.
-    pub gci_type: u32 = NONE
-    pub gci_use: str = ""
-    pub v1: bool = false
+    gci_type: u32 = NONE
+    gci_use: str = ""
+    v1: bool = false
     /// It is an xsl:package, so what is private cannot be started from outside.
-    pub is_pkg: bool = false
+    is_pkg: bool = false
 }
 
 @derive(Copy)
-pub struct StripRule { pub names: NameTest, pub strip: bool, pub prec: u32, pub prio: i64, pub pos: u32 }
+struct StripRule { names: NameTest, strip: bool, prec: u32, prio: i64, pos: u32 }
 
 @derive(Copy)
-pub struct TParam {
-    pub name: u32
-    pub slot: u32
-    pub ty: u32
-    pub tunnel: bool = false
-    pub required: bool = false
-    pub e: u32 = NONE
+struct TParam {
+    name: u32
+    slot: u32
+    ty: u32
+    tunnel: bool = false
+    required: bool = false
+    e: u32 = NONE
 }
 
-pub struct Template {
-    pub name: u32 = NONE
-    pub body: u32 = NONE
-    pub slots: u32 = 0
-    pub params: Vec<TParam> = []
-    pub ret: u32 = NONE
+struct Template {
+    name: u32 = NONE
+    body: u32 = NONE
+    slots: u32 = 0
+    params: Vec<TParam> = []
+    ret: u32 = NONE
     /// `xsl:context-item`: a type, and whether the item is required, optional or absent.
-    pub cx_type: u32 = NONE
-    pub cx_use: str = ""
-    pub pkg: u32 = 0
-    pub abst: bool = false
+    cx_type: u32 = NONE
+    cx_use: str = ""
+    pkg: u32 = 0
+    abst: bool = false
 }
 
-pub struct Rule {
-    pub pat: u32
-    pub tpl: u32
-    pub prec: u32
+struct Rule {
+    pat: u32
+    tpl: u32
+    prec: u32
     /// The lowest precedence among what its module imports.
-    pub lo: u32
-    pub prio: f64
-    pub pos: u32
+    lo: u32
+    prio: f64
+    pos: u32
 }
 
 @derive(Copy, Eq)
-pub enum NoMatch { DeepCopy, ShallowCopy, DeepSkip, ShallowSkip, TextOnly, Fail }
+enum NoMatch { DeepCopy, ShallowCopy, DeepSkip, ShallowSkip, TextOnly, Fail }
 
-pub struct Mode {
-    pub name: u32 = NONE
-    pub no_match: NoMatch = .TextOnly
-    pub multi_fail: bool = false
-    pub typed: str = ""
-    pub rules: Vec<Rule> = []
+struct Mode {
+    name: u32 = NONE
+    no_match: NoMatch = .TextOnly
+    multi_fail: bool = false
+    typed: str = ""
+    rules: Vec<Rule> = []
     /// Rules for elements by name, and those for anything else: positions in `rules`, best first.
-    pub by_name: Map<u32, Vec<u32>> = Map.new()
-    pub others: Vec<u32> = []
-    pub ready: bool = false
-    pub pkg: u32 = 0
-    pub accs: Vec<u32> = []
-    pub accs_all: bool = false
-    pub warn_none: bool = false
-    pub warn_multi: bool = false
+    by_name: Map<u32, Vec<u32>> = Map.new()
+    others: Vec<u32> = []
+    ready: bool = false
+    pkg: u32 = 0
+    accs: Vec<u32> = []
+    accs_all: bool = false
+    warn_none: bool = false
+    warn_multi: bool = false
 }
 
-pub struct Key {
-    pub name: u32
+struct Key {
+    name: u32
     /// Patterns, what they use, and the slots that takes.
-    pub defs: Vec<(u32, u32, u32)> = []
-    pub coll: u32 = 0
-    pub composite: bool = false
-    pub v1: bool = false
-    pub busy: bool = false
+    defs: Vec<(u32, u32, u32)> = []
+    coll: u32 = 0
+    composite: bool = false
+    v1: bool = false
+    busy: bool = false
 }
 
-pub struct AccRule { pub pat: u32, pub e: u32, pub end: bool, pub slots: u32 }
+struct AccRule { pat: u32, e: u32, end: bool, slots: u32 }
 
-pub struct Accumulator {
-    pub name: u32
-    pub init: u32 = NONE
-    pub slots: u32 = 0
-    pub ty: u32 = NONE
-    pub rules: Vec<AccRule> = []
-    pub busy: bool = false
-    pub prec: u32 = 0
+struct Accumulator {
+    name: u32
+    init: u32 = NONE
+    slots: u32 = 0
+    ty: u32 = NONE
+    rules: Vec<AccRule> = []
+    busy: bool = false
+    prec: u32 = 0
 }
 
-pub struct AttSet {
-    pub name: u32
+struct AttSet {
+    name: u32
     /// Instructions that write attributes, and sets that go first.
-    pub parts: Vec<u32> = []
-    pub slots: u32 = 0
-    pub busy: bool = false
-    pub abst: bool = false
+    parts: Vec<u32> = []
+    slots: u32 = 0
+    busy: bool = false
+    abst: bool = false
 }
 
 /// An `xsl:with-param`.
 @derive(Copy)
-pub struct WithParam { pub name: u32, pub e: u32, pub tunnel: bool }
+struct WithParam { name: u32, e: u32, tunnel: bool }
 
 /// An `xsl:sort`: expressions, or [[NONE]].
 @derive(Copy)
-pub struct SortKey {
-    pub e: u32
-    pub order: u32 = NONE
-    pub lang: u32 = NONE
-    pub coll: u32 = NONE
-    pub case_order: u32 = NONE
-    pub dtype: u32 = NONE
-    pub stable: u32 = NONE
-    pub sc: u32 = 0
+struct SortKey {
+    e: u32
+    order: u32 = NONE
+    lang: u32 = NONE
+    coll: u32 = NONE
+    case_order: u32 = NONE
+    dtype: u32 = NONE
+    stable: u32 = NONE
+    sc: u32 = 0
 }
 
 /// What an element constructor knows before it runs.
 @derive(Copy)
-pub struct ElemSpec {
-    pub name: u32 = NONE
-    pub pfx: u32 = 0
-    pub nsm: u32 = 0
+struct ElemSpec {
+    name: u32 = NONE
+    pfx: u32 = 0
+    nsm: u32 = 0
     /// Attribute sets: a range of `kids`.
-    pub sets: u32 = 0
-    pub nsets: u32 = 0
-    pub base: u32 = 0
+    sets: u32 = 0
+    nsets: u32 = 0
+    base: u32 = 0
     /// What an unprefixed name means in `xsl:element`.
-    pub elem_ns: u32 = 0
-    pub inherit: bool = true
-    pub copy_ns: bool = true
+    elem_ns: u32 = 0
+    inherit: bool = true
+    copy_ns: bool = true
     /// The namespace of its prefix is declared, and not only there because of its name.
-    pub said: bool = false
-    pub v1: bool = false
+    said: bool = false
+    v1: bool = false
 }
 
 /// A passed parameter.
 @derive(Copy)
-pub struct Passed { pub name: u32, pub val: Val, pub tunnel: bool }
+struct Passed { name: u32, val: Val, tunnel: bool }
 
 /// A document written by `xsl:result-document`.
-pub struct ResultDoc {
-    pub uri: str
-    pub props: OutProps
-    pub val: Val
-    pub done: bool = false
+struct ResultDoc {
+    uri: str
+    props: OutProps
+    val: Val
+    done: bool = false
 }
 
 /// Everything about the stylesheet that is running. `fn:transform` puts another one in its place for a while.
-pub struct Prog {
-    pub pkgs: Vec<Pkg> = [Pkg {}]
-    pub tpls: Vec<Template> = []
-    pub modes: Vec<Mode> = []
-    pub keys: Vec<Key> = []
-    pub accs: Vec<Accumulator> = []
-    pub attsets: Vec<AttSet> = []
-    pub messages: Vec<Val> = []
-    pub warnings: Vec<str> = []
-    pub results: Vec<ResultDoc> = []
+struct Prog {
+    pkgs: Vec<Pkg> = [Pkg {}]
+    tpls: Vec<Template> = []
+    modes: Vec<Mode> = []
+    keys: Vec<Key> = []
+    accs: Vec<Accumulator> = []
+    attsets: Vec<AttSet> = []
+    messages: Vec<Val> = []
+    warnings: Vec<str> = []
+    results: Vec<ResultDoc> = []
     /// Every URI that xsl:result-document has started to write to.
-    pub claimed: Set<str> = Set.new()
+    claimed: Set<str> = Set.new()
     /// Global variables and results are those of one run, so there is no second.
-    pub ran: bool = false
-    pub base_out: str = ""
+    ran: bool = false
+    base_out: str = ""
     /// Key tables by document and key: maps from key to nodes.
-    pub key_ix: Map<(u32, u32), u32> = Map.new()
+    key_ix: Map<(u32, u32), u32> = Map.new()
     /// Accumulator values by document and accumulator.
-    pub acc_ix: Map<(u32, u32), Vec<(Val, Val)>> = Map.new()
-    pub strip_all: bool = false
+    acc_ix: Map<(u32, u32), Vec<(Val, Val)>> = Map.new()
+    strip_all: bool = false
     /// The accumulators that a document may be asked for, when that is limited.
-    pub doc_accs: Map<u32, Vec<u32>> = Map.new()
+    doc_accs: Map<u32, Vec<u32>> = Map.new()
     /// Copies that keep the accumulator values of what was copied, by root: where a run starts, where it came from, and
     /// how long it is.
-    pub acc_from: Map<u32, Vec<(u32, u32, u32)>> = Map.new()
-    pub main: u32 = 0
+    acc_from: Map<u32, Vec<(u32, u32, u32)>> = Map.new()
+    main: u32 = 0
     /// How xsl:result-document wants the principal result written.
-    pub main_props: Option<OutProps> = .None
+    main_props: Option<OutProps> = .None
+    /// Settings for the principal result that come before all others.
+    settings: Vec<(str, str)> = []
 }

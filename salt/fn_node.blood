@@ -3,7 +3,7 @@ namespace salt
 // Functions on nodes and names.
 
 /// The base URI of a node, with `xml:base` attributes on the way up; empty when there is none.
-pub fn World.base_uri(mut w: World, n: u32) -> str {
+fn World.base_uri(mut w: World, n: u32) -> str {
     let xml = w.name_in(NS_XML, "base")
     let rel: Vec<str> = []
     let i = n
@@ -28,7 +28,7 @@ pub fn World.base_uri(mut w: World, n: u32) -> str {
     out
 }
 
-pub fn World.node_id(w: World, x: Item) -> str {
+fn World.node_id(w: World, x: Item) -> str {
     match x {
         .Node(n) => { let r = w.root_of(n); "d${r}e${n - r}" },
         .Ns { el, pfx, .. } => if el == NONE { "n$pfx" } else { let r = w.root_of(el); "d${r}e${el - r}n$pfx" },
@@ -37,7 +37,7 @@ pub fn World.node_id(w: World, x: Item) -> str {
 }
 
 /// The name of a node: an index into `names`, and its prefix.
-pub fn World.name_and_prefix(mut w: World, x: Item) -> Option<(u32, u32)> {
+fn World.name_and_prefix(mut w: World, x: Item) -> Option<(u32, u32)> {
     match x {
         .Node(n) => {
             let y = w.nodes[n]
@@ -66,7 +66,7 @@ fn World.ids(mut w: World, root: u32) -> u32 {
 }
 
 /// The root for `fn:id` and the like: argument `i`, or the context node. It must be a document.
-pub fn World.doc_for(mut w: World, a: Args, i: u64, code: str) -> u32 fails { Err } {
+fn World.doc_for(mut w: World, a: Args, i: u64, code: str) -> u32 fails { Err } {
     let x: Item = match w.arg(a, i) {
         .Some(y) => y,
         .None => {

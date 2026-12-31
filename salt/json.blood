@@ -281,7 +281,7 @@ fn json_start(s: str, move opts: JsonOpts) -> Json {
     Json { b: std.bytes.of_str(text), opts }
 }
 
-pub fn World.parse_json(mut w: World, s: str, move opts: JsonOpts) needs { Outside } fails { Err } {
+fn World.parse_json(mut w: World, s: str, move opts: JsonOpts) needs { Outside } fails { Err } {
     let j = json_start(s, move opts)
     w.json_value(mut j)?
     j.ws()
@@ -404,7 +404,7 @@ fn World.json_elem(mut w: World, mut j: Json, n: JNames, key: Option<(str, bool)
     j.depth -= 1
 }
 
-pub fn World.json_to_xml(mut w: World, s: str, move opts: JsonOpts, base: str) -> u32 needs { Outside } fails { Err } {
+fn World.json_to_xml(mut w: World, s: str, move opts: JsonOpts, base: str) -> u32 needs { Outside } fails { Err } {
     let j = json_start(s, move opts)
     let n = w.jnames()
     let h = w.bs.len()
@@ -422,7 +422,7 @@ pub fn World.json_to_xml(mut w: World, s: str, move opts: JsonOpts, base: str) -
 fn xj_err(msg: str) -> Err { err("FOJS0006", "this is not JSON as XML: $msg") }
 
 /// A string with the escapes that JSON needs. `escaped` says it has some already, and `low` that codes have small letters.
-pub fn json_escape(s: str, escaped: bool, low: bool) -> str fails { Err } {
+fn json_escape(s: str, escaped: bool, low: bool) -> str fails { Err } {
     let out = std.bytes.Bytes.new()
     let b: [u8] = s
     let i: u64 = 0
@@ -590,7 +590,7 @@ fn json_newline(mut out: std.bytes.Bytes, depth: u64) {
     for _ in 0..depth { out.push_str("  ") }
 }
 
-pub fn World.xml_to_json(mut w: World, n: u32, indent: bool) -> str fails { Err } {
+fn World.xml_to_json(mut w: World, n: u32, indent: bool) -> str fails { Err } {
     let j = w.jnames()
     let out = std.bytes.Bytes.new()
     let n = n
