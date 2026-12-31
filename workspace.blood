@@ -1,6 +1,6 @@
 Workspace {
     members: ["salt", "files", "cli", "suite", "tools/torture", "examples", "examples/cellar"]
-    toolchain: "0.0.28"
+    toolchain: "0.0.29"
     // Only for examples/cellar, which has a web server and a database.
     grants: [
         Grant { via: ["http", "schedule"], source: .Blood, caps: [.Clock] }

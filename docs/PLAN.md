@@ -1,6 +1,6 @@
 # Bloodsalt: plan
 
-An XSLT 3.0 and XPath 3.1 processor in Blood 0.0.28, modelled on Saxon-HE 13.1.
+An XSLT 3.0 and XPath 3.1 processor in Blood 0.0.29, modelled on Saxon-HE 13.1.
 
 ## What "done" means
 

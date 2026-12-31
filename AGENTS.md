@@ -1,6 +1,6 @@
 # Working on Bloodsalt
 
-An XSLT 3.0 and XPath 3.1 processor in Blood 0.0.28. [README.md](README.md) says what it does, [docs/PLAN.md](docs/PLAN.md)
+An XSLT 3.0 and XPath 3.1 processor in Blood 0.0.29. [README.md](README.md) says what it does, [docs/PLAN.md](docs/PLAN.md)
 how it is built and why. This file is about working on it, and what we learned the hard way.
 
 ## The loop
