@@ -89,8 +89,13 @@ pub fn World.to_number(mut w: World, v: Val) -> f64 fails { Err } {
     w.number_fn(x)?
 }
 
-/// The first item, when it is an integer that an `i64` can hold.
-pub fn World.to_integer(w: World, v: Val) -> Option<i64> { if w.first(v) is .Some(.Int { v: n, .. }) { .Some(n) } else { .None } }
+/// The first item as an integer, when it is one that an `i64` can hold.
+pub fn World.to_integer(mut w: World, v: Val) -> Option<i64> {
+    let x = w.first(v) ?? { return .None }
+    if x is .Int { v: n, .. } { return .Some(n) }
+    // The text of a node, or a number without a fraction.
+    (try std.num.parse_i64(trim_ws(w.string_fn(x) ?? { return .None }))).ok()
+}
 
 // ---- The parts ------------------------------------------------------------------------------------------------------
 
@@ -99,7 +104,7 @@ pub fn World.load_doc(mut w: World, uri: SourceUri) -> Val needs { Outside } fai
 
 /// Reads a source document from a text, as `load_doc` does from a URI: with the stylesheet's `xsl:strip-space`, so compile
 /// that first. `uri` is what relative references in it start from.
-pub fn World.parse_doc(mut w: World, text: str, uri: SourceUri = SourceUri.NOWHERE) -> Val needs { Outside } fails { Err } {
+pub fn World.parse_doc(mut w: World, text: str, uri: SourceUri = SourceUri.NONE) -> Val needs { Outside } fails { Err } {
     let d = w.parse_xml(line_ends(text), XmlOpts { base: uri.text(), doc_uri: uri.text(), external: w.external })?
     if w.xinclude { d = w.xincluded(d, if uri.text.is_empty() { [] } else { [uri.text()] })? }
     w.keep_one(.Node(w.strip_doc(d)))
@@ -115,7 +120,7 @@ fn World.parse_sheet(mut w: World, text: str, uri: str) -> u32 needs { Outside }
 
 /// What an XPath expression can see: the usual prefixes (`fn`, `xs`, `math`, `map`, `array`, `err`), and `base` for relative
 /// URIs. Prefixes of your own go in with [[World.bind]].
-pub fn World.xpath_context(mut w: World, base: SourceUri = SourceUri.NOWHERE) -> Comp {
+pub fn World.xpath_context(mut w: World, base: SourceUri = SourceUri.NONE) -> Comp {
     let c = Comp {}
     for p in [("fn", NS_FN), ("xs", NS_XS), ("math", NS_MATH), ("map", NS_MAP), ("array", NS_ARRAY), ("err", NS_ERR)] { w.bind(mut c, p.0, p.1) }
     c.sc.base = w.sym(base.text)
@@ -192,7 +197,7 @@ pub fn World.set_now(mut w: World, ns: i64) {
 
 /// What is wrong with a stylesheet, a line for each mistake, or nothing at all. For tests: `assert salt.mistakes(SHEET) == ""`.
 /// `uri` is what `xsl:import` starts from. See [[Xslt]] for having the compiler do it.
-pub fn mistakes(text: str, uri: SourceUri = SourceUri.NOWHERE) -> str needs { Outside } {
+pub fn mistakes(text: str, uri: SourceUri = SourceUri.NONE) -> str needs { Outside } {
     let w = World.new()
     let r = try { w.compile_text(text, uri)? }
     let .Err(first) = r else { return "" }

@@ -1,7 +1,7 @@
 /// What goes wrong while a stylesheet runs, and what it says with `xsl:message`. For mistakes in the stylesheet itself see `mistakes`.
 namespace examples.errors
 
-/// Where the texts below would be. Errors name it, so with files it is that of the file.
+/// Where the texts below would be, if they were files. It is optional: errors name it, and `xsl:import` starts from it.
 const HERE: salt.SourceUri = salt.SourceUri.of("app:/my.xsl")
 
 @derive(salt.Xml)

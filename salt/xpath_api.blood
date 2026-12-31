@@ -24,7 +24,7 @@ pub fn XPath.load(uri: SourceUri, how: Setup = Setup {}) -> XPath needs { Outsid
 }
 
 /// With the document in a text. `uri` is what relative references in it start from.
-pub fn XPath.parse(text: str, uri: SourceUri = SourceUri.NOWHERE, how: Setup = Setup {}) -> XPath needs { Outside } fails { Err } {
+pub fn XPath.parse(text: str, uri: SourceUri = SourceUri.NONE, how: Setup = Setup {}) -> XPath needs { Outside } fails { Err } {
     let x = XPath.none(how)?
     x.doc = x.w.parse_doc(text, uri)?
     x
@@ -83,7 +83,7 @@ pub fn XPath.text(mut x: XPath, text: str, on: Val = Val {}) -> str needs { Outs
 /// The first item as a number, and NaN when it is none.
 pub fn XPath.number(mut x: XPath, text: str, on: Val = Val {}) -> f64 needs { Outside } fails { Err } { x.w.to_number(x.value(text, on)?)? }
 
-/// The first item, when it is an integer that an `i64` can hold: `integer("xs:integer(year)", book)`.
+/// The first item as an integer, when it is one that an `i64` can hold.
 pub fn XPath.integer(mut x: XPath, text: str, on: Val = Val {}) -> Option<i64> needs { Outside } fails { Err } { x.w.to_integer(x.value(text, on)?) }
 
 /// Is it true? By the rules of `boolean()`: something that is found is.

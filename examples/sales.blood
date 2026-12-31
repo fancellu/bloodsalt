@@ -11,6 +11,7 @@ struct Report { copies: i64, books: Vec<Book> }
 struct Book { title: str, copies: i64, revenue: f64 }
 
 fn read_report(json: str) -> Report fails { salt.Err } {
+    // The first text is an error code of XSLT, and this has none.
     std.json.decode<Report>(json) catch { _ => { fail salt.err("", "this is no report") } }
 }
 

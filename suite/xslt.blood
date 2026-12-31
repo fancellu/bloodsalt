@@ -89,7 +89,7 @@ pub struct Made { pub o: Outcome, pub doc: u32 = salt.NONE }
 /// Compiles and runs what a test describes.
 fn perform(cat: salt.World, t: u32, env: u32, dir: str, set_uri: salt.SourceUri, mut w: salt.World) -> Outcome needs { salt.Outside } fails { salt.Err } {
     // The stylesheet, and packages that it can use.
-    let main = salt.SourceUri.NOWHERE
+    let main = salt.SourceUri.NONE
     let sheets = elems(cat, t, "stylesheet")
     sheets.append_move(elems(cat, t, "package"))
     if env != salt.NONE {

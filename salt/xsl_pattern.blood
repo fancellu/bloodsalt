@@ -43,6 +43,9 @@ pub fn World.compile_pattern(mut w: World, mut c: Comp, text: str, own: bool) ->
     let old_s = std.mem.replace(mut c.s, text.clone())
     let old_i = c.i
     let old_cur = c.cur_slot
+    // Chains are counted for each pattern. All of a stylesheet together may have thousands of `a|b`.
+    let old_links = c.links
+    c.links = 0
     c.i = 0
     c.cur_slot = NONE
     let ops = w.ops.len()
@@ -60,6 +63,7 @@ pub fn World.compile_pattern(mut w: World, mut c: Comp, text: str, own: bool) ->
     let slots: u32 = 0
     if own { slots = c.pop_frame().slots }
     c.s = old_s
+    c.links = old_links
     c.i = old_i
     c.cur_slot = old_cur
     let fixed = true

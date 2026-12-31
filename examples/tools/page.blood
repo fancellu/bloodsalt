@@ -35,7 +35,7 @@ fn part(path: str, start: str) -> str needs { std.sys.Fs } fails { salt.Err } {
         // A text over several lines ends with its quotes, whatever is in it.
         if lines[from].ends_with("\"\"\"") {
             if to > from && line.starts_with("\"\"\"") { break }
-        } else if margin(lines[to]) == m && (line.starts_with("}") || line.starts_with("</") || line.contains("</") && to == from || line.ends_with(" }") && to == from) { break }
+        } else if margin(lines[to]) == m && (line.starts_with("}") || line.starts_with("</") || (line.contains("</") || line.ends_with("/>")) && to == from || line.ends_with(" }") && to == from) { break }
         to += 1
     }
     while from > 0 && margin(lines[from - 1]) == m && (lines[from - 1].trim().starts_with("//") || lines[from - 1].trim().starts_with("@") || lines[from - 1].trim().starts_with("<!--") && lines[from - 1].contains("-->")) { from -= 1 }

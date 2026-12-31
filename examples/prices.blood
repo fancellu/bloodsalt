@@ -25,6 +25,7 @@ pub fn main() -> u8 fails { std.sys.IoError } { provide { std.sys.Host } { examp
 test "each thread can have a copy" {
     provide { std.sys.Host, std.sys.Threads.Live, examples.Folder("examples") } {
         let rules = salt.Stylesheet.load(SHEET)?
+        // The engine expects 8 MB, and tests are not optimized, so they take more.
         let options = std.sys.Thread.Options { stack_bytes: .Some(16 * 1024 * 1024) }
         match std.sys.Thread.spawn(rules.clone(), options, { move r => in_thread(r, 2) }) {
             .Ok(other) => {

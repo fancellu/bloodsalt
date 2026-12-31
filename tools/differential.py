@@ -39,7 +39,7 @@ def cases():
             yield f"{name} alone", [f"-xsl:{sheet}", "-it"]
     ours = HERE / "examples"
     for name, options in [("books", ["-s:data/books.xml", "title=Old & red", "?genres='horror', 'science'"]), ("sales", ["-it"]), ("orders", ["-it"]),
-                          ("site", ["-s:data/books.xml"]), ("swap", ["-s:data/swap.xml"]), ("swap", ["-s:data/swap.xml", "-im:csv"])]:
+                          ("site", ["-s:data/books.xml"]), ("swap", ["-s:data/swap.xml"]), ("swap", ["-s:data/swap.xml", "-im:csv"]), ("../docbook/html/docbook", ["-s:data/article.xml", "section.autolabel=1"])]:
         yield f"examples/{name}.xsl {options[-1]}", [f"-xsl:{ours / 'sheets' / name}.xsl"] + [o.replace("-s:", f"-s:{ours}/") for o in options]
     if DOCBOOK.exists():
         yield "docbook/fo", [f"-xsl:{DOCBOOK / 'docbook-xsl-1.79.1/fo/docbook.xsl'}", f"-s:{DOCBOOK / 'prague2016mhk.xml'}"]
@@ -59,7 +59,7 @@ def tidy(text):
     """Takes out what may differ: generated IDs, times, the product's version, and the order of namespace declarations."""
     text = re.sub(r"\bd\d+e\d+\b", "dNeN", text)
     text = re.sub(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?", "TIME", text)
-    for name in ("SAXON HE 13.1", "HE 13.1", "Bloodsalt 0.8.0", "0.8.0"):
+    for name in ("SAXON HE 13.1", "HE 13.1", "Bloodsalt 0.9.0", "0.9.0"):
         text = text.replace(name, "VERSION")
     text = text.replace("file:///", "file:/")
     return re.sub(r"( xmlns(:[\w.-]+)?=\"[^\"]*\")+", lambda m: "".join(sorted(re.findall(r" xmlns[^\"]*\"[^\"]*\"", m[0]))), text)

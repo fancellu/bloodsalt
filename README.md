@@ -51,7 +51,7 @@ Bloodsalt is scored on the tests that Saxon-HE passes:
 Error codes must match too. [docs/SUITE.md](docs/SUITE.md) says how strict the comparison is.
 
 The same transformations with both programs, on the samples of SaxonC and Saxon, our own examples, and a DocBook article, give the same
-output in all 108 cases where Saxon gives a result, apart from generated IDs, times, version names and the order of
+output in all 109 cases where Saxon gives a result, apart from generated IDs, times, version names and the order of
 namespace declarations. Where both fail, 14 of 107 errors have another code.
 
 ### Java against Blood
@@ -135,7 +135,7 @@ web is off until you allow it. [More about that](docs/CLI.md#stylesheets-are-pro
 | Folder | What | More |
 | --- | --- | --- |
 | [`salt/`](salt) | the engine, a library that you can use in your own programs | [SALT.md](docs/SALT.md) |
-| [`examples/`](examples) | small programs to copy: HTML, JSON, CSV, FpML, and the same in Java with Saxon | [EXAMPLES.md](docs/EXAMPLES.md) |
+| [`examples/`](examples) | small programs to copy: HTML, JSON, CSV, FpML, DocBook, and the same in Java with Saxon | [EXAMPLES.md](docs/EXAMPLES.md) |
 | [`files/`](files) | files, URIs and the web, for the two programs | [FILES.md](docs/FILES.md) |
 | [`cli/`](cli) | the command line program | [CLI.md](docs/CLI.md) |
 | [`suite/`](suite) | runs the W3C test suites | [SUITE.md](docs/SUITE.md) |
@@ -149,6 +149,8 @@ of the engine, and what we learned about Blood.
 [Mozilla Public License 2.0](LICENSE), the licence of Saxon-HE, from which behaviour and some algorithms were taken.
 Saxonica has nothing to do with this project. The W3C test suites are not included, only the names of the tests with
 Saxon's results. The time zones come from the IANA database, which is in the public domain.
+
+The DocBook stylesheets in [examples/docbook](examples/docbook) belong to their authors, under [a licence of their own](examples/docbook/COPYING), which is like that of MIT.
 
 The pictures follow the look of [blood-lang.org](https://blood-lang.org) and use its typefaces,
 [OpenMono](docs/style/fonts/OpenMono-OFL.txt) and [Anton](docs/style/fonts/Anton-OFL.txt), both under the SIL Open Font

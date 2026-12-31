@@ -169,7 +169,7 @@ fn places_of(cat: salt.World, env: u32, dir: str) -> Places {
     for c in elems(cat, env, "collection") {
         let name = attr(cat, c, "uri") ?? ""
         // Without a name it is the default one.
-        let uri = if name.is_empty() { salt.SourceUri.NOWHERE } else { files.source("$dir/x").join(name) }
+        let uri = if name.is_empty() { salt.SourceUri.NONE } else { files.source("$dir/x").join(name) }
         p.known.push(uri.clone())
         for s in elems(cat, c, "source") {
             let f = attr(cat, s, "file") ?? continue

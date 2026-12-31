@@ -1,2 +1,4 @@
 * text=auto eol=lf
 *.png binary
+# Copies of the DocBook stylesheets, as they are.
+examples/docbook/** -text linguist-vendored

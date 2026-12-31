@@ -12,16 +12,16 @@ changed. The program itself needs a few milliseconds. To have only that, build i
 
 ```powershell
 # Windows, PowerShell
-blood build examples.hello.main -o build\hello.exe
-build\hello.exe
-(Measure-Command { build\hello.exe }).TotalMilliseconds     # about 7
+blood build examples.hello.main -o build\examples\hello.exe
+build\examples\hello.exe
+(Measure-Command { build\examples\hello.exe }).TotalMilliseconds     # about 7
 ```
 
 ```sh
 # Linux and macOS
-blood build examples.hello.main -o build/hello
-build/hello
-time build/hello > /dev/null
+blood build examples.hello.main -o build/examples/hello
+build/examples/hello
+time build/examples/hello > /dev/null
 ```
 
 To build all of them, each as a program of its own and one that has them all:
@@ -46,7 +46,9 @@ build/examples/examples hello prices        # or `all`
 | call functions of a stylesheet, or run it many times | [prices](#prices-calling-functions-compiled-once) |
 | show people what is wrong | [errors](#errors-what-went-wrong) |
 | find mistakes in stylesheets before anybody runs them | [mistakes](#mistakes-found-before-it-runs) |
+| decide what a stylesheet may read and write | [folder](#folder-what-a-stylesheet-may-touch) |
 | do something real with FpML | [swap](#swap-fpml-514) |
+| use a big stylesheet that others wrote | [docbook](#docbook-14-mb-of-stylesheet) |
 | run very deep recursion | [deep](#deep-room-for-recursion) |
 
 What you see here is what is in the files, and what they print. A test compares them.
@@ -72,12 +74,16 @@ stylesheets and print the same.
 
 ## The words
 
-* **`Stylesheet`** is where to begin: `salt.Stylesheet.load(SHEET)?` reads and compiles one, `parse(text)` does it with a text. It is for as many runs as you like: `param`
-  sets a parameter, `transform` gives the result, `transform_to` writes it, and `call_function` calls a function in it.
-* **`XPath`** is a document and questions about it, without a stylesheet: `salt.XPath.load(BOOKS)?`, and then `text`, `number`, `each` and so on, by the type of the answer.
+* **`Stylesheet`** is where to begin: `salt.Stylesheet.load(SHEET)?` reads and compiles one, `parse(text)?` does it with a text. Use it as often as you like: `transform` gives the
+  result, `transform_to` writes it, `call_function` calls a function in it. `param` gives a copy with a parameter set, and leaves the first as it is.
+* **`XPath`** is a document and questions about it, without a stylesheet: `salt.XPath.load(BOOKS)?`, and then `text`, `number`, `integer`, `holds`, `each`, `json` or `show`, by the type
+  of the answer.
 * **`SourceUri`** is where something is to be read, and **`DestinationUri`** where a result is to be written: `salt.SourceUri.of("app:/books.xsl")`, best as a
   constant, as the compiler then checks it. A text with XML in it is a `str`. None of the three can be taken for another, so a mistake does not compile.
-  `salt.read_text(uri)?` gives the text at a source.
+  `salt.read_text(uri)?` gives the text at a source. Where
+  there is no document, that is `salt.SourceUri.NONE`.
+* **`app:/`** is nothing special. It is the scheme of `examples.Folder`, the layer that gives these examples their files: [folder](#folder-what-a-stylesheet-may-touch). Yours can have
+  another one.
 * **`Name`** is what a mode, a template or a function is called: `salt.Name.of("csv")`, or with a namespace `salt.Name.of("total", "urn:example:prices")`.
 
 Parameters, arguments and variables are plain Blood values, by the rules of JSON:
@@ -86,9 +92,11 @@ Parameters, arguments and variables are plain Blood values, by the rules of JSON
 | --- | --- |
 | a `str` | what is declared for a parameter: a string, a number, a date. Elsewhere a string |
 | `i64`, `u32` and so on, `f64`, `bool` | an integer, a double, a boolean |
-| a `Vec` | an array |
+| a `Vec` | an array: `as="array(*)"`. For texts and numbers `as="xs:string*"` and so on will do as well |
 | a struct with `@derive(salt.Value)` | a map with its fields |
-| `.None` | nothing |
+| `.Some(x)`, `.None` | the same as `x`, and nothing |
+
+[SALT.md](SALT.md#a-transformation) has the whole list of what they can do.
 
 ## hello: a text in, a text out
 
@@ -186,12 +194,12 @@ An `XPath` has a document, and answers questions with the type that you ask for.
 
 <!-- code examples/xpath.blood: fn read_books -->
 ```blood
-/// The books as structs: one question finds them, the others start from each.
+/// The books as structs: one question finds them, the others start from each. It is `mut` because an `XPath` remembers what it has compiled.
 fn read_books(mut books: salt.XPath) -> Vec<Book> needs { salt.Outside } fails { salt.Err } {
     let list: Vec<Book> = []
     for b in books.each("//book")? {
         // What is not there is an empty text, no integer, and as a number NaN.
-        list.push(Book { title: books.text("title", b)?, year: books.integer("xs:integer(year)", b)? ?? 0, price: books.number("price", b)? })
+        list.push(Book { title: books.text("title", b)?, year: books.integer("year", b)? ?? 0, price: books.number("price", b)? })
     }
     list
 }
@@ -208,7 +216,7 @@ fn run() -> str needs { std.sys.Fs, std.sys.Stdio } fails { salt.Err } {
         for b in read_books(mut books)? { out.push("${b.year}  ${b.title}\n") }
         out.push("all together: ${books.number("sum(//price)")?}\n")
 
-        // A value of your own is a variable. Never put it into the text, where it could change the question.
+        // A value of your own is a variable. Never put it into the text, where it could change the question. (In a Blood text, `$$` is one dollar.)
         books.variable("max", 9.0f64)
         // `show` writes whatever it is.
         out.push("cheap: ${books.show("//book[price < $$max]/string(title)")?}\n")
@@ -253,57 +261,8 @@ static List<Book> readBooks(XPathCompiler xpath, XdmNode doc) throws SaxonApiExc
 
 ## books: files and parameters
 
-A stylesheet asks for URIs, and your program decides what they mean. This layer gives it one folder and nothing else. **It is the
-part to copy with care**: whatever `fetch` returns, any stylesheet can read, and wherever `store` writes, any stylesheet can write.
-
-<!-- code examples/folder.blood: pub layer Folder -->
-```blood
-/// Lets stylesheets read what is in one folder, and nothing else. They know it as `app:/`: `Folder("examples")` makes
-/// `app:/data/books.xml` of `examples/data/books.xml`. What they write goes to another folder, so they cannot change what they read.
-///
-/// This is the place that decides what a stylesheet can see. It can ask for any URI, so say yes to what you know, and no to the rest.
-pub layer Folder(dir: str): salt.Outside needs { std.sys.Fs, std.sys.Stdio } {
-    fn fetch(uri: salt.SourceUri) -> Vec<u8> fails { salt.Err } {
-        let path = inside(uri) ?? { fail salt.err("FODC0002", "$uri is not for stylesheets") }
-        std.sys.Fs.read("${at(dir)}/$path") catch { std.sys.IoError { .. } => { fail salt.err("FODC0002", "cannot read $uri") } }
-    }
-    fn store(uri: salt.DestinationUri, bytes: Vec<u8>) -> () fails { salt.Err } {
-        let path = inside(uri) ?? { fail salt.err("XTDE1460", "will not write to $uri") }
-        let file = "${at(OUT)}/$path"
-        let done = try {
-            std.sys.Fs.make_dir_all(std.path.parent(file) ?? ".")?
-            std.sys.Fs.write(file, bytes)?
-        }
-        if done is .Err(_) { fail salt.err("SENR0001", "cannot write $file") }
-    }
-    fn collection(uri: salt.SourceUri) -> Vec<salt.SourceUri> fails { salt.Err } { fail salt.err("FODC0002", "there is no collection $uri") }
-    /// What `xsl:message` says.
-    fn message(text: str) -> () { std.sys.Stdio.eprintln(text) }
-    /// Environment variables often hold passwords.
-    fn env(name: str) -> Option<str> { let _ = name; .None }
-    fn env_names() -> Vec<str> { [] }
-}
-```
-
-<!-- code examples/folder.blood: pub fn inside -->
-```blood
-/// The path of an `app:/` URI, or nothing when it could lead out of the folder. It only looks at the name: a link in the
-/// folder leads where it leads, so do not let strangers make those.
-pub fn inside<T: salt.Location>(uri: T) -> Option<str> {
-    let text = uri.text()
-    if !text.starts_with("app:/") { return .None }
-    let path: str = text[5..].clone()
-    for c in path.chars() { if c < ' ' || c == ':' || c == '\\' || c == '%' { return .None } }
-    for part in path.split("/") {
-        // This takes `..` too. Windows ignores dots and spaces at the end.
-        if part.is_empty() || part.ends_with(".") || part.ends_with(" ") || is_device(part) { return .None }
-    }
-    .Some(path)
-}
-```
-
-`SHEET` and `BOOKS` are constants, `salt.SourceUri.of("app:/sheets/books.xsl")` and `salt.SourceUri.of("app:/data/books.xml")`. The first is a file now, and what it imports is found too. A parameter that is a text
-becomes what the stylesheet declares, be it a string, a number or a date. A `Vec` becomes an array, which will do where several strings are wanted:
+`SHEET` and `BOOKS` are constants, such as `salt.SourceUri.of("app:/sheets/books.xsl")`. A parameter that is a text becomes what the stylesheet declares, be it a string, a number
+or a date:
 
 <!-- code examples/books.blood: fn run -->
 ```blood
@@ -319,6 +278,17 @@ fn run() -> str needs { std.sys.Fs, std.sys.Stdio } fails { salt.Err } {
 ```
 
 They arrive in [books.xsl](../examples/sheets/books.xsl) as `$title` and `$genres`:
+
+<!-- code examples/sheets/books.xsl: <xsl:param name="title" -->
+```xml
+<xsl:param name="title" as="xs:string" select="'Books'"/>
+```
+
+<!-- code examples/sheets/books.xsl: <xsl:param name="genres" -->
+```xml
+<!-- Only these genres. All of them, when nobody says which. -->
+<xsl:param name="genres" as="xs:string*" select="distinct-values(//@genre)"/>
+```
 
 <!-- code examples/sheets/books.xsl: <xsl:template match="/books"> -->
 ```xml
@@ -385,6 +355,57 @@ public static void main(String[] args) throws SaxonApiException {
 
 </details>
 
+## folder: what a stylesheet may touch
+
+A stylesheet asks for URIs, and your program decides what they mean. This layer gives it one folder and nothing else. **It is the
+part to copy with care**: whatever `fetch` returns, any stylesheet can read, and wherever `store` writes, any stylesheet can write.
+
+<!-- code examples/folder.blood: pub layer Folder -->
+```blood
+/// Lets stylesheets read what is in one folder, and nothing else. They know it as `app:/`: `Folder("examples")` makes
+/// `app:/data/books.xml` of `examples/data/books.xml`. What they write goes to another folder, so they cannot change what they read.
+///
+/// This is the place that decides what a stylesheet can see. It can ask for any URI, so say yes to what you know, and no to the rest.
+pub layer Folder(dir: str): salt.Outside needs { std.sys.Fs, std.sys.Stdio } {
+    fn fetch(uri: salt.SourceUri) -> Vec<u8> fails { salt.Err } {
+        let path = inside(uri) ?? { fail salt.err("FODC0002", "$uri is not for stylesheets") }
+        std.sys.Fs.read("${at(dir)}/$path") catch { std.sys.IoError { .. } => { fail salt.err("FODC0002", "cannot read $uri") } }
+    }
+    fn store(uri: salt.DestinationUri, bytes: Vec<u8>) -> () fails { salt.Err } {
+        let path = inside(uri) ?? { fail salt.err("XTDE1460", "will not write to $uri") }
+        let file = "${at(OUT)}/$path"
+        let done = try {
+            std.sys.Fs.make_dir_all(std.path.parent(file) ?? ".")?
+            std.sys.Fs.write(file, bytes)?
+        }
+        if done is .Err(_) { fail salt.err("SENR0001", "cannot write $file") }
+    }
+    fn collection(uri: salt.SourceUri) -> Vec<salt.SourceUri> fails { salt.Err } { fail salt.err("FODC0002", "there is no collection $uri") }
+    /// What `xsl:message` says.
+    fn message(text: str) -> () { std.sys.Stdio.eprintln(text) }
+    /// Environment variables often hold passwords.
+    fn env(name: str) -> Option<str> { let _ = name; .None }
+    fn env_names() -> Vec<str> { [] }
+}
+```
+
+<!-- code examples/folder.blood: pub fn inside -->
+```blood
+/// The path of an `app:/` URI, or nothing when it could lead out of the folder. It only looks at the name: a link in the
+/// folder leads where it leads, so do not let strangers make those.
+pub fn inside<T: salt.Location>(uri: T) -> Option<str> {
+    let text = uri.text()
+    if !text.starts_with("app:/") { return .None }
+    let path: str = text[5..].clone()
+    for c in path.chars() { if c < ' ' || c == ':' || c == '\\' || c == '%' { return .None } }
+    for part in path.split("/") {
+        // This takes `..` too. Windows ignores dots and spaces at the end.
+        if part.is_empty() || part.ends_with(".") || part.ends_with(" ") || is_device(part) { return .None }
+    }
+    .Some(path)
+}
+```
+
 ## sales: CSV to JSON, and into Blood
 
 There is no source document. The stylesheet starts with `xsl:initial-template` and reads [sales.csv](../examples/data/sales.csv) with
@@ -424,6 +445,7 @@ struct Book { title: str, copies: i64, revenue: f64 }
 <!-- code examples/sales.blood: fn read_report -->
 ```blood
 fn read_report(json: str) -> Report fails { salt.Err } {
+    // The first text is an error code of XSLT, and this has none.
     std.json.decode<Report>(json) catch { _ => { fail salt.err("", "this is no report") } }
 }
 ```
@@ -531,7 +553,13 @@ fn run() -> str needs { std.sys.Fs, std.sys.Stdio } fails { salt.Err } {
 }
 ```
 
-The template that turns them into lines with tabs:
+The stylesheet declares it, and a template turns it into lines with tabs:
+
+<!-- code examples/sheets/orders.xsl: <xsl:param name="orders" -->
+```xml
+<!-- An object is a map, an array is an array, null is nothing. -->
+<xsl:param name="orders" as="array(map(*))" select="json-doc('../data/orders.json')?orders"/>
+```
 
 <!-- code examples/sheets/orders.xsl: <xsl:template name="xsl:initial-template"> -->
 ```xml
@@ -590,7 +618,7 @@ public static void main(String[] args) throws SaxonApiException {
 
 ## site: several files
 
-`transform_to` takes a source and a destination. It writes the result, and next to it everything from `xsl:result-document`, and says where it all is:
+`transform_to` takes a source and a destination. It writes the result, and next to it everything from `xsl:result-document`, and says where it all is. For a stylesheet that needs no document, the source is `salt.SourceUri.NONE`:
 
 <!-- code examples/site.blood: fn run -->
 ```blood
@@ -602,7 +630,7 @@ fn run() -> str needs { std.sys.Fs, std.sys.Stdio } fails { salt.Err } {
 }
 ```
 
-The library cannot write files itself. It asks `Outside.store`, as it asks `fetch` for reading. `Folder` (see [books](#books-files-and-parameters)) puts them all below
+The library cannot write files itself. It asks `Outside.store`, as it asks `fetch` for reading. `Folder` (see [folder](#folder-what-a-stylesheet-may-touch)) puts them all below
 `build/examples/out`, and says no to anything else:
 
 <!-- code examples/site.blood: test "a stylesheet cannot write elsewhere -->
@@ -685,7 +713,7 @@ public static void main(String[] args) throws SaxonApiException {
 fn total(rules: salt.Stylesheet, sale: (str, i64, str)) -> str needs { salt.Outside } fails { salt.Err } { rules.call_function(TOTAL, sale)?.to_text()? }
 ```
 
-`to_text`, `to_number` and `to_integer` give the answer as something of Blood, and `to_json` gives a map, for `std.json.decode`.
+`to_text`, `to_number` and `to_integer` give the answer as something of Blood, and `to_json` writes a map or an array as JSON, for `std.json.decode`.
 
 <!-- output prices -->
 ```
@@ -938,6 +966,71 @@ static void transform(XsltExecutable swap, XdmNode trade, String mode, Serialize
 26 May 2029 is a Saturday, so the last payment is on Monday the 28th, for two more days. The floating side has no amounts, as nobody knows
 those rates yet. This is an example and not a pricing system: check it against your own before money depends on it.
 
+## docbook: 1.4 MB of stylesheet
+
+The [DocBook](https://docbook.org) stylesheets have turned documentation into web pages for twenty years. 59 of their files are in [examples/docbook](../examples/docbook/ABOUT.md), as
+they are, and make a page of [article.xml](../examples/data/article.xml). For your program it is a stylesheet like any other:
+
+<!-- code examples/docbook.blood: fn run -->
+```blood
+fn run() -> str needs { std.sys.Fs, std.sys.Stdio } fails { salt.Err } {
+    provide { examples.Folder("examples") } {
+        salt.Stylesheet.load(SHEET)?
+            // Numbers for the sections, and an `id` that is the same each time.
+            .param("section.autolabel", 1i64)
+            .param("generate.consistent.ids", 1i64)
+            .transform(ARTICLE)?
+    }
+}
+```
+
+<details><summary>The page</summary>
+
+<!-- output docbook -->
+```
+<!DOCTYPE HTML><html><head><meta http-equiv="Content-Type" content="text/html; charset=ISO-8859-1"><title>Preserving with salt</title><meta name="generator" content="DocBook XSL Stylesheets V1.79.1"></head><body bgcolor="white" text="black" link="#0000FF" vlink="#840084" alink="#0000FF"><div lang="en" class="article"><div class="titlepage"><div><div><h2 class="title"><a name="id-1"></a>Preserving with salt</h2></div><div><div class="author"><h3 class="author"><span class="firstname">Ada</span> <span class="surname">Brine</span></h3></div></div><div><p class="pubdate">2026</p></div></div><hr></div><div class="toc"><p><b>Table of Contents</b></p><dl class="toc"><dt><span class="section"><a href="#why">1. Why it works</a></span></dt><dt><span class="section"><a href="#how">2. How much</a></span></dt><dd><dl><dt><span class="section"><a href="#id-1.3.3">2.1. By program</a></span></dt></dl></dd></dl></div>
+  
+  <div class="section"><div class="titlepage"><div><div><h2 class="title" style="clear: both"><a name="why"></a>1.&nbsp;Why it works</h2></div></div></div>
+    
+    <p>Salt draws the water out, and what spoils food needs water.<a href="#ftn.id-1.2.2.1" class="footnote" name="id-1.2.2.1"><sup class="footnote">[1]</sup></a>
+      More on that is at <a class="ulink" href="https://en.wikipedia.org/wiki/Curing_(food_preservation)" target="_top">Wikipedia</a>.</p>
+    <div class="note" style="margin-left: 0.5in; margin-right: 0.5in;"><h3 class="title">Note</h3><p>This is an example, and no recipe.</p></div>
+  </div>
+  <div class="section"><div class="titlepage"><div><div><h2 class="title" style="clear: both"><a name="how"></a>2.&nbsp;How much</h2></div></div></div>
+    
+    <div class="table"><a name="id-1.3.2"></a><p class="title"><b>Table&nbsp;1.&nbsp;Salt by weight</b></p><div class="table-contents">
+      
+      <table class="table" summary="Salt by weight" border="1"><colgroup><col><col></colgroup><thead><tr><th>Food</th><th>Salt</th></tr></thead><tbody><tr><td>Cabbage</td><td>2%</td></tr><tr><td>Ham</td><td>3% &amp; time</td></tr></tbody></table>
+    </div></div><br class="table-break">
+    <div class="section"><div class="titlepage"><div><div><h3 class="title"><a name="id-1.3.3"></a>2.1.&nbsp;By program</h3></div></div></div>
+      
+      <pre class="programlisting">salt = 0.02 * weight    # &lt; 3%</pre>
+      <div class="orderedlist"><ol class="orderedlist" type="1"><li class="listitem"><p>Weigh.</p></li><li class="listitem"><p>Multiply, as in <a class="xref" href="#why" title="1.&nbsp;Why it works">Section&nbsp;1, &#x201c;Why it works&#x201d;</a>.</p></li></ol></div>
+    </div>
+  </div>
+<div class="footnotes"><br><hr style="width:100; text-align:left;margin-left: 0"><div id="ftn.id-1.2.2.1" class="footnote"><p><a href="#id-1.2.2.1" class="para"><sup class="para">[1] </sup></a>Not all of it does. See <a class="xref" href="#how" title="2.&nbsp;How much">Section&nbsp;2, &#x201c;How much&#x201d;</a>.</p></div></div></div></body></html>
+```
+
+</details>
+
+<details><summary>The same in Java, with Saxon</summary>
+
+<!-- code examples/java/Docbook.java: public static void main -->
+```java
+public static void main(String[] args) throws SaxonApiException {
+    Processor saxon = new Processor(false);
+    XdmNode article = saxon.newDocumentBuilder().build(new File("examples/data/article.xml"));
+    Xslt30Transformer t = saxon.newXsltCompiler().compile(new File("examples/docbook/html/docbook.xsl")).load30();
+    t.setGlobalContextItem(article);
+    t.setStylesheetParameters(Map.of(
+        new QName("section.autolabel"), new XdmAtomicValue(1),
+        new QName("generate.consistent.ids"), new XdmAtomicValue(1)));
+    t.applyTemplates(article, t.newSerializer(System.out));
+}
+```
+
+</details>
+
 ## deep: room for recursion
 
 The engine counts how deep a stylesheet is in itself, and stops before the stack is full. For more, give it a bigger stack:
@@ -957,7 +1050,8 @@ fn sum(n: i64, stack: u64) -> str {
 ```blood
 fn run() -> str needs { std.sys.Threads } {
     let out = "5,000 calls on the usual stack: ${sum(5000, 3 * MB)}\n"
-    // Say less than there is: without --release, everything takes more of it. It is address space, and costs nothing until it is used.
+    // It says 256 MB of the 1 GB that there is, because a program that is not optimized takes more than the engine counts. With --release it can say all of it.
+    // It is address space, and costs nothing until it is used.
     let options = std.sys.Thread.Options { stack_bytes: .Some(1024 * MB) }
     match std.sys.Thread.spawn(5000, options, { move n => sum(n, 256 * MB) }) {
         .Ok(t) => out.push("and in a thread with 1 GB: ${std.sys.Thread.join(move t)}\n"),

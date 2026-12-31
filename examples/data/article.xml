@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<article xmlns="http://docbook.org/ns/docbook" xmlns:xl="http://www.w3.org/1999/xlink" version="5.0" xml:lang="en">
+  <info>
+    <title>Preserving with salt</title>
+    <author><personname><firstname>Ada</firstname><surname>Brine</surname></personname></author>
+    <pubdate>2026</pubdate>
+  </info>
+  <section xml:id="why">
+    <title>Why it works</title>
+    <para>Salt draws the water out, and what spoils food needs water.<footnote><para>Not all of it does. See <xref linkend="how"/>.</para></footnote>
+      More on that is at <link xl:href="https://en.wikipedia.org/wiki/Curing_(food_preservation)">Wikipedia</link>.</para>
+    <note><para>This is an example, and no recipe.</para></note>
+  </section>
+  <section xml:id="how">
+    <title>How much</title>
+    <table>
+      <title>Salt by weight</title>
+      <tgroup cols="2">
+        <thead><row><entry>Food</entry><entry>Salt</entry></row></thead>
+        <tbody>
+          <row><entry>Cabbage</entry><entry>2%</entry></row>
+          <row><entry>Ham</entry><entry>3% &amp; time</entry></row>
+        </tbody>
+      </tgroup>
+    </table>
+    <section>
+      <title>By program</title>
+      <programlisting>salt = 0.02 * weight    # &lt; 3%</programlisting>
+      <orderedlist>
+        <listitem><para>Weigh.</para></listitem>
+        <listitem><para>Multiply, as in <xref linkend="why"/>.</para></listitem>
+      </orderedlist>
+    </section>
+  </section>
+</article>

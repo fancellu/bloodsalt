@@ -12,8 +12,8 @@ pub trait Location { fn text(u: Self) -> str }
 @derive(Eq, Hash)
 pub struct SourceUri { priv text: str = "" }
 
-/// No place: for a stylesheet or document that is only a text, and for no document at all.
-pub const SourceUri.NOWHERE: SourceUri = SourceUri {}
+/// No document at all, or no place for one that is only a text.
+pub const SourceUri.NONE: SourceUri = SourceUri {}
 
 /// One that is written in the program. As a constant, the compiler refuses it when it is not absolute. Elsewhere that is a trap, so use
 /// `parse` for what comes from outside.
@@ -37,7 +37,7 @@ impl std.Show for SourceUri { fn show(x: SourceUri, mut s: str) { s.push(x.text)
 pub struct DestinationUri { priv text: str = "" }
 
 /// No place: for a result that is not written.
-pub const DestinationUri.NOWHERE: DestinationUri = DestinationUri {}
+pub const DestinationUri.NONE: DestinationUri = DestinationUri {}
 
 /// One that is written in the program. As a constant, the compiler refuses it when it is not absolute. Elsewhere that is a trap, so use
 /// `parse` for what comes from outside.

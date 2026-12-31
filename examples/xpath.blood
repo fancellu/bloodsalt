@@ -5,12 +5,12 @@ const BOOKS: salt.SourceUri = salt.SourceUri.of("app:/data/books.xml")
 
 struct Book { title: str, year: i64, price: f64 }
 
-/// The books as structs: one question finds them, the others start from each.
+/// The books as structs: one question finds them, the others start from each. It is `mut` because an `XPath` remembers what it has compiled.
 fn read_books(mut books: salt.XPath) -> Vec<Book> needs { salt.Outside } fails { salt.Err } {
     let list: Vec<Book> = []
     for b in books.each("//book")? {
         // What is not there is an empty text, no integer, and as a number NaN.
-        list.push(Book { title: books.text("title", b)?, year: books.integer("xs:integer(year)", b)? ?? 0, price: books.number("price", b)? })
+        list.push(Book { title: books.text("title", b)?, year: books.integer("year", b)? ?? 0, price: books.number("price", b)? })
     }
     list
 }
@@ -22,7 +22,7 @@ fn run() -> str needs { std.sys.Fs, std.sys.Stdio } fails { salt.Err } {
         for b in read_books(mut books)? { out.push("${b.year}  ${b.title}\n") }
         out.push("all together: ${books.number("sum(//price)")?}\n")
 
-        // A value of your own is a variable. Never put it into the text, where it could change the question.
+        // A value of your own is a variable. Never put it into the text, where it could change the question. (In a Blood text, `$$` is one dollar.)
         books.variable("max", 9.0f64)
         // `show` writes whatever it is.
         out.push("cheap: ${books.show("//book[price < $$max]/string(title)")?}\n")

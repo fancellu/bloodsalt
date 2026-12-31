@@ -32,7 +32,7 @@ fn xslt(body: str, source: str, files: Vec<(str, str)>) -> str {
     all.push(("mem:/source.xml", own(source)))
     provide { Files(move all) } {
         let r: Result<str, Err> = try {
-            small().stylesheet(MAIN)?.transform(if source == "" { SourceUri.NOWHERE } else { SourceUri.of("mem:/source.xml") })?
+            small().stylesheet(MAIN)?.transform(if source == "" { SourceUri.NONE } else { SourceUri.of("mem:/source.xml") })?
         }
         match r { .Ok(s) => s, .Err(e) => e.code }
     }
@@ -929,7 +929,7 @@ layer Shelf(move files: Vec<(str, str)>): Outside {
 fn stored(body: str) -> str {
     provide { Shelf([("mem:/s.xsl", "$HEAD<xsl:template name=\"xsl:initial-template\">$body</xsl:template></xsl:stylesheet>")]) } {
         let w = small()
-        let r = try { w.stylesheet(SourceUri.of("mem:/s.xsl"))?.transform_to(SourceUri.NOWHERE, DestinationUri.of("mem:/out/index.xml"))? }
+        let r = try { w.stylesheet(SourceUri.of("mem:/s.xsl"))?.transform_to(SourceUri.NONE, DestinationUri.of("mem:/out/index.xml"))? }
         match r { .Ok(list) => std.text.join([u.text() for u in list], " "), .Err(e) => e.code }
     }
 }
@@ -943,7 +943,7 @@ test "results are stored" {
     // Who says nothing about storing does not want it.
     provide { Files([("mem:/s.xsl", "$HEAD<xsl:template name=\"xsl:initial-template\"><a/></xsl:template></xsl:stylesheet>")]) } {
         let w = small()
-        assert (try w.stylesheet(SourceUri.of("mem:/s.xsl"))?.transform_to(SourceUri.NOWHERE, DestinationUri.of("mem:/out.xml"))) is .Err(Err { code: "XTDE1460", .. })
+        assert (try w.stylesheet(SourceUri.of("mem:/s.xsl"))?.transform_to(SourceUri.NONE, DestinationUri.of("mem:/out.xml"))) is .Err(Err { code: "XTDE1460", .. })
     }
 }
 
@@ -954,7 +954,7 @@ test "URIs" {
     // A path is not one, with a drive or without.
     for s in ["", "b.xml", "/a/b.xml", "C:/a/b.xml", "C:\\a\\b.xml", "<a/>"] { assert (try SourceUri.parse(s)) is .Err(Err { code: "FODC0005", .. }) }
     assert SourceUri.parse("file:///C:/a.xml")? != u
-    assert SourceUri.NOWHERE.text().is_empty()
+    assert SourceUri.NONE.text().is_empty()
     assert DestinationUri.of("mem:/out/a.html").join("b/c.html").text() == "mem:/out/b/c.html"
     assert (try DestinationUri.parse("C:/a.html")) is .Err(Err { code: "FODC0005", .. })
 }
@@ -979,7 +979,7 @@ test "names of modes, templates and functions" {
         let s = Stylesheet.parse(sheet)?
         assert s.transform_text("<a/>")? == "page"
         assert s.transform_text("<a/>", mode: Name.UNNAMED)? == "page"
-        assert s.clone().param("Q{urn:f}x", "5").transform_text("<a/>", mode: Name.of("csv"))? == "csv 5"
+        assert s.param("Q{urn:f}x", "5").transform_text("<a/>", mode: Name.of("csv"))? == "csv 5"
         assert (try s.transform_text("<a/>", mode: Name.of("tsv"))) is .Err(Err { code: "XTDE0045", .. })
         let w = s.to_world()
         let five: i64 = 5
@@ -1035,10 +1035,10 @@ test "parameters of a stylesheet" {
         assert s.transform()? == "2026 1 2 -"
         // A copy with more of them leaves the first one as it was.
         let four: i64 = 4
-        assert s.clone().param("n", four).param("u", "u").transform()? == "2026 4 2 u"
+        assert s.param("n", four).param("u", "u").transform()? == "2026 4 2 u"
         assert s.transform()? == "2026 1 2 -"
-        assert s.clone().param("n", "5").transform()? == "2026 5 2 -"
-        assert (try s.clone().param("d", "tomorrow").transform()).is_err()
+        assert s.param("n", "5").transform()? == "2026 5 2 -"
+        assert (try s.param("d", "tomorrow").transform()).is_err()
     }
 }
 
@@ -1059,7 +1059,7 @@ test "XPath without a stylesheet" {
     provide { Files([("mem:/b.xml", "<b xmlns:m=\"urn:m\"><p y=\"2\">1.5</p><p y=\"1\">2</p><m:q/></b>"), ("mem:/x.xml", "<a xmlns:xi=\"http://www.w3.org/2001/XInclude\"><xi:include href=\"b.xml\"/></a>")]) } {
         let x = XPath.load(SourceUri.of("mem:/b.xml"))?
         assert x.number("sum(//p)")? == 3.5 && x.text("//p[2]")? == "2" && x.integer("count(//p)")? == .Some(2)
-        assert x.text("//none")? == "" && x.number("//none")?.is_nan() && x.integer("//p[1]")? is .None
+        assert x.text("//none")? == "" && x.number("//none")?.is_nan() && x.integer("//p[1]")? is .None && x.integer("//p[2]")? == .Some(2) && x.integer("4 div 2")? == .Some(2)
         assert x.holds("//p")? && !x.holds("//none")? && !x.holds("count(//p) > 2")?
         assert x.json("array { //p ! map { 'y': xs:integer(@y) } }")? == "[{\"y\":2},{\"y\":1}]" && x.show("(1, 'a')")? == "1\n\"a\""
         // From what was found.
@@ -1089,4 +1089,10 @@ test "how things are loaded" {
         assert Stylesheet.parse(sheet, MAIN, how)?.transform()? == "42 de PT1H"
         assert (try Stylesheet.parse(sheet, MAIN)).is_err()
     }
+}
+
+test "many patterns are no long one" {
+    let body: str = ""
+    for i in 0..400 { body.push("<xsl:template match=\"a$i|b$i|c$i\"/>") }
+    assert one("$body<xsl:template match=\"/\"><x/></xsl:template>", "<a/>") == "<x/>"
 }

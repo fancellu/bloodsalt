@@ -50,7 +50,8 @@ fn at(path: str) -> str needs { std.sys.Fs } {
     path.clone()
 }
 
-/// Windows has names that are no files, wherever they are and whatever comes after a dot: `data/con.xml` is the keyboard.
+/// Windows has names that are no files, wherever they are and whatever comes after a dot: `data/con.xml` is the keyboard. (`$$` is one dollar, and there really
+/// is a `COM¹`.)
 fn is_device(name: str) -> bool {
     let stem = std.text.ascii_lower_str(name.split(".")[0].trim())
     for d in ["con", "prn", "aux", "nul", "conin$$", "conout$$"] { if stem == d { return true } }

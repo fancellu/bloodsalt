@@ -12,7 +12,7 @@ pub struct Stylesheet { priv ready: World }
 pub fn Stylesheet.load(uri: SourceUri, how: Setup = Setup {}) -> Stylesheet needs { Outside } fails { Err } { World.with(how)?.stylesheet(uri)? }
 
 /// The same for one in a text. `uri` is what `xsl:import` and the like start from.
-pub fn Stylesheet.parse(text: str, uri: SourceUri = SourceUri.NOWHERE, how: Setup = Setup {}) -> Stylesheet needs { Outside } fails { Err } {
+pub fn Stylesheet.parse(text: str, uri: SourceUri = SourceUri.NONE, how: Setup = Setup {}) -> Stylesheet needs { Outside } fails { Err } {
     let w = World.with(how)?
     w.compile_text(text, uri)?
     Stylesheet { ready: w }
@@ -32,24 +32,24 @@ fn Stylesheet.to_world(s: Stylesheet) -> World needs { Outside } {
     w
 }
 
-/// Sets a parameter, for all runs from here on: `books.param("title", "Old & red").transform(BOOKS)?`. A text becomes what the stylesheet declares, be it a
-/// string, a number or a date. Anything else goes by the rules of [[Value]]. The name can be `Q{uri}local`, for one in a namespace. This takes the stylesheet
-/// with it, so when you want it without the parameter as well, `clone()` it first.
-pub fn Stylesheet.param<T: Value>(move s: Stylesheet, name: str, x: T) -> Stylesheet {
-    let s = s
+/// The stylesheet with a parameter set: `books.param("title", "Old & red").transform(BOOKS)?`. A text becomes what the stylesheet declares, be it a
+/// string, a number or a date. Anything else goes by the rules of [[Value]]. The name can be `Q{uri}local`, for one in a namespace. This gives another
+/// stylesheet, and the one that you have stays without the parameter.
+pub fn Stylesheet.param<T: Value>(s: Stylesheet, name: str, x: T) -> Stylesheet {
+    let s = s.clone()
     s.ready.param(name, x)
     s
 }
 
 /// How much of the stack a run may use, in bytes: more for deep recursion. It has to be there, so this goes with a thread of that size. See [[World.on_stack]].
-pub fn Stylesheet.on_stack(move s: Stylesheet, bytes: u64) -> Stylesheet {
-    let s = s
+pub fn Stylesheet.on_stack(s: Stylesheet, bytes: u64) -> Stylesheet {
+    let s = s.clone()
     s.ready.on_stack(bytes)
     s
 }
 
 /// Applies it to a document. Without one it starts with `xsl:initial-template`. The rest of [[Run]] can be given by name.
-pub fn Stylesheet.transform(s: Stylesheet, source: SourceUri = SourceUri.NOWHERE, run: Run = Run {}) -> str needs { Outside } fails { Err } { s.attempt(source, run).result? }
+pub fn Stylesheet.transform(s: Stylesheet, source: SourceUri = SourceUri.NONE, run: Run = Run {}) -> str needs { Outside } fails { Err } { s.attempt(source, run).result? }
 
 /// The same for a document in a text.
 pub fn Stylesheet.transform_text(s: Stylesheet, source: str, run: Run = Run {}) -> str needs { Outside } fails { Err } {
@@ -61,7 +61,7 @@ pub fn Stylesheet.transform_text(s: Stylesheet, source: str, run: Run = Run {}) 
 }
 
 /// The same when you want to know what it said on the way, whether it went well or not.
-pub fn Stylesheet.attempt(s: Stylesheet, source: SourceUri = SourceUri.NOWHERE, run: Run = Run {}) -> Attempt needs { Outside } {
+pub fn Stylesheet.attempt(s: Stylesheet, source: SourceUri = SourceUri.NONE, run: Run = Run {}) -> Attempt needs { Outside } {
     let w = s.to_world()
     let result = try {
         let v = w.run_on(source, run)?
@@ -73,7 +73,7 @@ pub fn Stylesheet.attempt(s: Stylesheet, source: SourceUri = SourceUri.NOWHERE, 
 /// What came of a run: the text or the error, and what `xsl:message` said until then.
 pub struct Attempt { pub result: Result<str, Err>, pub messages: Vec<str> }
 
-/// Applies it to a document and stores the results: that of the stylesheet itself at `out`, and those of `xsl:result-document` next to it.
+/// Applies it to a document, or to `SourceUri.NONE`, and stores the results: that of the stylesheet itself at `out`, and those of `xsl:result-document` next to it.
 /// `Outside.store` does the writing. The answer is where everything is.
 pub fn Stylesheet.transform_to(s: Stylesheet, source: SourceUri, out: DestinationUri, run: Run = Run {}) -> Vec<DestinationUri> needs { Outside } fails { Err } {
     let w = s.to_world()
@@ -113,10 +113,13 @@ pub fn Answer.to_number(move a: Answer) -> f64 fails { Err } {
     a.w.to_number(a.v)?
 }
 
-/// The first item, when it is an integer that an `i64` can hold.
-pub fn Answer.to_integer(a: Answer) -> Option<i64> { a.w.to_integer(a.v) }
+/// The first item as an integer, when it is one that an `i64` can hold.
+pub fn Answer.to_integer(move a: Answer) -> Option<i64> {
+    let a = a
+    a.w.to_integer(a.v)
+}
 
-/// A map or an array as JSON, for `std.json.decode`.
+/// A map, an array or a single value, written as JSON: for `std.json.decode`.
 pub fn Answer.to_json(move a: Answer) -> str fails { Err } {
     let a = a
     a.w.write(a.v, OutProps { method: "json" })?

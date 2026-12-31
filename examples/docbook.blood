@@ -1,0 +1,26 @@
+/// A big stylesheet that others wrote: DocBook, 59 files with 1.4 MB, makes a web page of an article.
+namespace examples.docbook
+
+const SHEET: salt.SourceUri = salt.SourceUri.of("app:/docbook/html/docbook.xsl")
+const ARTICLE: salt.SourceUri = salt.SourceUri.of("app:/data/article.xml")
+
+fn run() -> str needs { std.sys.Fs, std.sys.Stdio } fails { salt.Err } {
+    provide { examples.Folder("examples") } {
+        salt.Stylesheet.load(SHEET)?
+            // Numbers for the sections, and an `id` that is the same each time.
+            .param("section.autolabel", 1i64)
+            .param("generate.consistent.ids", 1i64)
+            .transform(ARTICLE)?
+    }
+}
+
+pub fn main() -> u8 fails { std.sys.IoError } { provide { std.sys.Host } { examples.show(try run())? } }
+
+test "sections, a table, a footnote and links" {
+    provide { std.sys.Host } {
+        let html = run()?
+        for want in ["<title>Preserving with salt</title>", "<a href=\"#why\">1. Why it works</a>", "2.1.&nbsp;By program</h3>", "<b>Table&nbsp;1.&nbsp;Salt by weight</b>", "<td>3% &amp; time</td>", "title=\"2.&nbsp;How much\">Section&nbsp;2"] {
+            assert html.contains(want)
+        }
+    }
+}

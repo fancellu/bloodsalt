@@ -34,7 +34,7 @@ layer Memory(move files: Vec<(salt.SourceUri, str)>): salt.Outside {
 | --- | --- |
 | `fetch(uri)` | the bytes at a URI: stylesheets, documents, text, external entities |
 | `store(uri, bytes)` | nothing: it writes a result, or fails when that is no place to write to. Without it, nothing is written |
-| `collection(uri)` | the URIs in a collection; `salt.SourceUri.NOWHERE` is the default one |
+| `collection(uri)` | the URIs in a collection; `salt.SourceUri.NONE` is the default one |
 | `message(text)` | nothing: it shows a line to the user, from `xsl:message`, `fn:trace` or a warning. `attempt` has those of `xsl:message` after the run |
 | `env(name)`, `env_names()` | environment variables |
 | `now()` | the time, in nanoseconds since 1970: `std.sys.Clock.wall().ns`. Without it, `current-dateTime()` says 1970 |
@@ -72,15 +72,15 @@ let written = books.transform_to(BOOKS, PAGE)?                // with everything
 
 This goes inside `provide { Memory(move files) } { .. }`, or for texts that refer to nothing, `provide { salt.Outside.Nothing } { .. }`.
 
-Parameters are Blood values, and set for all runs after that:
+Parameters are Blood values. `param` gives a copy of the stylesheet that has it, and `books` stays as it is. A copy takes far less time than compiling:
 
 ```
-let mine = books.clone().param("title", "My books").param("orders", orders)
+let mine = books.param("title", "My books").param("orders", orders)
 let html = mine.transform(BOOKS)?
 ```
 
 A text becomes what the stylesheet declares: a string, a number, a date. Anything else goes by the rules of JSON: a `Vec` is an array, `.None` an empty sequence, and a struct with
-`@derive(salt.Value)` a map with its fields. `param` takes the stylesheet with it, so `clone()` it when you want it without the parameter too.
+`@derive(salt.Value)` a map with its fields.
 
 For the way back, let the stylesheet write JSON, and `std.json.decode<Report>(json)?` makes structs with `@derive(std.Json)` of it. Going in, `salt.Value` is better than JSON: integers stay
 integers, where JSON has only doubles.
@@ -97,7 +97,7 @@ let sum = prices.call_function(salt.Name.of("total", "urn:example:prices"), ("9.
 
 * **Names** of modes, templates and functions are a `salt.Name`: `Name.of("csv")`, `Name.of("total", uri)` with a namespace, and `Name.parse(text)?` for one from
   outside, which can be `Q{uri}local`. `Name.UNNAMED` is the mode without a name.
-* **Without a document** it starts with `xsl:initial-template`: `books.transform()?`. Another template is `template: salt.Name.of("start")`.
+* **Without a document** it starts with `xsl:initial-template`: `books.transform()?`, or `books.transform_to(salt.SourceUri.NONE, PAGE)?`. Another template is `template: salt.Name.of("start")`.
 * **Files:** `transform_to` writes with `Outside.store`, in the encoding that the stylesheet asks for, and says where everything is.
 
 ### XPath without a stylesheet
@@ -114,7 +114,7 @@ for book in books.each("//book")? { titles.push(books.text("title", book)?) }
 | --- | --- |
 | `text` | the first thing found, as text; empty when there is none |
 | `number` | the same as an `f64`; NaN when it is none |
-| `integer` | an `Option<i64>`, for expressions that give an integer |
+| `integer` | the same as an `Option<i64>`; `.None` when it is none |
 | `holds` | is it true, or is there something? |
 | `each` | everything that is found, one by one, to ask further questions about |
 | `json` | JSON, for `std.json.decode` |

@@ -1,7 +1,7 @@
 /// All examples in one program: `blood run examples.build.main`, and then `build/examples/examples hello`.
 namespace examples
 
-const NAMES: [str; 11] = ["hello", "xpath", "books", "sales", "orders", "site", "prices", "errors", "mistakes", "swap", "deep"]
+const NAMES: [str; 12] = ["hello", "xpath", "books", "sales", "orders", "site", "prices", "errors", "mistakes", "swap", "docbook", "deep"]
 
 /// What an example prints.
 fn output(name: str) -> str needs { std.sys.Fs, std.sys.Stdio, std.sys.Threads } fails { salt.Err } {
@@ -16,6 +16,7 @@ fn output(name: str) -> str needs { std.sys.Fs, std.sys.Stdio, std.sys.Threads }
         "errors" => examples.errors.run()?,
         "mistakes" => examples.mistakes.run(),
         "swap" => examples.swap.run()?,
+        "docbook" => examples.docbook.run()?,
         "deep" => examples.deep.run(),
         _ => { fail salt.err("", "there is no example $name") },
     }

@@ -17,7 +17,7 @@ pub struct Run {
     pub params: Vec<Given> = []
     pub passed: Vec<Given> = []
     /// Where the result goes: what `xsl:result-document` starts from.
-    pub base_out: DestinationUri = DestinationUri.NOWHERE
+    pub base_out: DestinationUri = DestinationUri.NONE
     /// Give the items as they are, without a document around them.
     pub raw: bool = false
 }
@@ -30,7 +30,7 @@ pub fn World.compile_sheet(mut w: World, uri: SourceUri) needs { Outside } fails
 }
 
 /// The same for a stylesheet in a text. `uri` is what `xsl:import` and the like start from.
-pub fn World.compile_text(mut w: World, text: str, uri: SourceUri = SourceUri.NOWHERE) needs { Outside } fails { Err } {
+pub fn World.compile_text(mut w: World, text: str, uri: SourceUri = SourceUri.NONE) needs { Outside } fails { Err } {
     let top = w.parse_sheet(text, uri.text)?
     let x = Xc { c: Comp {}, library: w.library.clone(), statics: w.params.clone() }
     w.compile_top(mut x, uri.text, top)?

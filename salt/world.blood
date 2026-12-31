@@ -50,13 +50,13 @@ pub fn Err.show(e: Err) -> str {
 pub fn err(code: str, msg: str) -> Err { Err { code: code.clone(), msg: msg.clone() } }
 
 /// What `system-property('xsl:product-version')` and `bloodsalt -version` say. The same as in every `package.blood`.
-pub const VERSION: str = "0.8.0"
+pub const VERSION: str = "0.9.0"
 
 /// Everything outside the engine.
 pub service Outside {
     /// The bytes of a source.
     fn fetch(uri: SourceUri) -> Vec<u8> fails { Err };
-    /// The sources in a collection. `SourceUri.NOWHERE` means the default collection.
+    /// The sources in a collection. `SourceUri.NONE` means the default collection.
     fn collection(uri: SourceUri) -> Vec<SourceUri> fails { Err };
     /// Writes a result: `transform_to` and `store_results` ask for it. `href` in a stylesheet can be anything, so look at it.
     fn store(uri: DestinationUri, bytes: Vec<u8>) -> () fails { Err } {
