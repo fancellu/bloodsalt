@@ -1,0 +1,23 @@
+/// A query in a file, with a module: orders in JSON and books in XML become one page of HTML.
+namespace examples.invoices
+
+const INVOICES: salt.SourceUri = salt.SourceUri.of("app:/queries/invoices.xq")
+const BOOKS: salt.SourceUri = salt.SourceUri.of("app:/data/books.xml")
+
+fn run() -> str needs { std.sys.Fs, std.sys.Stdio } fails { salt.Err } {
+    provide { examples.Folder("examples") } { salt.Query.load(INVOICES)?.param("free-from", "80").run(BOOKS)? }
+}
+
+pub fn main() -> u8 fails { std.sys.IoError } { provide { std.sys.Host } { examples.show(try run())? } }
+
+test "the biggest comes first, and the small one pays for the post" {
+    provide { std.sys.Host } {
+        let out = run()?
+        // 12 times 7.50, and 9.95 with twice 31.40 and 4.95 for the post.
+        assert out.contains("1. Whitby Books, Ltd<") && out.contains("€ 90.00</th>")
+        assert out.contains("2. Mina Murray (express)<") && out.contains("€ 77.70</th>")
+        // Who orders nothing gets no invoice.
+        assert !out.contains("Helsing")
+        assert out.contains("Salt &amp; Smoke")
+    }
+}

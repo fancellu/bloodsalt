@@ -176,6 +176,8 @@ struct ElemSpec {
     base: u32 = 0
     /// What an unprefixed name means in `xsl:element`.
     elem_ns: u32 = 0
+    /// In a query: the namespaces that direct constructors around it declare.
+    outer: u32 = 0
     inherit: bool = true
     copy_ns: bool = true
     /// The namespace of its prefix is declared, and not only there because of its name.
@@ -226,4 +228,9 @@ struct Prog {
     main_props: Option<OutProps> = .None
     /// Settings for the principal result that come before all others.
     settings: Vec<(str, str)> = []
+    /// It is a query, which has some rules and codes of its own.
+    xq: bool = false
+    query: Body = Body {}
+    /// Its `declare option output:...`: a name, a value, and the namespaces there.
+    options: Vec<(str, str, u32)> = []
 }

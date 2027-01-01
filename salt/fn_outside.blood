@@ -51,16 +51,19 @@ fn World.arg_uri(mut w: World, a: Args, i: u64, sc: u32, code: str) -> str fails
     resolve_uri(base, s)
 }
 
-fn World.read_text(mut w: World, a: Args, sc: u32) -> str needs { Outside } fails { Err } {
+/// The text at the URI in the first argument, in the encoding in the second. Without one it is an error of its own when it is not UTF-8, but
+/// on the web the server has said what it is. JSON can have characters that XML does
+/// not allow: its parser looks at them.
+fn World.read_text(mut w: World, a: Args, sc: u32, json: bool = false) -> str needs { Outside } fails { Err } {
     let uri = w.arg_uri(a, 0, sc, "FOUT1170")?
     if uri.contains("#") { fail err("FOUT1170", "the URI of a text cannot have a fragment") }
     let bytes = fetch_at(uri) catch { Err { msg, .. } => { fail err("FOUT1170", msg) } }
     let enc = w.arg_str(a, 1)
     // XML may say what it is written in, but it is still read as text: its line ends stay.
     if enc.is_empty() { enc = declared_encoding(bytes) }
-    let s = decode(bytes, enc)?
+    let s = decode(bytes, enc) catch { e => { fail if enc.is_empty() && !uri.starts_with("http") { err("FOUT1200", "${e.msg}, and nobody says what $uri is written in") } else { e } } }
     for c in s.chars() {
-        if !is_xml_char(c) { fail err("FOUT1190", "$uri has a character that XML does not allow") }
+        if !json && !is_xml_char(c) { fail err("FOUT1190", "$uri has a character that XML does not allow") }
     }
     s
 }
@@ -90,6 +93,11 @@ fn World.fn_outside(mut w: World, g: Builtin, sc: u32, a: Args) needs { Outside 
         },
         .Collection | .UriCollection => {
             let uri: str = if a.n == 0 || a.len(0) == 0 { "" } else { w.arg_uri(a, 0, sc, "FODC0004")? }
+            if g.f == .Collection && w.collections.get_view_str(uri) is .Some(v) {
+                let v = v
+                w.load(v)
+                return
+            }
             let list = Outside.collection(SourceUri { text: uri })?
             for at in list {
                 let u = at.text()
@@ -152,7 +160,7 @@ fn World.fn_outside(mut w: World, g: Builtin, sc: u32, a: Args) needs { Outside 
         .JsonDoc => {
             if a.len(0) == 0 { return }
             let o = w.json_opts(a, false)?
-            let s = w.read_text(Args { b: a.b, n: 1 }, sc)?
+            let s = w.read_text(Args { b: a.b, n: 1 }, sc, true)?
             w.parse_json(s, move o)?
         },
         .JsonToXml => {
@@ -194,7 +202,7 @@ fn World.fn_outside(mut w: World, g: Builtin, sc: u32, a: Args) needs { Outside 
             let seed: u64 = match w.arg(a, 0) { .Some(x) => w.key_hash(x), .None => w.key_hash(w.now) }
             w.random_map(seed)
         },
-        .LoadXquery => { fail err("FOQM0006", "there is no XQuery processor here") },
+        .LoadXquery => { fail err("FOQM0006", "no XQuery module can be loaded while something runs") },
         _ => {},
     }
 }

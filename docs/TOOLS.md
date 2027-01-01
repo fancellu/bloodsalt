@@ -8,7 +8,7 @@ of them can be started from anywhere.
 | `sh tools/build.sh` | builds the [command line program](CLI.md): `build/bloodsalt` | 5 s |
 | `sh tools/dev.sh` | builds everything, then runs both [W3C suites](SUITE.md) and the unit tests | 15 s |
 | `sh tools/cellar.sh test cellar` | tests the [cellar](CELLAR.md) with the engine as it is here, and not at the commit in its `package.lock`. `run cellar.main` instead starts it | 8 s |
-| `python tools/differential.py` | runs the same transformations with Bloodsalt and Saxon | 15 s |
+| `python tools/differential.py` | runs the same transformations and queries with Bloodsalt and Saxon | 20 s |
 | `blood run torture.main` | tries to break the program: endless recursion, deep nesting, explosions | 10 s |
 | `blood run examples.page.main` | puts the code and output of the examples into [EXAMPLES.md](EXAMPLES.md) and [CELLAR.md](CELLAR.md) | 2 s |
 | `blood run examples.java.main` | compares the examples in Java, with Saxon, to those in Blood | 5 s |
@@ -22,12 +22,12 @@ of them can be started from anywhere.
 
 ## The loop: `dev.sh`
 
-It runs what does not depend on each other at the same time. What it is given goes to both suites, so
+It runs what does not depend on each other at the same time. What it is given goes to all suites, so
 `sh tools/dev.sh --save` raises the floor. The logs are in `suite/out/`.
 
 ## Trying to break it: `torture/`
 
-A Blood program that runs `build/bloodsalt` on about 260 things that nobody in their right mind would write: functions that
+A Blood program that runs `build/bloodsalt` on about 380 things that nobody in their right mind would write: functions that
 call themselves without end through every instruction and every function that takes a function, 200,000 parentheses,
 documents 200,000 elements deep, regular expressions that explode. Each has to come to an end within 20 seconds, with a result or
 with an error. A crash or a hang fails, and so does another error than the one that was wanted.
@@ -51,7 +51,7 @@ of those that take too long are loops that rightly never end. Six JVMs at a time
 
 ## Comparing with Saxon: `differential.py`
 
-The stylesheets are the samples of SaxonC and Saxon, with the documents next to them, our own [examples](EXAMPLES.md), and DocBook from the W3C suite. Both
+The stylesheets are the samples of SaxonC and Saxon, with the documents next to them, our own [examples](EXAMPLES.md), and DocBook from the W3C suite. The queries are in [`tools/queries.txt`](../tools/queries.txt), one in a line: add those that gave you something to think about. Both
 programs get the same command line. Generated IDs, times, version names and the order of namespace declarations may
 differ. `-v` shows the differences, and a word limits it to cases with that in the name. The exit status is 1 when a result
 differs or only one of the two fails. Failures with different codes are only listed.
@@ -59,12 +59,12 @@ differs or only one of the two fails. Failures with different codes are only lis
 ## Compressed ranges: `ranges.py`
 
 `1 to 150000` is one item on the stack until something needs it written out ([why](PLAN.md#architecture)). Code that forgets
-this gives wrong answers without an error. The script runs about 160 expressions and 40 instructions twice, once with the
+this gives wrong answers without an error. The script runs about 160 expressions, 40 instructions and 40 queries twice, once with the
 range as it is and once written out. Add new functions and instructions to its lists.
 
 ## Speed: `benchmark.py`
 
-Fourteen stylesheets, each for one thing, on a document that the script makes. It times the whole job for both programs as
+Fourteen stylesheets and four queries, each for one thing, on a document that the script makes. It times the whole job for both programs as
 commands, and for Saxon in a JVM that has done the same many times (`benchmark/Warm.java`). Names limit it to some of them. It
 says so when times vary, which means that the machine is busy. After a change in the evaluator, run it. When the numbers
 in the README change, change `docs/speed.html` too.

@@ -11,7 +11,7 @@ const MAX_ITEMS: u64 = 100_000_000
 /// The most rounds of a loop over a compressed range: Saxon's limit for the length of a sequence.
 const MAX_STEPS: u64 = 2_147_483_647
 /// The most that one step of nesting takes from the stack, together with everything up to the next step. The dearest that
-/// we know of takes about half of it. `tools/torture` tries them all.
+/// we know of takes about two thirds of it. `tools/torture` tries them all.
 const STEP_BYTES: u64 = 7_000
 
 /// Says how big the stack is that this runs on, which decides how deep things may nest. Without this it is taken to be 4 MB: half
@@ -28,10 +28,12 @@ fn World.deeper(mut w: World) fails { Err } {
 
 /// What to put back when an error is caught.
 @derive(Copy)
-struct Mark { st: u64, vs: u64, loc: u64, args: u64, fp: u64, cx: Focus, xc: XCx, depth: u32, bs: u64, tree: bool, copy_base: u32, anchor: u32 }
+struct Mark { rows: u64, joins: u64, st: u64, vs: u64, loc: u64, args: u64, fp: u64, cx: Focus, xc: XCx, depth: u32, bs: u64, tree: bool, copy_base: u32, anchor: u32 }
 
 fn World.save(w: World) -> Mark {
     Mark {
+        rows: w.rows.len()
+        joins: w.joins.len()
         st: w.st.len()
         vs: w.vs.len()
         loc: w.loc.len()
@@ -48,6 +50,8 @@ fn World.save(w: World) -> Mark {
 }
 
 fn World.restore(mut w: World, m: Mark) {
+    w.rows.truncate(m.rows)
+    w.joins.truncate(m.joins)
     w.st.truncate(m.st)
     w.vs.truncate(m.vs)
     w.loc.truncate(m.loc)
@@ -311,17 +315,26 @@ fn World.eval(mut w: World, e: u32) needs { Outside } fails { Err } {
         .Local(s) => { let v = w.loc[w.fp + s.to_u64()]; w.load(v) },
         _ => {
             w.deeper()?
-            w.eval_op(e, op)?
+            w.eval_op(e, op) catch { q => { fail w.blame(q, e) } }
             w.depth -= 1
         },
     }
+}
+
+/// In a query every expression has a line. The innermost one is to blame.
+@inline(never)
+fn World.blame(w: World, e: Err, op: u32) -> Err {
+    if e.line != 0 || !w.pr.xq { return e.clone() }
+    if w.places.get_view(op) is .Some(p) { Err { line: p.0, module: own(w.symv(p.1)), ..e.clone() } } else { e.clone() }
 }
 
 /// Leaves item `need` of `e` alone on the stack, counting from 1, or nothing when there are not so many: the answer is then how
 /// many are missing. Of a list with commas, what comes after that item is not worked out: `($$found, error(..))[1]` is how
 /// people say "or else".
 @inline(never)
-fn World.eval_nth(mut w: World, e: u32, need: u64) -> u64 needs { Outside } fails { Err } {
+fn World.eval_nth(mut w: World, e: u32, need: u64) -> u64 needs { Outside } fails { Err } { w.nth_of(e, need) catch { q => { fail w.blame(q, e) } } }
+
+fn World.nth_of(mut w: World, e: u32, need: u64) -> u64 needs { Outside } fails { Err } {
     let base = w.st.len()
     if w.ops[e] is .Seq { at, n } {
         w.deeper()?
@@ -333,6 +346,25 @@ fn World.eval_nth(mut w: World, e: u32, need: u64) -> u64 needs { Outside } fail
         w.depth -= 1
         return left
     }
+    if w.ops[e] is .If { c, t, e: other } {
+        w.deeper()?
+        let yes = w.holds(c)?
+        let left = w.eval_nth(if yes { t } else { other }, need)?
+        w.depth -= 1
+        return left
+    }
+    if w.ops[e] is .Let { slot, e: value, body } {
+        w.deeper()?
+        let mark = w.vs.len()
+        w.eval(value)?
+        let v = w.to_vars(base)
+        w.loc[w.fp + slot.to_u64()] = v
+        let left = w.eval_nth(body, need)?
+        w.vs.truncate(mark)
+        w.depth -= 1
+        return left
+    }
+    if w.ops[e] is .For { slot, e: source, body } { return w.nth_in(slot, source, body, need)? }
     w.eval(e)?
     let k = w.count_from(base)
     if k < need {
@@ -343,6 +375,34 @@ fn World.eval_nth(mut w: World, e: u32, need: u64) -> u64 needs { Outside } fail
     w.st.truncate(base)
     w.st.push(x)
     0
+}
+
+/// The same for a loop: it ends when there is enough.
+fn World.nth_in(mut w: World, slot: u32, source: u32, body: u32, need: u64) -> u64 needs { Outside } fails { Err } {
+    w.deeper()?
+    let left = need
+    if w.ops[source] is .Seq { at, n } {
+        for i in at..at + n {
+            left = w.nth_in(slot, w.kids[i], body, left)?
+            if left == 0 { break }
+        }
+        w.depth -= 1
+        return left
+    }
+    let base = w.st.len()
+    w.eval(source)?
+    let end = w.st.len()
+    let n = w.steps_from(base)?
+    let mark = w.vs.len()
+    for i in 0..n {
+        w.bind_one(slot, w.nth_from(base, i))
+        left = w.eval_nth(body, left)?
+        w.vs.truncate(mark)
+        if left == 0 { break }
+    }
+    w.drop_under(base, end)
+    w.depth -= 1
+    left
 }
 
 /// What [[World.eval]] does for everything that has parts.
@@ -413,6 +473,21 @@ fn World.eval_op(mut w: World, e: u32, op: Op) needs { Outside } fails { Err } {
         },
         _ => w.eval_more(op)?,
     }
+}
+
+/// `[a, b]`. This is a function of its own because of what it takes from the stack.
+@inline(never)
+fn World.square(mut w: World, at: u32, n: u32) needs { Outside } fails { Err } {
+    let ms: Vec<Val> = []
+    for i in 0..n {
+        let base = w.st.len()
+        let k = w.kids[at + i]
+        w.eval(k)?
+        w.expand(base)?
+        ms.push(w.keep(base))
+    }
+    let a = w.mk_arr(ms)
+    w.st.push(a)
 }
 
 /// The less common instructions: kept apart so that the frames of [[World.eval]] stay small.
@@ -554,6 +629,11 @@ fn World.eval_more(mut w: World, op: Op) needs { Outside } fails { Err } {
             w.eval(e)?
             if !w.stack_is(base, ty) { fail err("XPDY0050", "treat as ${w.show_sty(ty)} does not hold") }
         },
+        .Check { e, ty, role } => {
+            let base = w.st.len()
+            w.eval(e)?
+            if !w.stack_is(base, ty) { fail w.unfit(base, ty, role) }
+        },
         .Castable { e, ty, sc } => {
             let base = w.st.len()
             w.eval(e)?
@@ -636,18 +716,7 @@ fn World.eval_more(mut w: World, op: Op) needs { Outside } fails { Err } {
             }
             w.st.push(.Map(m))
         },
-        .Square { at, n } => {
-            let ms: Vec<Val> = []
-            for i in 0..n {
-                let base = w.st.len()
-                let k = w.kids[at + i]
-                w.eval(k)?
-                w.expand(base)?
-                ms.push(w.keep(base))
-            }
-            let a = w.mk_arr(ms)
-            w.st.push(a)
-        },
+        .Square { at, n } => w.square(at, n)?,
         .Curly(e) => {
             let base = w.st.len()
             w.eval(e)?
@@ -988,7 +1057,8 @@ fn World.operand_v(mut w: World, e: u32, v1: bool) -> Option<Item> needs { Outsi
 
 fn World.eval_path(mut w: World, a: u32, b: u32) needs { Outside } fails { Err } {
     let base = w.st.len()
-    w.eval(a)?
+    // Numbers among the nodes that another step is taken from are to blame on that step, as with Saxon.
+    w.eval(a) catch { e => { fail if w.pr.xq && e.code == "XPTY0018" { Err { code: "XPTY0019", ..e } } else { e } } }
     let end = w.st.len()
     let n = end - base
     if n == 0 { return }
@@ -1128,6 +1198,17 @@ fn World.holds(mut w: World, e: u32) -> bool needs { Outside } fails { Err } {
 }
 
 fn World.quantified(mut w: World, slot: u32, e: u32, body: u32, some: bool) -> bool needs { Outside } fails { Err } {
+    if w.ops[e] is .Seq { at, n } {
+        // One after the other, as the answer may be known before the last.
+        w.deeper()?
+        let r = !some
+        for i in 0..n {
+            r = w.quantified(slot, w.kids[at + i], body, some)?
+            if r == some { break }
+        }
+        w.depth -= 1
+        return r
+    }
     let base = w.st.len()
     w.eval(e)?
     let n = w.count_from(base)
@@ -1241,6 +1322,62 @@ fn World.in_big_range(mut w: World, op: Cmp, e: u32, lo: u32, hi: u32) -> bool n
 
 fn World.general(mut w: World, op: Cmp, a: u32, b: u32, sc: u32, v1: bool) -> bool needs { Outside } fails { Err } {
     if !v1 && w.small_holds(op, a, b) is .Some(r) { return r }
+    if !v1 && (w.ops[a] is .Seq { .. } && w.may_fail(a) || w.ops[b] is .Seq { .. } && w.may_fail(b)) { return w.general_parts(op, a, b, sc)? }
+    w.general_all(op, a, b, sc, v1)?
+}
+
+/// Is there more in this list than constants and variables?
+fn World.may_fail(w: World, e: u32) -> bool {
+    if w.ops[e] is .Seq { at, n } { for i in at..at + n { if !(w.ops[w.kids[i]] is .Lit(_) | .Local(_)) { return true } } }
+    false
+}
+
+/// `(1, error()) = 1` is true, as the answer is known before the error. So the parts of a list are worked out one by one, each of them once, and compared as they come.
+@inline(never)
+fn World.general_parts(mut w: World, op: Cmp, a: u32, b: u32, sc: u32) -> bool needs { Outside } fails { Err } {
+    let left: Vec<u32> = []
+    let right: Vec<u32> = []
+    w.parts_of(a, mut left)
+    w.parts_of(b, mut right)
+    let done: Vec<Vec<Item>> = []
+    let base = w.st.len()
+    // With nothing on the other side, the answer is known at once.
+    if right.len() == 1 {
+        w.eval(right[0])?
+        if w.st.len() == base { return false }
+        done.push([w.st[i] for i in base..w.st.len()])
+        w.st.truncate(base)
+    }
+    for p in left {
+        w.eval(p)?
+        let mine: Vec<Item> = [w.st[i] for i in base..w.st.len()]
+        w.st.truncate(base)
+        if mine.len() == 0 { continue }
+        for k in 0..right.len() {
+            if k == done.len() {
+                w.eval(right[k])?
+                done.push([w.st[i] for i in base..w.st.len()])
+                w.st.truncate(base)
+            }
+            if done[k].len() == 0 { continue }
+            for x in mine { w.st.push(x) }
+            let mid = w.st.len()
+            for x in done[k] { w.st.push(x) }
+            if w.general_on(op, base, mid, sc)? { return true }
+        }
+    }
+    false
+}
+
+/// The parts of a list, and of lists in it.
+fn World.parts_of(w: World, e: u32, mut out: Vec<u32>) {
+    let todo: Vec<u32> = [e]
+    while (try todo.pop()).ok() is .Some(x) {
+        if w.ops[x] is .Seq { at, n } { for i in 0..n { todo.push(w.kids[at + n - 1 - i]) } } else { out.push(x) }
+    }
+}
+
+fn World.general_all(mut w: World, op: Cmp, a: u32, b: u32, sc: u32, v1: bool) -> bool needs { Outside } fails { Err } {
     if !v1 && w.is_single(a) && w.is_single(b) {
         let .Some(p) = w.operand(a)? else { return false }
         let .Some(q) = w.operand(b)? else { return false }
@@ -1258,6 +1395,11 @@ fn World.general(mut w: World, op: Cmp, a: u32, b: u32, sc: u32, v1: bool) -> bo
     let mid = w.st.len()
     w.eval(b)?
     if v1 { return w.general_v1(op, base, mid, sc)? }
+    w.general_on(op, base, mid, sc)?
+}
+
+/// Compares what is on the stack from `base` to `mid` with what comes after it, and takes both away.
+fn World.general_on(mut w: World, op: Cmp, base: u64, mid: u64, sc: u32) -> bool fails { Err } {
     w.atomize_part(base, mid)?
     let coll = w.scs[sc].coll
     w.cmp_nsm = w.scs[sc].nsm
@@ -1512,6 +1654,15 @@ fn World.convert(mut w: World, base: u64, ty: u32, role: u32) fails { Err } {
     }
 }
 
+/// Why what is above `base` is not of the type `ty`.
+@inline(never)
+fn World.unfit(w: World, base: u64, ty: u32, role: u32) -> Err {
+    let n = w.count_from(base)
+    if w.stys[ty].occ.allows(n) { for i in 0..n { let x = w.nth_from(base, i); if !w.item_is(x, w.stys[ty].it) { return w.misfit(x, ty, role) } } }
+    let (code, what) = role_code(w.symv(role))
+    err(code, "$what must be ${w.show_sty(ty)}, not ${if n == 0 { "empty" } else { "$n items" }}")
+}
+
 fn World.misfit(w: World, x: Item, ty: u32, role: u32) -> Err {
     let (code, what) = role_code(w.symv(role))
     err(code, "$what must be ${w.show_sty(ty)}, not ${w.show_kind(x)}")
@@ -1552,7 +1703,7 @@ fn World.eval_fn(mut w: World, f: u32, at: u32, n: u32, sc: u32) needs { Outside
     let a = Args { b: [base; 7], n }
     for i in 0..n {
         let k = w.kids[at + i]
-        if n == 1 && w.ops[k] is .Seq { .. } && w.builtins[f].f is .Head | .Exists | .Empty { let _ = w.eval_nth(k, 1)? } else { w.eval(k)? }
+        if n == 1 && w.ops[k] is .Seq { .. } | .For { .. } | .Let { .. } | .If { .. } && w.builtins[f].f is .Head | .Exists | .Empty { let _ = w.eval_nth(k, 1)? } else { w.eval(k)? }
         a.b[i + 1] = w.st.len()
     }
     let end = w.st.len()
@@ -2059,10 +2210,10 @@ fn World.eval_lookup(mut w: World, e: u32, key: u32) needs { Outside } fails { E
 fn World.global(mut w: World, g: u32) -> Val needs { Outside } fails { Err } {
     match w.globals[g].state {
         .Done => { return w.globals[g].val },
-        .Busy => { fail err("XTDE0640", "the variable $$${w.eqname(w.globals[g].name)} depends on itself") },
+        .Busy => { fail err(if w.pr.xq { "XQDY0054" } else { "XTDE0640" }, "the variable $$${w.eqname(w.globals[g].name)} depends on itself") },
         .New => {},
     }
-    if w.globals[g].required { fail err("XTDE0050", "the parameter $$${w.eqname(w.globals[g].name)} has no value") }
+    if w.globals[g].required { fail if w.pr.xq { err("XPDY0002", "the external variable $$${w.eqname(w.globals[g].name)} has no value") } else { err("XTDE0050", "the parameter $$${w.eqname(w.globals[g].name)} has no value") } }
     w.globals[g].state = .Busy
     let m = w.save()
     let v = w.global_value(g) catch {
@@ -2084,7 +2235,7 @@ fn World.global_value(mut w: World, g: u32) -> Val needs { Outside } fails { Err
     let lb = w.loc.len()
     for _ in 0..w.globals[g].slots { w.loc.push(Val {}) }
     w.fp = lb
-    w.cx = if w.globals[g].pkg == w.pr.main { w.gcx } else { Focus {} }
+    w.cx = if w.globals[g].pkg == w.pr.main || w.pr.xq { w.gcx } else { Focus {} }
     let xc = w.xc
     w.xc = XCx { temp: true }
     w.tree = false

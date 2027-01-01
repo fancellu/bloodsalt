@@ -65,7 +65,7 @@ pub fn filled(page: str) -> str needs { std.sys.Fs, std.sys.Stdio, std.sys.Threa
                 path = rest[..k].clone()
                 text = part(path, rest[k + 2..])?
             } else { text = read(path)? }
-            kind = if path.ends_with(".blood") { "blood" } else if path.ends_with(".java") { "java" } else if path.ends_with(".json") { "json" } else if path.ends_with(".csv") { "" } else { "xml" }
+            kind = if path.ends_with(".blood") { "blood" } else if path.ends_with(".java") { "java" } else if path.ends_with(".json") { "json" } else if path.ends_with(".xq") || path.ends_with(".xqm") { "xquery" } else if path.ends_with(".csv") { "" } else { "xml" }
         } else { continue }
         // What was there goes.
         if i < lines.len() && lines[i].starts_with("```") {

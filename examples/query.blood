@@ -1,0 +1,47 @@
+/// A query in a text, and answers as values of Blood: XQuery for what would be a loop otherwise.
+namespace examples.query
+
+const BOOKS: salt.SourceUri = salt.SourceUri.of("app:/data/books.xml")
+
+/// The compiler reads this one too. Leave out a `return`, and `blood check` refuses this program.
+@derive(salt.Xquery)
+struct Queries {
+    shelves: str = """
+    declare option output:method "json";
+    declare variable $$max as xs:decimal external := 1000;
+    array {
+        for $$b in //book
+        where $$b/price <= $$max
+        group by $$genre := string($$b/@genre)
+        order by count($$b) descending, $$genre
+        return map { "genre": $$genre, "books": count($$b), "total": sum($$b/price ! xs:decimal(.)) }
+    }
+    """
+}
+
+@derive(std.Json)
+struct Shelf { genre: str, books: i64, total: f64 }
+
+fn shelves(max: f64) -> Vec<Shelf> needs { std.sys.Fs, std.sys.Stdio } fails { salt.Err } {
+    provide { examples.Folder("examples") } {
+        // As a text it becomes what the query declares: a decimal.
+        let json = salt.Query.parse(Queries {}.shelves)?.param("max", "$max").run(BOOKS)?
+        std.json.decode<Vec<Shelf>>(json) catch { _ => { fail salt.err("", "the query gives something else than shelves: $json") } }
+    }
+}
+
+fn run() -> str needs { std.sys.Fs, std.sys.Stdio } fails { salt.Err } {
+    let out: str = ""
+    for s in shelves(25.0)? { out.push("${s.genre}: ${s.books} for ${s.total}\n") }
+    out
+}
+
+pub fn main() -> u8 fails { std.sys.IoError } { provide { std.sys.Host } { examples.show(try run())? } }
+
+test "the cheap ones" {
+    provide { std.sys.Host } {
+        assert run()? == "horror: 3 for 25.7\nscience: 1 for 24.0\n"
+        assert shelves(1000.0)?.len() == 3
+        assert shelves(1.0)?.len() == 0
+    }
+}

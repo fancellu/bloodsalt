@@ -1,13 +1,15 @@
 /// All examples in one program: `blood run examples.build.main`, and then `build/examples/examples hello`.
 namespace examples
 
-const NAMES: [str; 12] = ["hello", "xpath", "books", "sales", "orders", "site", "prices", "errors", "mistakes", "swap", "docbook", "deep"]
+const NAMES: [str; 14] = ["hello", "xpath", "query", "invoices", "books", "sales", "orders", "site", "prices", "errors", "mistakes", "swap", "docbook", "deep"]
 
 /// What an example prints.
 fn output(name: str) -> str needs { std.sys.Fs, std.sys.Stdio, std.sys.Threads } fails { salt.Err } {
     match name {
         "hello" => examples.hello.run()?,
         "xpath" => examples.xpath.run()?,
+        "query" => examples.query.run()?,
+        "invoices" => examples.invoices.run()?,
         "books" => examples.books.run()?,
         "sales" => examples.sales.run()?,
         "orders" => examples.orders.run()?,

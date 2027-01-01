@@ -1,0 +1,301 @@
+namespace salt
+
+// Expressions that only XQuery has, apart from those that make nodes and FLWOR.
+
+/// What begins with a keyword, or `.None` when this is something that XPath has too.
+fn World.xq_single(mut w: World, mut c: Comp) -> Option<u32> fails { Err } {
+    let old = c.i
+    // All of these are names as well: `for/let` is a path. What comes after them decides.
+    match c.at(0) {
+        'f' => if c.word("for")? {
+            c.ws()?
+            if c.at(0) == '$' || c.words2("tumbling", "window")? || c.words2("sliding", "window")? {
+                c.i = old
+                return .Some(w.flwor(mut c)?)
+            }
+        },
+        'l' => if c.word("let")? {
+            c.ws()?
+            if c.at(0) == '$' {
+                c.i = old
+                return .Some(w.flwor(mut c)?)
+            }
+        },
+        's' => if c.word("switch")? {
+            c.ws()?
+            if c.at(0) == '(' { return .Some(w.switch(mut c)?) }
+        },
+        't' => if c.word("typeswitch")? {
+            c.ws()?
+            if c.at(0) == '(' { return .Some(w.typeswitch(mut c)?) }
+        } else if c.word("try")? {
+            c.ws()?
+            if c.at(0) == '{' { return .Some(w.try_catch(mut c)?) }
+        },
+        _ => {},
+    }
+    c.i = old
+    .None
+}
+
+/// What can stand where XPath has a literal or a call, or `.None` when it is that.
+fn World.xq_primary(mut w: World, mut c: Comp) -> Option<u32> fails { Err } {
+    match c.at(0) {
+        '<' => { return .Some(w.direct(mut c)?) },
+        '`' => { return if c.sees("``[") { .Some(w.string_ctor(mut c)?) } else { .None } },
+        '(' => { return if c.at(1) == '#' { .Some(w.pragma(mut c)?) } else { .None } },
+        '%' => {
+            let (_, seen) = w.annotations(mut c)?
+            if seen > 0 { fail err("XQST0125", "a function without a name cannot be %public or %private") }
+            if !c.word("function")? { fail c.bad("function is missing after an annotation") }
+            return .Some(w.inline_fn(mut c)?)
+        },
+        'a' | 'c' | 'd' | 'e' | 'n' | 'o' | 'p' | 't' | 'u' | 'v' => {},
+        _ => { return .None },
+    }
+    let e = ncname_end(c.s, c.i)
+    let word = own(c.s[c.i..e])
+    let old = c.i
+    let r: Option<u32> = match word {
+        "element" | "attribute" | "processing-instruction" | "namespace" => w.computed(mut c, word)?,
+        "document" | "text" | "comment" | "ordered" | "unordered" => {
+            c.i = e
+            c.ws()?
+            if c.at(0) != '{' { .None } else {
+                let v = w.enclosed(mut c)?
+                .Some(match word {
+                    "document" => { let b = w.content_of(c, v); w.do_op(.Doc, [b], c.sc.base) },
+                    "text" => { let a = w.atoms(v); w.do_op(.TextOf, [a], 0) },
+                    "comment" => { let t = w.joined(v); w.do_op(.Comment, [t], 0) },
+                    // The order is always that of the document.
+                    _ => v,
+                })
+            }
+        },
+        "validate" => {
+            c.i = e
+            c.ws()?
+            if c.at(0) == '{' || c.words2("strict", "{")? || c.sees_word("strict")? || c.sees_word("lax")? || c.sees_word("type")? {
+                let _ = c.word("strict")? || c.word("lax")?
+                if c.word("type")? { let _ = c.raw_name()? }
+                c.ws()?
+                if c.at(0) == '{' { fail err("XQST0009", "nothing can be validated without schemas") }
+            }
+            .None
+        },
+        _ => .None,
+    }
+    if r is .None { c.i = old }
+    r
+}
+
+/// `(# name text #) { expr }`. We know no pragmas, so it is the expression that counts.
+fn World.pragma(mut w: World, mut c: Comp) -> u32 fails { Err } {
+    while c.eat("(#")? {
+        let raw = c.need_name()?
+        let _ = w.resolve_raw(c, raw, 0)?
+        if !is_ws(c.at(0)) && !c.sees("#)") { fail c.bad("a space is missing after the name of a pragma") }
+        c.i = (try c.s.find_from("#)", c.i)).ok() ?? { fail c.bad("a pragma has no end") }
+        c.i += 2
+    }
+    c.need("{")?
+    if c.eat("}")? { fail err("XQST0079", "no pragma is known here, and there is no expression to take its place") }
+    let e = w.expr(mut c)?
+    c.need("}")?
+    e
+}
+
+/// `` ``[text `{expr}` text]`` ``.
+fn World.string_ctor(mut w: World, mut c: Comp) -> u32 fails { Err } {
+    c.i += 3
+    let parts: Vec<u32> = []
+    while true {
+        let from = c.i
+        while c.i < c.s.len() && !c.sees("]``") && !c.sees("`{") { c.i += 1 }
+        if c.i >= c.s.len() { fail c.bad("``[ has no ]``") }
+        if c.i > from { parts.push(w.lit_str(own(c.s[from..c.i]))) }
+        if c.sees("]``") { break }
+        c.i += 2
+        if c.eat("}`")? { continue }
+        let e = w.expr(mut c)?
+        if !c.eat("}`")? { fail c.bad("`{ has no }`") }
+        parts.push(w.joined(e))
+    }
+    c.i += 3
+    let (at, n) = w.list(parts)
+    w.op(.Concat { at, n })
+}
+
+/// A variable and what is worked out with it, or only that when nobody asks for the variable. `from` and `to` are where
+/// its value is in `log`.
+fn World.let_op(mut w: World, mut c: Comp, slot: u32, e: u32, body: u32, from: u64, to: u64) -> u32 {
+    if c.uses(slot) > 0 { return w.op(.Let { slot, e, body }) }
+    c.unuse(from, to)
+    body
+}
+
+fn World.typeswitch(mut w: World, mut c: Comp) -> u32 fails { Err } {
+    let v = w.paren(mut c)?
+    let mark = c.mark()
+    let slot = c.declare(NONE)
+    let cases: Vec<(Vec<u32>, u32)> = []
+    let other = NONE
+    while other == NONE {
+        let last = c.word("default")?
+        if !last && !c.word("case")? { fail c.bad("case or default is missing in typeswitch") }
+        c.ws()?
+        let m = c.mark()
+        let name = NONE
+        if c.at(0) == '$' {
+            name = w.for_var(mut c)?
+            if !last && !c.word("as")? { fail c.bad("as is missing after a variable of typeswitch") }
+        }
+        let types: Vec<u32> = []
+        while !last {
+            types.push(w.seq_type(mut c)?)
+            if !c.eat("|")? { break }
+        }
+        if !c.word("return")? { fail c.bad("return is missing in typeswitch") }
+        let s = if name == NONE { NONE } else { c.declare(name) }
+        let body = w.single(mut c)?
+        if s != NONE {
+            let e = w.op(.Local(slot))
+            body = w.let_op(mut c, s, e, body, c.log.len(), c.log.len())
+        }
+        c.release(m)
+        if last { other = body } else { cases.push((types, body)) }
+    }
+    c.release(mark)
+    if cases.len() == 0 { fail c.bad("typeswitch needs a case") }
+    let e = other
+    for i in 0..cases.len() {
+        let k = cases[cases.len() - 1 - i]
+        let any = NONE
+        for ty in k.0 {
+            let l = w.op(.Local(slot))
+            let t = w.op(.InstOf { e: l, ty })
+            any = if any == NONE { t } else { w.op(.Or { a: any, b: t }) }
+        }
+        e = w.op(.If { c: any, t: k.1, e })
+    }
+    w.op(.Let { slot, e: v, body: e })
+}
+
+fn World.switch(mut w: World, mut c: Comp) -> u32 fails { Err } {
+    let v = w.paren(mut c)?
+    let sc = w.sc_of(c.sc)
+    let mark = c.mark()
+    let slot = c.declare(NONE)
+    let cases: Vec<(Vec<u32>, u32)> = []
+    while c.word("case")? {
+        let list: Vec<u32> = [w.single(mut c)?]
+        while c.word("case")? { list.push(w.single(mut c)?) }
+        if !c.word("return")? { fail c.bad("return is missing in switch") }
+        cases.push((list, w.single(mut c)?))
+    }
+    if cases.len() == 0 { fail c.bad("switch needs a case") }
+    if !c.words2("default", "return")? { fail c.bad("default return is missing in switch") }
+    let e = w.single(mut c)?
+    c.release(mark)
+    for i in 0..cases.len() {
+        let k = cases[cases.len() - 1 - i]
+        let any = NONE
+        for x in k.0 {
+            let t = w.do_op(.Case, [x, sc], slot)
+            any = if any == NONE { t } else { w.op(.Or { a: any, b: t }) }
+        }
+        e = w.op(.If { c: any, t: k.1, e })
+    }
+    let ty = w.sty(.Atom(.Any), .Opt)
+    let role = w.sym("what switch looks at")
+    let a = w.op(.Convert { e: v, ty, role })
+    w.op(.Let { slot, e: a, body: e })
+}
+
+/// The same as `xsl:try` with its `xsl:catch`.
+fn World.try_catch(mut w: World, mut c: Comp) -> u32 fails { Err } {
+    let body = w.enclosed(mut c)?
+    let list: Vec<Catch> = []
+    while c.word("catch")? {
+        let tests: Vec<u32> = []
+        while true {
+            // Names of errors are like those of attributes: without a prefix they are in no namespace.
+            c.ws()?
+            let from = c.i
+            let t = w.node_test(mut c, K_ATTR)?
+            if c.s[from..c.i].contains("(") { fail c.bad("catch takes names of errors") }
+            w.err_tests.push(w.tests[t].name)
+            tests.push((w.err_tests.len() - 1).to_u32())
+            if !c.eat("|")? { break }
+        }
+        let mark = c.mark()
+        let more = w.name_in(NS_ERR, "additional")
+        let extra = c.declare(more)
+        let slot = NONE
+        for v in ["code", "description", "value", "module", "line-number", "column-number"] {
+            let q = w.name_in(NS_ERR, v)
+            let s = c.declare(q)
+            if slot == NONE { slot = s }
+        }
+        let e = w.enclosed(mut c)?
+        // We have nothing additional to say.
+        let nil = w.op(.Nil)
+        let e = w.let_op(mut c, extra, nil, e, c.log.len(), c.log.len())
+        c.release(mark)
+        let (at, n) = w.list(tests)
+        list.push(Catch { errors: at, nerrors: n, e, slot })
+    }
+    if list.len() == 0 { fail c.bad("catch is missing after try") }
+    let at = w.catches.len().to_u32()
+    for k in list { w.catches.push(k) }
+    w.do_op(.Try, [body, at, list.len().to_u32()], 1)
+}
+
+// ---- References ------------------------------------------------------------------------------------------------------
+
+/// `&lt;`, `&#65;` and their like, from the `&` at `c.i` on.
+fn Comp.reference(mut c: Comp) -> str fails { Err } {
+    let b: [u8] = c.s
+    let e = c.i + 1
+    while e < b.len() && (std.text.is_ascii_alnum(b[e]) || b[e] == '#') { e += 1 }
+    if e >= b.len() || b[e] != ';' { fail c.bad("& has to be written as &amp;, or a reference has no ;") }
+    let r = own(c.s[c.i + 1..e])
+    let s = referred(r, c.q.xml11)?
+    c.i = e + 1
+    s
+}
+
+/// What a reference stands for.
+fn referred(r: str, xml11: bool) -> str fails { Err } {
+    match r { "lt" => { return "<" }, "gt" => { return ">" }, "amp" => { return "&" }, "quot" => { return "\"" }, "apos" => { return "'" }, _ => {} }
+    let b: [u8] = r
+    let hex = b.len() > 1 && b[1] == 'x'
+    let from: u64 = if hex { 2 } else { 1 }
+    if b.len() <= from || b[0] != '#' { fail err("XPST0003", "&$r; stands for nothing") }
+    let v: u32 = 0
+    for i in from..b.len() {
+        let d: u32 = if std.text.is_ascii_digit(b[i]) { (b[i] - 48).to_u32() } else if hex && b[i] >= 'a' && b[i] <= 'f' { (b[i] - 87).to_u32() } else if hex && b[i] >= 'A' && b[i] <= 'F' { (b[i] - 55).to_u32() } else { fail err("XPST0003", "&$r; stands for nothing") }
+        v = std.num.min(v * (if hex { 16 } else { 10 }) + d, 0x20_0000)
+    }
+    if !(is_xml_char(v) || xml11 && v > 0 && v < 32) { fail err("XQST0090", "&$r; is no character of XML") }
+    let s: str = ""
+    s.push_scalar(std.text.Char(v))
+    s
+}
+
+/// A text of a query without its references. In XPath, `&` is only a character.
+fn Comp.plain(c: Comp, s: str) -> str fails { Err } {
+    if !c.q.on || !s.contains("&") { return own(s) }
+    let d = Comp { s: own(s) }
+    d.q.on = true
+    d.q.xml11 = c.q.xml11
+    let out: str = ""
+    while d.i < d.s.len() {
+        if d.at(0) == '&' { out.push(d.reference()?) } else {
+            let e = (try d.s.find_from("&", d.i)).ok() ?? d.s.len()
+            out.push(d.s[d.i..e])
+            d.i = e
+        }
+    }
+    out
+}

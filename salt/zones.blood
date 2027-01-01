@@ -5,6 +5,17 @@ namespace salt
 /// Minutes east of UTC, and an abbreviation such as `EST`.
 struct ZoneTime { min: i64, abbr: str }
 
+/// What people in a country call a distance from UTC at a moment, or nothing. Like Saxon, we only know that for two countries, and for India everywhere.
+fn zone_in(country: str, t: i64, tz: i16) -> str {
+    let (place, summer): (str, i64) = match std.text.ascii_lower_str(country) { "us" => ("America/New_York", -240), "uk" | "gb" => ("Europe/London", 60), _ => { return "" } }
+    let .Some(z) = zone_at(place, t) else { return "" }
+    if z.min == summer {
+        match tz { 330 => "IST", 120 => "CEST", 60 => "BST", 0 => "GMT", -240 => "EDT", -300 => "CDT", -360 => "MDT", -420 => "PDT", -480 => "AKDT", -540 => "HDT", _ => "" }
+    } else {
+        match tz { 330 => "IST", 60 => "CET", 0 => "GMT", -300 => "EST", -360 => "CST", -420 => "MST", -480 => "PST", -540 => "AKST", -600 => "HST", _ => "" }
+    }
+}
+
 /// What holds in a zone at a moment, in seconds since 1970. [[None]] when there is no zone with this name.
 fn zone_at(name: str, t: i64) -> Option<ZoneTime> {
     let line = zone_line(name)?

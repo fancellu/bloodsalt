@@ -532,7 +532,7 @@ fn World.try_run(mut w: World, at: u32, x: u32) needs { Outside } fails { Err } 
     }
     let .Err(e) = r else { return }
     let e = e.clone()
-    if e.fatal || e.code == "XTDE0640" && e.ns.is_empty() { fail e }
+    if e.fatal || !w.pr.xq && e.code == "XTDE0640" && e.ns.is_empty() { fail e }
     if x == 0 && w.st.len() > b { fail err("XTDE3530", "the output of xsl:try cannot be taken back: ${e.code} ${e.msg}") }
     // What was being worked out when it happened can be tried again.
     w.restore(m)

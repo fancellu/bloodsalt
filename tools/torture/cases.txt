@@ -246,3 +246,93 @@ XPDY0130: every $x in 1 to 10000000000 satisfies $x > 0
 ok: xs:dayTimeDuration('P' || string-join((1 to 1000000) ! '0') || '1D')
 ok: string-length(normalize-unicode(string-join(((1 to 100000) ! codepoints-to-string(768), (1 to 100000) ! codepoints-to-string(790))), 'NFD'))
 FOCH0004: contains(string-join((1 to 100000) ! '0'), '1', 'http://www.w3.org/2013/collation/UCA?numeric=yes')
+
+# The same for queries: the body of a function local:g($n), which calls it.
+[query call]
+<a>{local:g(1)}</a>
+<a b="{local:g(1)}"/>
+element {local:g(1)} {}
+element a {local:g(1)}
+attribute a {local:g(1)}
+document {local:g(1)}
+text {local:g(1)}
+comment {local:g(1)}
+processing-instruction a {local:g(1)}
+namespace a {local:g(1)}
+``[`{local:g(1)}`]``
+for $a at $p in (1, 2) return local:g($p)
+for $a allowing empty in local:g(1) return $a
+for $a in (1, 2) where local:g($a) return 1
+for $a in (1, 2) order by local:g($a) return 1
+for $a in (1, 2) order by $a return local:g($a)
+for $a in (1, 2) group by $b := local:g($a) return 1
+for $a in (1, 2) group by $a return (local:g($a), 1)
+for $a in (1, 2) count $c return (local:g($c), 1)
+for tumbling window $w in (1, 2) start when local:g(1) return 1
+for sliding window $w in (1, 2) start when true() end when local:g(1) return 1
+for tumbling window $w in (1, 2) start when true() return (local:g($w), 1)
+switch (local:g(1)) case 1 return 1 default return 2
+switch (1) case local:g(1) return 1 default return 2
+switch (1) case 1 return (local:g(1), 1) default return 2
+typeswitch (local:g(1)) case xs:integer return 1 default return 2
+typeswitch (1) case xs:integer return (local:g(1), 1) default return 2
+ok: try { local:g(1) } catch * { 1 }
+try { error() } catch * { local:g(1), 1 }
+let $a as xs:integer := local:g(1) return ($a, 1)
+let $f := function() { <a>{local:g(1)}</a> } return ($f(), 1)
+for $a in 1 to 20 for $b in 1 to 20 where $b = local:g($a) return 1
+(1, local:g(1)) = 2
+XQDY0054: $gl
+
+[query nest]
+<a>~</a>
+<a>{~}</a>
+<a b="{~}"/>
+element a {~}
+document {~}
+<a b="{<a b='{~}'/>}"/>
+for $a in 1 order by $a return ~
+for $a in 1 group by $a return ~
+let $a := 1 return if ($a) then ~ else 2
+switch (1) case 1 return ~ default return 2
+typeswitch (1) case xs:integer return ~ default return 2
+try {~} catch * {1}
+unordered {~}
+``[`{~}`]``
+count(function() {~})
+
+[query repeat]
+<a>~<b/>~</a>
+<a>~{1}~</a>
+<a ~ ~/>
+~for $a in 1 ~return 1
+let $a := 1 ~let $a := $a + 1 ~return $a
+let $a := 1 ~where $a ~return 1
+for $a in 1 ~order by $a ~return 1
+for $a in 1 ~group by $a ~return 1
+(1, ~(# xs:a #) {2}, ~3)
+<a>~&lt;~</a>
+"~&lt;~"
+<a b="~{1}~"/>
+switch (1) ~case 2 return 1 ~default return 1
+typeswitch (1) ~case xs:string return 1 ~default return 1
+try {error()} ~catch a {1} ~catch * {1}
+``[~`{1}`~]``
+~(# xs:a #)~{1}
+
+# These have to be quick.
+[query]
+count(for $i in 1 to 300000 order by -$i return $i)
+count(for $i in 1 to 300000 group by $k := $i mod 1000 return count($i))
+count(<r>{for $i in 1 to 300000 return <a n="{$i}">{$i}</a>}</r>/a)
+let $a := <r>{for $i in 1 to 20000 return <x k="{$i}"/>}</r> return count(for $x in $a/x, $y in $a/x where $x/@k = $y/@k return 1)
+declare function local:even($n) { if ($n = 0) then true() else local:odd($n - 1) }; declare function local:odd($n) { if ($n = 0) then false() else local:even($n - 1) }; local:even(1000000)
+exists(for $i in 1 to 1000000000 where $i mod 2 = 0 return $i)
+count(for tumbling window $w in 1 to 300000 start at $s when true() end at $e when $e - $s = 9 return sum($w))
+string-length(string-join(for $i in 1 to 100000 count $c return $c || ""))
+
+[query deep tree]
+<r>{.}</r>
+declare copy-namespaces no-preserve, no-inherit; <r>{.}</r>
+count(for $a in //a order by count($a/@*) return $a)
+XPDY0130: declare function local:f($n) { element a {$n/node() ! local:f(.)} }; local:f(.)

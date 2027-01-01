@@ -231,6 +231,52 @@ BODIES = {
     "current-group fn": """<xsl:for-each-group select="R" group-starting-with=".[. mod 50000 = 1]"><xsl:sequence select="count(current-group()), position()"/></xsl:for-each-group>""",
 }
 
+# What only a query has.
+QUERIES = [
+    "count((R, 1))",
+    "string-length(string(<a>{R}</a>))",
+    "string-length(<a b='{R}'/>/@b)",
+    "string-length(text {R})",
+    "string-length(element a {R, 1})",
+    "string-length(comment {R})",
+    "string-length(``[`{R}`]``)",
+    "count(for $a in 1 to 2 return R)",
+    "count(for $a at $p in R return $p)",
+    "sum(for $a in R return $a)",
+    "count(for $a allowing empty in R return $a)",
+    "let $a := R return count(($a, $a))",
+    "sum(for $a in R order by -$a return $a)",
+    "for $a in (1, 2) let $b := R order by $a return count($b)",
+    "for $a in (1, 2, 3) let $b := R group by $k := $a mod 2 return count($b)",
+    "for $a in (1, 2) let $b := R group by $a return sum($b)",
+    "count(for $a in (1, 2) order by $a return R)",
+    "count(for $a in (1, 2) group by $a return R)",
+    "for $a in (1, 2) order by R return $a",
+    "for $a in (1, 2) group by $b := R return $a",
+    "sum(for $a in R count $c return $c)",
+    "count(for tumbling window $w in R start at $s when true() end at $e when $e - $s = 9 return $w)",
+    "for tumbling window $w in R start at $s when $s = 1 return count($w)",
+    "count(for tumbling window $w in (1, 2) start when true() return R)",
+    "switch (R) case 1 return 1 default return 2",
+    "switch (1) case R return 1 default return 2",
+    "typeswitch (R) case xs:integer+ return 1 default return 2",
+    "typeswitch (R) case $a as xs:integer+ return count($a) default return 2",
+    "count(try { R } catch * { 1 })",
+    "count(try { error() } catch * { R })",
+    "let $a as xs:integer+ := R return count($a)",
+    "let $a as xs:integer := R return count($a)",
+    "let $a as xs:string+ := R return count($a)",
+    "for $a as xs:integer in R where $a = 7 return $a",
+    "count(for $a in (1, 2) for $b in R where $b = $a return $b)",
+    "count(for $a in 1 to 20 for $b in (1 to 20) ! string(.) where $b = (R) ! string(.) return $b)",
+    "declare function local:f($a) { count($a), $a[3] }; local:f(R)",
+    "declare function local:f($a as xs:integer+) as xs:integer+ { $a }; count(local:f(R))",
+    "declare variable $a := R; count($a)",
+    "(1, R) = 5",
+    "some $a in (R, 1) satisfies $a = 149999",
+    "count((for $a in R return $a + 1)[5])",
+]
+
 HEAD = """<xsl:stylesheet version="3.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform" xmlns:xs="http://www.w3.org/2001/XMLSchema"
  xmlns:map="http://www.w3.org/2005/xpath-functions/map" xmlns:f="urn:f" exclude-result-prefixes="#all"><xsl:output method="text"/>
 <xsl:template match="." mode="r n"><xsl:sequence select="1 to 150000"/></xsl:template>
@@ -268,13 +314,18 @@ def instruction(name, folder):
     return answers
 
 
+def query(text):
+    texts = [re.sub(r"\bR\b", r, text) for r in ("(1 to 150000)", "(1 to 150000)[. > 0]")]
+    return [text] + [run(f"-qs:{t}", "!omit-xml-declaration=yes") for t in texts]
+
+
 def main():
     bad = 0
     with tempfile.TemporaryDirectory() as folder, ThreadPoolExecutor(12) as pool:
-        jobs = [pool.submit(expression, e) for e in EXPRESSIONS] + [pool.submit(instruction, b, folder) for b in BODIES]
+        jobs = [pool.submit(expression, e) for e in EXPRESSIONS] + [pool.submit(instruction, b, folder) for b in BODIES] + [pool.submit(query, q) for q in QUERIES]
         for job in jobs:
             name, a, b = job.result()
-            if a != b or "TIMEOUT" in a or a.startswith(("XPST", "XTSE")) and name in BODIES:
+            if a != b or "TIMEOUT" in a or a.startswith(("XPST", "XTSE", "XQST")) and (name in BODIES or name in QUERIES):
                 bad += 1
                 print(f"{name}\n    as a range   {a[:140]!r}\n    written out  {b[:140]!r}")
     print(f"{bad} of {len(jobs)} differ")

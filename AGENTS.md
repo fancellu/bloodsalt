@@ -1,18 +1,20 @@
 # Working on Bloodsalt
 
-An XSLT 3.0 and XPath 3.1 processor in Blood 0.0.30. [README.md](README.md) says what it does, [docs/PLAN.md](docs/PLAN.md)
+An XSLT 3.0, XQuery 3.1 and XPath 3.1 processor in Blood 0.0.30. [README.md](README.md) says what it does, [docs/PLAN.md](docs/PLAN.md)
 how it is built and why. This file is about working on it, and what we learned the hard way.
 
 ## The loop
 
 ```sh
-sh tools/dev.sh                      # build, both W3C suites, unit tests, cellar, command line program: about 15 s
+sh tools/dev.sh                      # build, the W3C suites, unit tests, cellar, command line program: about 15 s
 sh tools/dev.sh --save               # the same, and raise the floor
 build/suite xslt --fails             # what fails, with the reason (also in suite/out/xslt-fails.tsv)
 build/suite qt3 'fn-*' -t '*round*'  # some sets, some tests; build/suite alone lists the options
+build/suite xquery 'prod-*'          # the same suite as XQuery
 python tools/show.py match-266       # a W3C test with its stylesheet
-python tools/differential.py -v      # the command line program against Saxon: about 12 s
-blood run torture.main               # tries to break the program: about 10 s
+python tools/differential.py -v      # the command line program against Saxon: about 20 s
+blood test -k xquery                 # the unit tests with that in their name: --list shows them
+blood run torture.main               # tries to break the program: about 15 s
 blood run examples.page.main         # after a change in examples/: puts code and output into docs/EXAMPLES.md and CELLAR.md
 blood run examples.java.main         # the examples in Java, compared with those in Blood: about 5 s
 build/bloodsalt -xpath:'1 + 1'       # try something; in double quotes the shell takes $names away
@@ -23,7 +25,7 @@ build/bloodsalt -xpath:'1 + 1'       # try something; in double quotes the shell
    specification alone. Where they differ, Saxon wins, because Saxon is the measure.
 3. Fix it, run `tools/dev.sh`, and look at the lines that start with `LOST`: those tests passed before. Never save a
    lower floor to get rid of them.
-4. At the end: `blood check`, `blood lint`, `python tools/differential.py`, `python tools/ranges.py`, `blood run torture.main`.
+4. At the end: `blood check`, `blood lint`, `blood test`, `python tools/differential.py`, `python tools/ranges.py`, `blood run torture.main`.
 
 What is next to this folder: `saxon-he` (sources, jar and its results in `work/`), `xslt30-test`, `qt3tests`,
 `saxonc-resources`, `blood-src`. `suite/golden/*.tsv` has Saxon's result for each test, made by `tools/make_golden.py`.
@@ -37,7 +39,7 @@ end, and that has to be 0. The first guess about who is to blame was wrong twice
 | Folder | What |
 | --- | --- |
 | `docs/` | a page for each folder below, and `PLAN.md` with the design. Change the page with the code |
-| `salt/` | the engine. `world` and `build` are the data, `xpath` the compiler, `eval` the evaluator, `fn_*` the functions, `xsl_*` everything about stylesheets |
+| `salt/` | the engine. `world` and `build` are the data, `xpath` the compiler, `eval` the evaluator, `fn_*` the functions, `xsl_*` everything about stylesheets, `xq_*` about queries |
 | `examples/` | programs for people to copy, with their stylesheets and data. Helpers are in `examples/tools`: `page` writes them into `docs/EXAMPLES.md` and `docs/CELLAR.md`, and its test fails when these are old. `examples/cellar` has a [workspace of its own](#workspaces), as it needs `http` and `sql` |
 | `files/` | files, URIs and the web, for the two programs below |
 | `cli/` | the command line program |
@@ -46,7 +48,7 @@ end, and that has to be 0. The first guess about who is to blame was wrong twice
 
 Within XSLT: `xsl_load` reads modules, `xsl_decl` settles declarations and packages, `xsl_body` compiles instructions,
 `xsl_run`, `xsl_loops`, `xsl_number` and `xsl_dyn` run them, `xsl_api` starts everything. [docs/SALT.md](docs/SALT.md) lists
-every file.
+every file, and [docs/XQUERY.md](docs/XQUERY.md#how-it-works) says how queries work.
 
 ## Rules of the engine
 
@@ -71,7 +73,7 @@ every file.
   `STEP_BYTES` of the stack, together with all functions up to the next step: a big function that is inlined into
   `eval_do_more` makes every rare instruction pay for it, so those have `@inline(never)`. Chains of operators are trees that
   lean to the left: a loop that builds one calls `w.link`. Add new instructions and functions to `tools/torture/cases.txt`. To see how
-  much room is left, build with `perform(a.0, a.1, a.2 * 2)` in `cli/main.blood`, which gives it half of the stack that it
+  much room is left, build with `perform(a.0, a.1, a.2 * 3 / 2)` in `cli/main.blood`, which gives it two thirds of the stack that it
   believes to have. No case may crash even then.
 * **Ranges.** `Item.Range` stands for more than 100,000 integers, alone on the stack. Call `w.expand(b)` before you count
   or index items, or handle it. The same goes for a result that is kept as a member or key, or stands next to others, as in a
@@ -88,6 +90,12 @@ every file.
   guesses about what was slow were wrong.
 * **No quadratic surprises.** `base_uri`, `root_of` and `path_of` walk up the tree. Calling one for each node made the
   identity transform quadratic in depth once.
+
+* **XPath and XQuery share a parser, and XSLT and XQuery their instructions.** `c.q.on` says that a query is being read, and `w.pr.xq` that one runs. Rules and codes differ in about 20 places, and each asks for itself. A nested
+  `fn:transform` has a `Prog` of its own, so it has the rules of XSLT. Run all three suites after a change in `xpath`, `eval` or `xsl_run`.
+* **While `w.tree` is on, a constructor writes at once and a value waits.** So what is in braces in a query is an `I.Enclosed`, which is worked out with `tree` off. No new operation may evaluate a part with `tree` still on.
+* **Leaving out work must not leave out an error that has to be there.** `xq_tidy` only does what is safe without knowing more, and `World.mentions` says yes to everything that it does not know. Teach it a new operation, or it gets slower, never wrong.
+  A join that cannot tell, or fails, goes back to comparing all with the `where` as it was written. A float next to a decimal gave no rows once, and no W3C test saw it: `tools/queries.txt` has such cases.
 
 ## Checking ourselves
 
@@ -108,7 +116,7 @@ every file.
 * `unparsed-text-2002` and `2003` read pages from w3.org. Without a network they show up as `LOST`.
 
 * **What an example needs often belongs in the library.** When two examples do the same three lines, `salt/embed.blood` lacks a function. An
-  example that is longer than a page is a sign too. Names from inside the engine (`Xc`, `Comp`) have no place in one. There are two ways in, `Stylesheet` and `XPath`, and `World` is
+  example that is longer than a page is a sign too. Names from inside the engine (`Xc`, `Comp`) have no place in one. There are three ways in, `Stylesheet`, `Query` and `XPath`, one for each language, and `World` is
   inside: do not add another way to do the same. Our own command line program goes in that way too. When it needs something that is not there, every program does, so it goes into the library.
   That move alone put right how `!method=json` works.
 * **`pub` is for programs**, and belongs into `docs/SALT.md`. Everything else in `salt/` has nothing in front of it. It cannot be `priv`: a `priv` method is only for its own file, and `suite/` looks inside.
@@ -159,6 +167,7 @@ There are two: this folder, and `examples/cellar`. [docs/CELLAR.md](docs/CELLAR.
   recursion in them must stay shallow.
 * **`std.sys.argv_command` throws standard output away.** `std.sys.command` with `std.sys.arg` captures it.
 * **A program cannot be a dependency**, so what two programs share is a library of its own.
+* **`blood run` and `blood build` skip a `@derive` that the program does not use.** Our compile-time checks are such ones, so only `blood check` makes them. When we wrote them, with 0.0.28, all three did.
 * **The compiler can run our code.** A `@deriver` gets the struct with the defaults of its fields, and `std.meta.Refused` stops the build with
   words of our own: `salt/checked.blood` runs the parser and the whole stylesheet compiler there. It counts steps (`@budget`), and the answer is
   remembered until the struct changes. Constants can call functions too, but a failure there only says `assertion_failed`.
@@ -192,7 +201,7 @@ The two cannot be one commit, as a commit cannot hold its own number. `tools/dev
 `docs/banner.png`, `docs/speed.png` and `docs/build-time.png` are pictures of the web pages next to them. Edit the `.html`, never the `.png`,
 then run `python tools/draw_docs.py` and look at them. The rules for colours, type, stamps and bars are those of
 [Bloodwarden](https://github.com/fancellu/bloodwarden/blob/main/AGENTS.md#the-look). Ours is one part more: **code as a
-picture**, in letters cut from red hatching (`.code`). It has to be code that runs. Every picture has alt text with all its
+picture**, in letters cut from red hatching (`.code`, and `.code.fine` for small ones). It has to be code that runs. Every picture has alt text with all its
 numbers, and when the numbers change, both do.
 
 ## Style

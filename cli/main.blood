@@ -3,8 +3,11 @@ namespace bloodsalt
 
 const USAGE: str = """
 Usage: bloodsalt -xsl:STYLESHEET [-s:SOURCE] [options] [parameters]
+       bloodsalt -q:QUERY [-s:SOURCE] [options] [parameters]
 
   -xsl:FILE         the stylesheet or package
+  -q:FILE           a query, in XQuery
+  -qs:QUERY         the same, written here: in single quotes, see -xpath
   -s:FILE           the source document (- for standard input)
   -o:FILE           where the principal result goes; standard output without it
   -it[:NAME]        start with a named template; xsl:initial-template without a name
@@ -21,10 +24,10 @@ Usage: bloodsalt -xsl:STYLESHEET [-s:SOURCE] [options] [parameters]
                     (cmd.exe is the exception: there it has to be double quotes)
   -version          show the version
 
-Parameters
-  name=value        a stylesheet parameter: a string
-  ?name=EXPR        a stylesheet parameter: the value of an XPath expression
-  +name=FILE        a stylesheet parameter: a document
+Parameters, which are external variables for a query
+  name=value        a string, or whatever is declared
+  ?name=EXPR        the value of an XPath expression
+  +name=FILE        a document
   !name=value       a serialization parameter, such as !indent=yes
 
 Names can be written as Q{uri}local.
@@ -39,6 +42,8 @@ struct Options {
     mode: Option<str> = .None
     libs: Vec<str> = []
     xpath: Option<str> = .None
+    query: str = ""
+    query_text: Option<str> = .None
     timing: bool = false
     external: bool = true
     xinclude: bool = false
@@ -49,13 +54,13 @@ struct Options {
 
 pub fn main() -> u8 needs { std.sys.Threads } {
     provide { std.sys.Host } {
-        let args = std.os.args()
+        let args = written_out(std.os.args(), aliases(ALIASES))
         if args.len() == 0 || args[0] == "-?" || args[0] == "-help" || args[0] == "--help" {
-            std.sys.Stdio.eprintln(salt.trim_ws(USAGE))
+            std.sys.Stdio.eprintln("${salt.trim_ws(USAGE)}\n\n${aliases_help(aliases(ALIASES))}")
             return if args.len() == 0 { 2 } else { 0 }
         }
         if args[0] == "-version" || args[0] == "--version" {
-            std.sys.Stdio.eprintln("Bloodsalt ${salt.VERSION} (XSLT 3.0, XPath 3.1)")
+            std.sys.Stdio.eprintln("Bloodsalt ${salt.VERSION} (XSLT 3.0, XPath 3.1, XQuery 3.1)")
             return 0
         }
         let o = read_options(args) catch {
@@ -125,6 +130,8 @@ fn read_options(args: Vec<str>) -> Options fails { salt.Err } {
             "lib" => o.libs.push(value),
             "baseout" => { o.baseout = value },
             "xpath" => { o.xpath = .Some(value) },
+            "q" => { o.query = value },
+            "qs" => { o.query_text = .Some(value) },
             "t" => { o.timing = true },
             "external" | "xi" | "ea" | "net" => {
                 if value != "on" && value != "off" { fail salt.err("", "-$name is on or off") }
@@ -134,8 +141,15 @@ fn read_options(args: Vec<str>) -> Options fails { salt.Err } {
             _ => { fail salt.err("", "there is no option $a") },
         }
     }
-    if o.xsl.is_empty() && o.xpath is .None { fail salt.err("", "-xsl: is missing") }
+    let many: u32 = 0
+    for b in [!o.xsl.is_empty(), !o.query.is_empty(), o.query_text is .Some(_), o.xpath is .Some(_)] { if b { many += 1 } }
+    if many == 0 { fail salt.err("", "-xsl: or -q: is missing") }
+    if many > 1 { fail salt.err("", "only one of -xsl:, -q:, -qs: and -xpath: at a time") }
     o
+}
+
+test "one thing at a time" {
+    assert (try read_options(["-qs:1", "-q:a.xq"])).is_err()
 }
 
 /// Where the name of a parameter ends. A namespace in it can have `=` too.
@@ -154,7 +168,7 @@ test "parameters" {
 
 /// Does the user name something on another computer? Then other files there are fine too.
 fn on_share(o: Options) -> bool needs { std.sys.FsSys } {
-    for p in [o.xsl.clone(), o.source.clone(), o.out.clone(), o.baseout.clone()] { if !p.is_empty() && files.is_remote(source(p)) { return true } }
+    for p in [o.xsl.clone(), o.query.clone(), o.source.clone(), o.out.clone(), o.baseout.clone()] { if !p.is_empty() && files.is_remote(source(p)) { return true } }
     for p in o.libs { if files.is_remote(source(p)) { return true } }
     for p in o.params { if p.0 == '+' && files.is_remote(source(p.2)) { return true } }
     files.is_remote(source("x"))
@@ -241,6 +255,11 @@ fn run(o: Options, stack: u64) needs { salt.Outside, std.sys.FsSys, std.sys.Stdi
             '+' => how.params.push((p.1.clone(), .Document(source(p.2)))),
             _ => how.params.push((p.1.clone(), .Text(p.2.clone()))),
         }
+    }
+    if !o.query.is_empty() || o.query_text is .Some(_) {
+        let q = if o.query_text is .Some(t) { salt.Query.parse(t, source("x"), how) catch { e => { fail with_hint(e, [t.clone()]) } } } else { salt.Query.load(source(o.query), how)? }
+        let bytes = q.bytes(at, salt.Ask { output, text: if piped_in { .Some(piped()?) } else { .None } })?
+        return if o.out.is_empty() { print(bytes)? } else { salt.Outside.store(destination(o.out), bytes)? }
     }
     let sheet = salt.Stylesheet.load(source(o.xsl), how) catch {
         e => {

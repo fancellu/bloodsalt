@@ -1,0 +1,67 @@
+namespace bloodsalt
+
+/// Options that Saxon does not have: short names for longer ones. To add one, add a line here, and build. `-?` lists them by itself.
+///
+///     name='option' 'option'   # what it is for
+///
+/// What is written out on the command line counts more than what an alias stands for.
+const ALIASES: str = """
+omit='!omit-xml-declaration=yes'                              # no XML declaration
+adaptive='!method=adaptive'                                   # each result on a line of its own, whatever it is
+pretty='!method=adaptive' '!omit-xml-declaration=yes'         # both, to look at results
+"""
+
+struct Alias { name: str, options: Vec<str>, about: str }
+
+fn aliases(text: str) -> Vec<Alias> {
+    let out: Vec<Alias> = []
+    for line in text.lines() {
+        let i = (try line.find("=")).ok() ?? continue
+        let j = (try line.find("#")).ok() ?? line.len()
+        // Options are between quotes, so they can have spaces in them.
+        let parts = salt.own(line[i + 1..j]).split("'")
+        out.push(Alias { name: salt.own(salt.trim_ws(line[..i])), options: [salt.own(parts[k]) for k in 0..parts.len() if k % 2 == 1], about: if j < line.len() { salt.own(salt.trim_ws(line[j + 1..])) } else { "" } })
+    }
+    out
+}
+
+/// The arguments with every alias written out. Those come first, so that anything said otherwise counts more.
+fn written_out(args: Vec<str>, list: Vec<Alias>) -> Vec<str> {
+    let first: Vec<str> = []
+    let rest: Vec<str> = []
+    for a in args {
+        let hit = false
+        for x in list { if a == "-${x.name}" {
+            hit = true
+            for o in x.options { first.push(o.clone()) }
+        } }
+        if !hit { rest.push(a.clone()) }
+    }
+    first.append_move(rest)
+    first
+}
+
+/// How they look in the help.
+fn aliases_help(list: Vec<Alias>) -> str {
+    let out: str = "Short names, which Saxon does not have\n"
+    for x in list {
+        let name = "  -${x.name}"
+        while name.len() < 20 { name.push(" ") }
+        out.push("$name${x.about} (${std.text.join(x.options, " ")})\n")
+    }
+    out
+}
+
+test "short names for options" {
+    let list = aliases("a='!x=1 2' '-t'  # two options\n\nb='-net:on'\n")
+    assert list.len() == 2 && list[0].options == ["!x=1 2", "-t"] && list[0].about == "two options" && list[1].about == ""
+    assert written_out(["-q:a.xq", "!x=3", "-a", "-b:c"], list) == ["!x=1 2", "-t", "-q:a.xq", "!x=3", "-b:c"]
+    // Ours are all options that there are, and take the name of none.
+    for x in aliases(ALIASES) {
+        assert x.options.len() > 0 && !x.about.is_empty()
+        let all: Vec<str> = ["-qs:1"]
+        for o in x.options { all.push(o.clone()) }
+        assert (try read_options(all)).is_ok()
+        assert (try read_options(["-qs:1", "-${x.name}"])).is_err()
+    }
+}

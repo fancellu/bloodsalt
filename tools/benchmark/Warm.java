@@ -8,7 +8,7 @@ import javax.xml.transform.stream.StreamSource;
 import net.sf.saxon.s9api.*;
 
 /**
- * Saxon in a JVM that has warmed up: `Warm SECONDS (STYLESHEET SOURCE)...`. Each round does what the command does: read,
+ * Saxon in a JVM that has warmed up: `Warm SECONDS (STYLESHEET SOURCE)...`, or a query that ends in .xq. Each round does what the command does: read,
  * compile, transform and serialize. Prints the median of the last third, when the JIT compiler has done its work.
  */
 public class Warm {
@@ -20,12 +20,18 @@ public class Warm {
             while (times.size() < 3 || spent < budget && times.size() < 400) {
                 long from = System.nanoTime();
                 Processor processor = new Processor(false);
-                XsltExecutable sheet = processor.newXsltCompiler().compile(new StreamSource(new File(args[k])));
-                XdmNode source = processor.newDocumentBuilder().build(new File(args[k + 1]));
                 ByteArrayOutputStream out = new ByteArrayOutputStream();
-                Xslt30Transformer run = sheet.load30();
-                run.setGlobalContextItem(source);
-                run.applyTemplates(source, run.newSerializer(out));
+                if (args[k].endsWith(".xq")) {
+                    XQueryEvaluator query = processor.newXQueryCompiler().compile(new File(args[k])).load();
+                    query.setContextItem(processor.newDocumentBuilder().build(new File(args[k + 1])));
+                    query.run(processor.newSerializer(out));
+                } else {
+                    XsltExecutable sheet = processor.newXsltCompiler().compile(new StreamSource(new File(args[k])));
+                    XdmNode source = processor.newDocumentBuilder().build(new File(args[k + 1]));
+                    Xslt30Transformer run = sheet.load30();
+                    run.setGlobalContextItem(source);
+                    run.applyTemplates(source, run.newSerializer(out));
+                }
                 double seconds = (System.nanoTime() - from) / 1e9;
                 times.add(seconds);
                 spent += seconds;

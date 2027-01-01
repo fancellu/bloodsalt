@@ -14,12 +14,18 @@
     &lt;salt grain="{.}"/>
   &lt;/xsl:for-each>
 &lt;/xsl:template></pre>
+    <pre class="code fine" style="left: 700px; top: 22px">for $i in (1,2,2,3,3,3,4)
+  let $x := $i * 2
+  where $x gt 2
+  group by $x
+return
+  &lt;n id="{$x}">{count($i)}&lt;/n></pre>
     <div style="position: relative; padding: 48px 0 0 56px">
       <h1 class="wordmark">Bloodsalt</h1>
       <p style="margin-top: 26px; font-size: 23px">
-        an <span class="stamp">XSLT 3.0</span> and XPath 3.1 processor written in Blood.<br>
+        an <span class="stamp">XSLT 3.0</span>, <span class="stamp">XQuery 3.1</span> and XPath 3.1 processor written in Blood.<br>
         <span class="stamp">no JVM</span>, no libxml. one program of 3 MB.<br>
-        passes <span class="stamp">30,223</span> W3C tests: every one that Saxon-HE passes.
+        passes <span class="stamp">38,441</span> W3C tests: every one that Saxon-HE passes.
       </p>
     </div>
   </div>

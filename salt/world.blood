@@ -51,7 +51,7 @@ pub fn Err.show(e: Err) -> str {
 pub fn err(code: str, msg: str) -> Err { Err { code: code.clone(), msg: msg.clone() } }
 
 /// What `system-property('xsl:product-version')` and `bloodsalt -version` say. The same as in every `package.blood`.
-pub const VERSION: str = "0.11.0"
+pub const VERSION: str = "0.12.0"
 
 /// Everything outside the engine.
 pub service Outside {
@@ -252,6 +252,8 @@ struct Builder {
     atom: bool = false
     /// The element on top can still take attributes.
     starting: bool = false
+    /// It knows all its namespaces, and takes none from its parent: a direct constructor right inside another one.
+    alone: bool = false
     /// Where the attributes of that element start.
     inherit: Vec<bool> = []
     /// The namespaces that children of each open element take over: those of the element, or only what it took over
@@ -349,6 +351,14 @@ struct World {
     catches: Vec<Catch> = []
     err_tests: Vec<NameTest> = []
     acc_lists: Vec<Vec<u32>> = []
+    /// For FLWOR expressions: what `order by`, `group by` and windows are to do, and the rows that are being collected.
+    row_specs: Vec<RowSpec> = []
+    windows: Vec<WindowSpec> = []
+    rows: Vec<RowSet> = []
+    join_specs: Vec<JoinSpec> = []
+    joins: Vec<JoinIndex> = []
+    /// Modules that `import module` can find without being told where: a namespace and a place.
+    modules: Vec<(str, SourceUri)> = []
     /// The stylesheet that is running.
     pr: Prog = Prog {}
     spare: Vec<Builder> = []
@@ -376,6 +386,8 @@ struct World {
     ops: Vec<Op> = []
     kids: Vec<u32> = []
     fns: Vec<Func> = []
+    /// The prefix that a function of a query was declared with, by name.
+    fn_prefix: Map<u32, u32> = Map.new()
     scs: Vec<StaticCx> = []
     builtins: Vec<Builtin> = []
     builtin_ix: Map<FnKey, u32> = Map.new()
@@ -395,6 +407,8 @@ struct World {
     errors: Vec<Err> = []
     /// The element of the stylesheet that an operation comes from.
     marks: Map<u32, u32> = Map.new()
+    /// The same for a query: a line, and a symbol for the module.
+    places: Map<u32, (u32, u32)> = Map.new()
     /// Results of functions that always give the same: by function and arguments.
     memo: Map<(u32, u64), Vec<(Vec<Val>, Val)>> = Map.new()
     /// XML Schema 1.0 rules (no year 0, no `+INF`, stricter regular expressions), and XML 1.1 characters.
@@ -430,6 +444,10 @@ struct World {
     /// `fn:current-dateTime`.
     now: Item = .Dt { t: .DateTime, tz: 0, ns: 0, s: 0 }
     tz: i16 = 0
+    /// The context item of a query, when it is no document.
+    item: Val = Val {}
+    /// Collections of things that are no documents, by URI.
+    collections: Map<str, Val> = Map.new()
     /// Loaded documents by URI: a node, or [[NONE]] for one that failed.
     loaded: Map<str, u32> = Map.new()
 }

@@ -1,7 +1,7 @@
 /// A text in, a text out. No files, and nothing that the stylesheet could read.
 namespace examples.hello
 
-/// The compiler reads these texts. Leave out a `>`, and this program does not build.
+/// The compiler reads these texts. Leave out a `>`, and `blood check` refuses this program.
 @derive(salt.Xml)
 struct Texts {
     books: str = """

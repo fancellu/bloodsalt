@@ -4,7 +4,7 @@ namespace salt
 // writes instructions straight into the arena.
 
 @derive(Copy)
-struct LVar { name: u32, slot: u32, used: bool = false }
+struct LVar { name: u32, slot: u32, uses: u32 = 0 }
 
 /// The local variables of one function or template.
 struct Frame {
@@ -49,11 +49,16 @@ struct Comp {
     depth: u32 = 0
     /// How many operators are on the left of one another here: `1 + 1 + 1` is a tree that leans to the left.
     links: u32 = 0
+    /// Each use of a local variable: its frame and slot. What is left out again gives them back: see [[Comp.unuse]].
+    log: Vec<(u32, u32)> = []
+    /// What only XQuery has.
+    q: Xq = Xq {}
 }
 
 fn Comp.bad(c: Comp, msg: str) -> Err {
-    let s = show_short(c.s)
-    err("XPST0003", "$msg in $s")
+    // A query is long, so its errors have a line, and show what is there.
+    let s = if c.q.on { if c.i < c.s.len() { "$msg before ${show_short(c.s[c.i..])}" } else { "$msg at the end" } } else { "$msg in ${show_short(c.s)}" }
+    err("XPST0003", s)
 }
 
 fn Comp.push_frame(mut c: Comp, open: bool) { c.frames.push(Frame { open }) }
@@ -70,15 +75,37 @@ fn Comp.declare(mut c: Comp, name: u32) -> u32 {
     slot
 }
 
-/// The end of a scope: forgets the variables declared since `mark`.
 /// The slots of variables declared since `mark` that nothing refers to.
 fn Comp.unused(c: Comp, mark: u64) -> Vec<u32> {
     let f = c.frames[c.frames.len() - 1].vars.len()
-    [c.frames[c.frames.len() - 1].vars[i].slot for i in mark..f if !c.frames[c.frames.len() - 1].vars[i].used]
+    [c.frames[c.frames.len() - 1].vars[i].slot for i in mark..f if c.frames[c.frames.len() - 1].vars[i].uses == 0]
+}
+
+/// Takes back the uses of variables in `log` from `from` to `to`: what they were in has been left out.
+fn Comp.unuse(mut c: Comp, from: u64, to: u64) {
+    let k = c.frames.len() - 1
+    for i in from..to {
+        let (f, slot) = c.log[i]
+        if f.to_u64() != k { continue }
+        c.log[i] = (NONE, 0)
+        let n = c.frames[k].vars.len()
+        for j in 0..n {
+            if c.frames[k].vars[n - 1 - j].slot == slot {
+                c.frames[k].vars[n - 1 - j].uses -= 1
+                break
+            }
+        }
+    }
+}
+
+fn Comp.uses(c: Comp, slot: u32) -> u32 {
+    for v in c.frames[c.frames.len() - 1].vars { if v.slot == slot { return v.uses } }
+    0
 }
 
 fn Comp.mark(c: Comp) -> u64 { c.frames[c.frames.len() - 1].vars.len() }
 
+/// The end of a scope: forgets the variables declared since `mark`.
 fn Comp.release(mut c: Comp, mark: u64) { c.frames[c.frames.len() - 1].vars.truncate(mark) }
 
 /// The slot of a local variable, capturing it from outer frames where needed.
@@ -87,7 +114,8 @@ fn Comp.find_local(mut c: Comp, k: u64, name: u32) -> Option<u32> {
     for i in 0..n {
         let v = c.frames[k].vars[n - 1 - i]
         if v.name == name {
-            c.frames[k].vars[n - 1 - i].used = true
+            c.frames[k].vars[n - 1 - i].uses += 1
+            c.log.push((k.to_u32(), v.slot))
             return .Some(v.slot)
         }
     }
@@ -110,6 +138,7 @@ fn World.compile(mut w: World, mut c: Comp, text: str) -> u32 fails { Err } {
     let old_s = std.mem.replace(mut c.s, text.clone())
     let old_i = c.i
     let old_cur = c.cur_slot
+    let old_log = c.log.len()
     c.i = 0
     c.cur_slot = NONE
     let mark = c.mark()
@@ -119,6 +148,7 @@ fn World.compile(mut w: World, mut c: Comp, text: str) -> u32 fails { Err } {
     c.s = old_s
     c.i = old_i
     c.cur_slot = old_cur
+    c.log.truncate(old_log)
     r
 }
 
@@ -241,7 +271,7 @@ fn Comp.raw_name(mut c: Comp) -> Option<RawName> fails { Err } {
             j += 1
         }
         if j >= b.len() { fail c.bad("Q{ has no }") }
-        let uri = collapse_ws(c.s[c.i + 2..j])
+        let uri = collapse_ws(c.plain(c.s[c.i + 2..j])?)
         if uri == "http://www.w3.org/2000/xmlns/" { fail err("XQST0070", "the namespace $uri cannot be used in a name") }
         let e = ncname_end(c.s, j + 1)
         if e == j + 1 { return .None }
@@ -277,8 +307,9 @@ fn World.resolve_raw(mut w: World, c: Comp, n: RawName, default: u32) -> u32 fai
             match w.ns_get(c.sc.nsm, p) {
                 .Some(u) => u,
                 .None => {
+                    if c.q.skim { return w.name_in("not declared: ${n.pfx}", n.loc) }
                     // A comment without an end comes first: the text is not even an expression.
-                    let rest = Comp { s: c.s.clone(), i: c.i }
+                    let rest = Comp { s: own(c.s[c.i..]) }
                     rest.ws()?
                     fail err("XPST0081", "the prefix ${n.pfx} is not declared")
                 },
@@ -309,7 +340,10 @@ fn World.single(mut w: World, mut c: Comp) -> u32 fails { Err } {
     if w.too_nested(c) { fail err("XPDY0130", "the expression is nested too deeply") }
     let links = c.links
     c.links = 0
+    if c.q.on { c.ws()? }
+    let from = c.i
     let r = w.single_inner(mut c)?
+    if c.q.on { w.place(c, r, from) }
     c.links = std.num.max(links, c.links + 1)
     c.depth -= 1
     r
@@ -319,6 +353,7 @@ fn World.single_inner(mut w: World, mut c: Comp) -> u32 fails { Err } {
     c.ws()?
     let old = c.i
     let ch = c.at(0)
+    if c.q.on { if w.xq_single(mut c)? is .Some(e) { return e } }
     if ch == 'f' && c.word("for")? {
         c.ws()?
         if c.at(0) == '$' { return w.binding(mut c, 0)? }
@@ -359,12 +394,18 @@ fn World.binding(mut w: World, mut c: Comp, what: u32) -> u32 fails { Err } {
     c.need("$")?
     let raw = c.need_name()?
     let name = w.resolve_raw(c, raw, 0)?
+    let ty = w.std_items
     if what == 1 {
         if !c.eat(":=")? { fail c.bad(":= is missing") }
-    } else if !c.word("in")? {
-        fail c.bad("in is missing")
+    } else {
+        // Only `some` and `every` come here from a query.
+        if c.q.on && c.word("as")? { ty = w.seq_type(mut c)? }
+        if !c.word("in")? { fail c.bad("in is missing") }
     }
+    let from = c.log.len()
     let e = w.single(mut c)?
+    let to = c.log.len()
+    e = w.each_is(e, ty, name)
     let mark = c.mark()
     let slot = c.declare(name)
     let body: u32 = if c.eat(",")? {
@@ -374,8 +415,15 @@ fn World.binding(mut w: World, mut c: Comp, what: u32) -> u32 fails { Err } {
         if !c.word(joint)? { fail c.bad("$joint is missing") }
         w.single(mut c)?
     }
+    let idle = c.uses(slot) == 0
     c.release(mark)
     c.depth -= 1
+    if what == 1 && idle {
+        // Nobody asks for it, so it is not worked out: it may be an error.
+        c.unuse(from, to)
+        return body
+    }
+    if what == 1 && !(w.ops[e] is .Lit(_) | .Local(_)) { if w.let_late(slot, e, body, 8) is .Some(x) { return x } }
     w.op(match what {
         0 => .For { slot, e, body },
         1 => .Let { slot, e, body },
@@ -616,7 +664,7 @@ fn World.arrow(mut w: World, mut c: Comp) -> u32 fails { Err } {
             a = w.dyn_call(f, args)
         } else {
             let raw = c.need_name()?
-            let fun = w.sym(NS_FN)
+            let fun = if c.q.on { c.q.fn_ns } else { w.sym(NS_FN) }
             let name = w.resolve_raw(c, raw, fun)?
             let args: Vec<u32> = [a]
             args.append_move(w.arguments(mut c)?)
@@ -666,6 +714,7 @@ fn Comp.step_next(mut c: Comp) -> bool fails { Err } {
     c.ws()?
     let ch = c.at(0)
     if ch == 0 { return false }
+    if c.q.on && (ch == '<' || ch == '`') { return true }
     if ch == '*' || ch == '@' || ch == '.' || ch == '$' || ch == '(' || ch == '"' || ch == '\'' || ch == '?' || ch == '[' { return true }
     if std.text.is_ascii_digit(ch) || ch == '%' { return true }
     ncname_end(c.s, c.i) > c.i
@@ -804,6 +853,7 @@ fn World.step(mut w: World, mut c: Comp) -> (u32, bool) fails { Err } {
         let e = w.axis_step(mut c, .Child)?
         return (w.predicates(mut c, e)?, false)
     }
+    if c.q.on { if w.xq_primary(mut c)? is .Some(p) { return (w.postfix(mut c, p)?, false) } }
     let e0 = ncname_end(c.s, c.i)
     if e0 > c.i && !(ch == 'Q' && c.at(1) == '{') {
         // A name: is it an axis, a test, a call or a keyword?
@@ -813,6 +863,7 @@ fn World.step(mut w: World, mut c: Comp) -> (u32, bool) fails { Err } {
         c.ws()?
         if c.at(0) == ':' && c.at(1) == ':' {
             let ax = axis_named(word) ?? { fail c.bad("unknown axis $word") }
+            if c.q.on && ax == .NsAxis { fail err("XPST0003", "XQuery has no namespace axis") }
             c.i += 2
             let e = w.axis_step(mut c, ax)?
             return (w.predicates(mut c, e)?, ax.reverse())
@@ -820,6 +871,7 @@ fn World.step(mut w: World, mut c: Comp) -> (u32, bool) fails { Err } {
         let next = c.at(0)
         c.i = old
         if next == '(' && is_kind_test(word) {
+            if c.q.on && word == "namespace-node" { fail err("XQST0134", "XQuery has no namespace axis, which namespace-node() would be on") }
             let e = w.axis_step(mut c, if word == "attribute" || word == "schema-attribute" { .Attribute } else if word == "namespace-node" { .NsAxis } else { .Child })?
             return (w.predicates(mut c, e)?, false)
         }
@@ -863,7 +915,8 @@ fn World.node_test(mut w: World, mut c: Comp, kinds: u8) -> u32 fails { Err } {
         c.i += 1
         if c.at(0) == ':' {
             let e = ncname_end(c.s, c.i + 1)
-            if e == c.i + 1 { fail c.bad("a name is missing after *:") }
+            // In `map{*:*}` the colon belongs to the map.
+            if e == c.i + 1 { return w.ntest(NodeTest { kinds }) }
             let l = w.sym(c.s[c.i + 1..e].clone())
             c.i = e
             return w.ntest(NodeTest { kinds, name: .Local(l) })
@@ -886,7 +939,7 @@ fn World.node_test(mut w: World, mut c: Comp, kinds: u8) -> u32 fails { Err } {
         }
         if e + 1 < c.s.len() && c.s.byte(e) == ':' && c.s.byte(e + 1) == '*' {
             let p = w.sym(word)
-            let u = w.ns_get(c.sc.nsm, p) ?? { fail err("XPST0081", "the prefix $word is not declared") }
+            let u = w.ns_get(c.sc.nsm, p) ?? { if c.q.skim { 0 } else { fail err("XPST0081", "the prefix $word is not declared") } }
             c.i = e + 2
             return w.ntest(NodeTest { kinds, name: .InNs(u) })
         }
@@ -896,7 +949,7 @@ fn World.node_test(mut w: World, mut c: Comp, kinds: u8) -> u32 fails { Err } {
         let j = c.i + 2
         while j < b.len() && b[j] != '}' && b[j] != '{' { j += 1 }
         if j + 1 < b.len() && b[j] == '}' && b[j + 1] == '*' {
-            let u = w.sym(collapse_ws(c.s[c.i + 2..j]))
+            let u = w.sym(collapse_ws(c.plain(c.s[c.i + 2..j])?))
             c.i = j + 2
             return w.ntest(NodeTest { kinds, name: .InNs(u) })
         }
@@ -925,7 +978,7 @@ fn World.kind_test(mut w: World, mut c: Comp) -> u32 fails { Err } {
             if c.at(0) != ')' {
                 let name: str = if c.at(0) == '"' || c.at(0) == '\'' { collapse_ws(c.string_lit()?) } else {
                     let raw = c.need_name()?
-                    if !raw.pfx.is_empty() { fail c.bad("a processing instruction has no prefix") }
+                    if !raw.pfx.is_empty() || raw.uri is .Some(_) { fail c.bad("a processing instruction is in no namespace") }
                     raw.loc.clone()
                 }
                 if !is_ncname(name) { fail err("XPTY0004", "${show_short(name)} cannot be the name of a processing instruction") }
@@ -1052,6 +1105,7 @@ fn World.var_ref(mut w: World, mut c: Comp) -> u32 fails { Err } {
     if c.find_local(c.frames.len() - 1, name) is .Some(slot) { return w.op(.Local(slot)) }
     if c.orig_var != NONE && w.is_name(name, NS_XSL, "original") { return w.op(.Global(c.orig_var)) }
     if name != c.hidden && c.globals.get_cloned(name) is .Some(g) { return w.op(.Global(g)) }
+    if c.q.on && name != c.hidden { return w.later(mut c, .Var, name, [], 0) }
     fail err("XPST0008", "the variable $$${w.eqname(name)} is not declared")
 }
 
@@ -1075,7 +1129,7 @@ fn Comp.string_lit(mut c: Comp) -> str fails { Err } {
         i += 1
     }
     c.i = i + 1
-    out
+    c.plain(out)?
 }
 
 fn World.number_lit(mut w: World, mut c: Comp) -> u32 fails { Err } {
@@ -1163,7 +1217,7 @@ fn World.primary(mut w: World, mut c: Comp) -> u32 fails { Err } {
         }
     }
     if plain && next == '(' && raw.loc == "function" { return w.inline_fn(mut c)? }
-    let fun = w.sym(NS_FN)
+    let fun = if c.q.on { c.q.fn_ns } else { w.sym(NS_FN) }
     if next == '#' {
         c.i += 1
         c.ws()?
@@ -1175,6 +1229,7 @@ fn World.primary(mut w: World, mut c: Comp) -> u32 fails { Err } {
         if plain && is_reserved_fn(raw.loc) { fail c.bad("${raw.loc} is not a function") }
         let name = w.resolve_raw(c, raw, fun)?
         let f = w.fn_item(mut c, name, std.num.min(n, 1_000_000).to_u32())? ?? {
+            if c.q.on { return w.later(mut c, .Ref, name, [], std.num.min(n, 1_000_000).to_u32()) }
             fail err("XPST0017", "there is no function ${w.eqname(name)}#$n")
         }
         let sc = w.sc_of(c.sc)
@@ -1269,7 +1324,7 @@ fn World.inline_fn(mut w: World, mut c: Comp) -> u32 fails { Err } {
         c.need("}")?
         e
     }
-    if ret != w.std_items {
+    if ret != w.std_items && !c.q.on {
         let role = w.sym("the result of an inline function")
         body = w.result_as(body, ret, role)
     }
@@ -1277,7 +1332,8 @@ fn World.inline_fn(mut w: World, mut c: Comp) -> u32 fails { Err } {
     c.cur_slot = cur
     let f = c.pop_frame()
     let (at, n) = w.list(types)
-    w.mark_tail(body)
+    // In a query, calls that are not known yet can be in it: `World.finish_fns` does this at the end.
+    if !c.q.on { w.mark_tail(body) }
     w.fns.push(Func { body, arity: n, slots: f.slots, params: at, ret, caps: f.caps.clone() })
     let idx = (w.fns.len() - 1).to_u32()
     w.op(.Inline(idx))
@@ -1392,7 +1448,10 @@ fn World.may_use(w: World, c: Comp, f: F) -> bool {
 fn World.static_call(mut w: World, mut c: Comp, name: u32, args: Vec<u32>) -> u32 fails { Err } {
     let n = args.len().to_u32()
     if args.contains(NONE) {
-        let f = w.fn_item(mut c, name, n)? ?? { fail w.no_function(name, n) }
+        let f = w.fn_item(mut c, name, n)? ?? {
+            if c.q.on && !c.q.done { return w.later(mut c, .Call, name, args, n) }
+            fail w.no_function(name, n)
+        }
         let (at, _) = w.list(args)
         let sc = w.sc_of(c.sc)
         let g = w.op(.FnRef { f, sc })
@@ -1467,6 +1526,7 @@ fn World.static_call(mut w: World, mut c: Comp, name: u32, args: Vec<u32>) -> u3
         let sc = w.sc_of(c.sc)
         return w.op(.Cast { e: args[0], ty, sc })
     }
+    if c.q.on && !c.q.done { return w.later(mut c, .Call, name, args, n) }
     if c.xslt && c.sc.v1 && !c.is_static {
         w.errors.push(err("XTDE1425", "there is no function ${w.eqname(name)}"))
         return w.op(.Raise((w.errors.len() - 1).to_u32()))
@@ -1547,6 +1607,7 @@ fn World.item_type_inner(mut w: World, mut c: Comp) -> u32 fails { Err } {
         c.need(")")?
         return t
     }
+    if c.q.on { let _ = w.annotations(mut c)? }
     while c.at(0) == '%' {
         c.i += 1
         let _ = c.need_name()?
@@ -1631,6 +1692,7 @@ fn World.item_type_inner(mut w: World, mut c: Comp) -> u32 fails { Err } {
 
 fn World.atomic_name(mut w: World, c: Comp, raw: RawName) -> T fails { Err } {
     let n = w.resolve_raw(c, raw, c.sc.elem_ns)?
+    if c.q.skim && w.uri(n) != NS_XS { return .Str }
     if w.uri(n) != NS_XS { fail err("XPST0051", "unknown type ${w.eqname(n)}") }
     type_named(w.local(n)) ?? { fail err("XPST0051", "unknown type ${w.eqname(n)}") }
 }
@@ -1638,9 +1700,10 @@ fn World.atomic_name(mut w: World, c: Comp, raw: RawName) -> T fails { Err } {
 /// The target of a cast: an atomic type and an optional `?`.
 fn World.single_type(mut w: World, mut c: Comp) -> u32 fails { Err } {
     let raw = c.need_name()?
-    let t = w.atomic_name(c, raw)?
+    let none: str = if c.q.on { "XQST0052" } else { "XPST0051" }
+    let t = w.atomic_name(c, raw) catch { Err { code, msg, .. } => { fail err(if code == "XPST0051" { none } else { code }, msg) } }
     if t is .Any | .Notation | .AnySimple { fail err("XPST0080", "cannot cast to xs:${t.name()}") }
-    if t is .AnyType | .UntypedNode | .Numeric && !(t is .Numeric) { fail err("XPST0051", "xs:${t.name()} is not an atomic type") }
+    if t is .AnyType | .UntypedNode | .Numeric && !(t is .Numeric) { fail err(none, "xs:${t.name()} is not an atomic type") }
     let opt = c.eat("?")?
     w.sty(.Atom(t), if opt { .Opt } else { .One })
 }

@@ -107,7 +107,7 @@ fn World.key_hash(w: World, x: Item) -> u64 {
         },
         .Bool(b) => if b { 11 } else { 13 },
         .QName { name, .. } => mix(name.to_u64() + 1000),
-        .Dt { s, tz, .. } => mix(utc(s, tz, 0).to_u64() ^ 77),
+        .Dt { s, tz, .. } => mix(utc(s, tz, w.tz).to_u64() ^ 77),
         .Dur { m, s, .. } => mix(m.to_u64() ^ s.to_u64() ^ 99),
         _ => {
             let d = w.to_dbl(x)

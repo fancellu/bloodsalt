@@ -2,7 +2,8 @@ namespace salt
 
 // Texts that the Blood compiler checks. It runs our own parser on them, and refuses the program with the parser's words.
 
-/// `@derive(salt.Xml)` on a struct: the default of every field is well-formed XML, or the program does not build.
+/// `@derive(salt.Xml)` on a struct: the default of every field is well-formed XML, or `blood check` refuses the program. (`blood run` and
+/// `blood build` only look at what the program uses, and that is not among it.)
 ///
 ///     @derive(salt.Xml)
 ///     struct Texts { greeting: str = "<p>Hello</p>" }
@@ -15,6 +16,19 @@ pub trait Xml { fn is_xml() -> bool }
 /// so they cannot import others. The compiler needs some seconds for one, but only when the struct has changed.
 @deriver(salt.derive_xslt)
 pub trait Xslt { fn is_xslt() -> bool }
+
+/// `@derive(salt.Xquery)`: the same for queries. They stand alone, so they cannot import modules.
+@deriver(salt.derive_xquery)
+pub trait Xquery { fn is_xquery() -> bool }
+
+@budget(max_steps: 500000000)
+pub fn derive_xquery(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Refused } {
+    for f in texts(s)? {
+        let m = provide { Outside.Nothing } { query_mistake(f.1) }
+        if !m.is_empty() { fail std.meta.Refused { field: f.0.clone(), reason: m } }
+    }
+    nothing(s, "is_xquery")
+}
 
 @budget(max_steps: 500000000)
 pub fn derive_xml(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Refused } {

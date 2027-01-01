@@ -12,6 +12,7 @@ ROWS = re.compile(r'<test-set name="([^"]*)"|<test-case\s+name="([^"]*)"\s+resul
 FILES = {
     "results/results_XSLT3.0_13.1.xml": "xslt30.tsv",
     "results-qt3/results_XPath3.1_13.1.xml": "qt3.tsv",
+    "results-xq31/results_XQuery3.1_13.1.xml": "xquery31.tsv",
 }
 
 work = Path(sys.argv[1])

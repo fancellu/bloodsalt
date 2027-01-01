@@ -1,0 +1,744 @@
+namespace salt
+
+// XQuery: modules, and what can be declared at the beginning of one. The expressions are read by the parser of XPath, which
+// asks here (`xq_expr`, `xq_ctor`, `xq_flwor`) for everything that only a query can have.
+
+const NS_LOCAL: str = "http://www.w3.org/2005/xquery-local-functions"
+const NS_XQ: str = "http://www.w3.org/2012/xquery"
+const NS_XMLNS: str = "http://www.w3.org/2000/xmlns/"
+
+@derive(Copy, Eq)
+enum What { Call, Ref, Var }
+
+/// A name that was not known when it was read. What it stands for goes to `op` once all modules have been read.
+struct Unknown { op: u32, what: What, name: u32, args: Vec<u32>, n: u32, sc: StaticCx, at: u64 }
+
+/// An `import module`: the namespace, and where its files may be.
+struct Import { ns: str, at: Vec<str>, pos: u64 }
+
+/// What the compiler knows about a query besides what it knows for XPath. There is one for each module.
+struct Xq {
+    /// This is a query, and not XPath.
+    on: bool = false
+    /// All modules have been read: a name that is still not known is a mistake.
+    done: bool = false
+    /// This is read only to see where it ends, and then again: a prefix may not be declared yet.
+    skim: bool = false
+    /// The namespace of functions without a prefix.
+    fn_ns: u32 = 0
+    /// Namespaces that direct constructors around this place declare. They go into elements, and those of the prolog do not.
+    outer: u32 = 0
+    keep_space: bool = false
+    no_preserve: bool = false
+    no_inherit: bool = false
+    /// `declare default order empty greatest`.
+    greatest: bool = false
+    xml11: bool = false
+    unknown: Vec<Unknown> = []
+    /// What has been declared already, by kind and name.
+    said: Set<str> = Set.new()
+    /// Where each line begins.
+    lines: Vec<u64> = []
+    /// The URI of this module, a symbol, and the namespace that a library module is for.
+    uri: u32 = 0
+    ns: str = ""
+    library: bool = false
+    imports: Vec<Import> = []
+    /// Names of its own global variables.
+    own: Vec<u32> = []
+}
+
+/// What a query runs: its body, and the context item that it declares.
+@derive(Copy)
+struct Body { e: u32 = NONE, slots: u32 = 0, item: u32 = NONE, item_slots: u32 = 0, types: u32 = NONE, ntypes: u32 = 0 }
+
+/// Names in these namespaces are not for users.
+fn is_reserved_uri(u: str) -> bool { in_list(u, [NS_XML, NS_XS, NS_XSI, NS_FN, NS_MATH, NS_MAP, NS_ARRAY, NS_XQ]) }
+
+// ---- Compiling ------------------------------------------------------------------------------------------------------
+
+/// Compiles a query and all modules that it imports. `c` has the names that it can see from the start.
+fn World.compile_query(mut w: World, c: Comp, text: str, uri: SourceUri = SourceUri.NONE) needs { Outside } fails { Err } {
+    let c = c.clone()
+    w.pr = Prog { xq: true }
+    w.is_xslt = false
+    let types: Vec<u32> = []
+    let before = w.ops.len()
+    let main = Body {}
+    w.read_query(mut c, text, uri.text, false, mut main, mut types)?
+    let mods: Vec<Comp> = [c]
+    // More come while we look at those that are there.
+    let i: u64 = 0
+    while i < mods.len() {
+        for m in mods[i].q.imports.clone() {
+            // A `declare base-uri` can come after the import.
+            let places: Vec<str> = [resolve_uri(own(w.symv(mods[i].sc.base)), u) for u in m.at]
+            if places.len() == 0 { places = [p.1.text() for p in w.modules if p.0 == m.ns] }
+            for p in places {
+                let u = w.sym(p)
+                if (mods.any { o => o.q.library && o.q.uri == u && o.q.ns == m.ns }) { continue }
+                let t = query_text(p) catch { Err { msg, .. } => { fail w.in_module(mods[i], m.pos, err("XQST0059", "cannot read the module ${m.ns}: $msg")) } }
+                w.pr.pkgs.push(Pkg {})
+                let d = Comp {}
+                d.sc.pkg = (w.pr.pkgs.len() - 1).to_u32()
+                let none = Body {}
+                w.read_query(mut d, t, p, true, mut none, mut types)?
+                if d.q.ns != m.ns { fail w.in_module(mods[i], m.pos, err("XQST0059", "the module at $p is for the namespace ${d.q.ns}, and not for ${m.ns}")) }
+                mods.push(d)
+            }
+            if !(mods.any { o => o.q.library && o.q.ns == m.ns }) { fail w.in_module(mods[i], m.pos, err("XQST0059", "no module for the namespace ${m.ns} is known")) }
+        }
+        i += 1
+    }
+    for i in 0..mods.len() { for m in mods[i].q.imports.clone() { for j in 0..mods.len() {
+        if j != i && mods[j].q.library && mods[j].q.ns == m.ns { w.take_names(mut mods, i, j) catch { e => { fail w.in_module(mods[i], m.pos, e) } } }
+    } } }
+    for i in 0..mods.len() {
+        let d = mods[i].clone()
+        w.resolve(mut d)?
+    }
+    w.finish_fns()
+    w.tidy(before)
+    let (at, n) = w.list(types)
+    main.types = at
+    main.ntypes = n
+    w.pr.query = main
+    let how = w.output_options()?
+    w.pr.pkgs[0].outputs.insert(NONE, how)
+}
+
+/// How the result is written. What the query says itself comes before what a document says that it names.
+fn World.output_options(mut w: World) -> OutProps needs { Outside } fails { Err } {
+    let p = OutProps { method: "xml" }
+    for o in w.pr.options.clone() {
+        if o.0 != "parameter-document" { continue }
+        let d = w.doc_at(o.1) catch { Err { msg, .. } => { fail err("XQST0119", "cannot read the output parameters: $msg") } }
+        w.params_from(mut p, d) catch { Err { msg, .. } => { fail err("XQST0115", "the output parameters in ${o.1}: $msg") } }
+    }
+    for o in w.pr.options.clone() { if o.0 != "parameter-document" { w.set_param(mut p, o.0, o.1, o.2, true, "SEPM0016")? } }
+    p
+}
+
+/// Reads one module. Errors get the line that the parser has come to.
+fn World.read_query(mut w: World, mut c: Comp, text: str, uri: str, library: bool, mut main: Body, mut types: Vec<u32>) fails { Err } {
+    c.q.on = true
+    c.q.library = library
+    c.q.uri = w.sym(uri)
+    c.q.xml11 = w.xml11
+    c.q.fn_ns = w.sym(NS_FN)
+    if c.sc.base == 0 { c.sc.base = c.q.uri }
+    for p in [("xml", NS_XML), ("xs", NS_XS), ("xsi", NS_XSI), ("fn", NS_FN), ("local", NS_LOCAL), ("math", NS_MATH), ("map", NS_MAP), ("array", NS_ARRAY), ("err", NS_ERR), ("output", NS_OUT)] {
+        let a = w.sym(p.0)
+        if w.ns_get(c.sc.nsm, a) is .None { let b = w.sym(p.1); c.sc.nsm = w.ns_with(c.sc.nsm, a, b) }
+    }
+    c.s = module_lines(text, w.xml11)
+    c.q.lines = [0]
+    let b: [u8] = c.s
+    for i in 0..b.len() { if b[i] == '\n' { c.q.lines.push(i + 1) } }
+    let r: Result<(), Err> = try { w.module_body(mut c, mut main, mut types)? }
+    if r is .Err(e) { fail w.in_module(c, c.i, e) }
+}
+
+/// The text of a module at a URI. It can say itself what it is written in.
+fn query_text(uri: str) -> str needs { Outside } fails { Err } {
+    let b = fetch_at(uri)?
+    let head: str = ""
+    for c in b[..std.num.min(b.len(), 200)] { head.push_scalar(if c < 128 { c.to_u32() } else { 32 }) }
+    let p = trim_ws(head)
+    let enc: str = ""
+    if p.starts_with("xquery") {
+        let i = (try p.find("encoding")).ok() ?? p.len()
+        let end = (try p.find(";")).ok() ?? 0
+        if i < end {
+            let parts = own(p[i + 8..]).replace("'", "\"").split("\"")
+            if parts.len() > 2 { enc = own(parts[1]) }
+        }
+    }
+    decode(b, enc)?
+}
+
+/// The text of a module has the line ends that XML has. XML 1.1 knows two more.
+fn module_lines(s: str, xml11: bool) -> str {
+    let t = line_ends(if xml11 { s.replace("\r\u{85}", "\n") } else { s })
+    if xml11 { t.replace("\u{85}", "\n").replace("\u{2028}", "\n") } else { t }
+}
+
+/// An error at a place in the text of a module, unless it knows its own place.
+fn World.in_module(w: World, c: Comp, pos: u64, e: Err) -> Err {
+    if e.line != 0 { return e.clone() }
+    Err { line: c.line_at(pos), module: own(w.symv(c.q.uri)), ..e.clone() }
+}
+
+fn Comp.line_at(c: Comp, pos: u64) -> u32 {
+    let lo: u64 = 0
+    let hi = c.q.lines.len()
+    while lo + 1 < hi {
+        let mid = (lo + hi) / 2
+        if c.q.lines[mid] <= pos { lo = mid } else { hi = mid }
+    }
+    (lo + 1).to_u32()
+}
+
+/// Remembers in which line an expression is.
+fn World.place(mut w: World, c: Comp, op: u32, from: u64) { if !w.places.contains(op) { w.places.insert(op, (c.line_at(from), c.q.uri)) } }
+
+fn World.module_body(mut w: World, mut c: Comp, mut main: Body, mut types: Vec<u32>) fails { Err } {
+    if c.word("xquery")? {
+        c.ws()?
+        if c.sees_word("version")? || c.sees_word("encoding")? {
+            if c.word("version")? {
+                c.ws()?
+                let v = c.literal("a version")?
+                if !in_list(v, ["1.0", "3.0", "3.1"]) { fail err("XQST0031", "there is no processor for XQuery ${show_short(v)}") }
+            }
+            if c.word("encoding")? {
+                let e = c.literal("an encoding")?
+                let b: [u8] = e
+                let ok = b.len() > 0 && std.text.is_ascii_alpha(b[0])
+                for x in b { if !(std.text.is_ascii_alnum(x) || x == '.' || x == '_' || x == '-') { ok = false } }
+                if !ok { fail err("XQST0087", "${show_short(e)} is not the name of an encoding") }
+            }
+            c.need(";")?
+        } else { c.i = 0 }
+    }
+    let here = c.i
+    if c.words2("module", "namespace")? {
+        let p = c.prefix_name()?
+        c.need("=")?
+        let u = c.uri_lit()?
+        if !c.q.library { fail err("XPST0003", "this is a library module, which cannot be run") }
+        if u.is_empty() { fail err("XQST0088", "the namespace of a module cannot be empty") }
+        w.declare_ns(mut c, p, u)?
+        c.q.ns = u
+        c.need(";")?
+    } else {
+        c.i = here
+        if c.q.library { fail err("XQST0059", "${w.symv(c.q.uri)} is no library module") }
+    }
+    w.prolog(mut c, mut main, mut types)?
+    if c.q.library {
+        c.ws()?
+        if c.i < c.s.len() { fail c.bad("a library module has only declarations") }
+        return
+    }
+    let mark = c.mark()
+    main.e = w.whole(mut c)?
+    c.release(mark)
+    main.slots = c.frames[0].slots
+}
+
+/// Gives module `i` the public names of module `j`.
+fn World.take_names(mut w: World, mut mods: Vec<Comp>, i: u64, j: u64) fails { Err } {
+    let to = mods[i].sc.pkg
+    let from = mods[j].sc.pkg
+    for k in w.pr.pkgs[from].fn_ix.keys_view().to_vec() {
+        let f = w.pr.pkgs[from].fn_ix.get_cloned(k) ?? continue
+        // What it has imported itself is not passed on.
+        if w.fns[f].hidden || w.fns[f].pkg != from { continue }
+        if w.pr.pkgs[to].fn_ix.get_cloned(k) is .Some(old) && old != f { fail err("XQST0034", "there are two functions ${w.eqname(k.name)}#${k.n}") }
+        w.pr.pkgs[to].fn_ix.insert(k, f)
+    }
+    for n in mods[j].q.own.clone() {
+        let g = mods[j].globals.get_cloned(n) ?? continue
+        if w.globals[g].hidden { continue }
+        if mods[i].globals.get_cloned(n) is .Some(old) && old != g { fail err("XQST0049", "there are two variables $$${w.eqname(n)}") }
+        mods[i].globals.insert(n, g)
+    }
+}
+
+// ---- What comes later in the text ------------------------------------------------------------------------------------
+
+/// A place for what is not known yet.
+fn World.later(mut w: World, mut c: Comp, what: What, name: u32, args: Vec<u32>, n: u32) -> u32 {
+    let op = w.op(.Later)
+    c.q.unknown.push(Unknown { op, what, name, args: args.clone(), n, sc: c.sc, at: c.i })
+    op
+}
+
+fn World.resolve(mut w: World, mut c: Comp) fails { Err } {
+    c.q.done = true
+    for p in std.mem.take(mut c.q.unknown) {
+        c.sc = p.sc
+        let r: Result<u32, Err> = try {
+            match p.what {
+                .Call => w.static_call(mut c, p.name, p.args)?,
+                .Ref => {
+                    let f = w.fn_item(mut c, p.name, p.n)? ?? { fail w.no_function(p.name, p.n) }
+                    let sc = w.sc_of(c.sc)
+                    w.op(.FnRef { f, sc })
+                },
+                .Var => {
+                    let g = c.globals.get_cloned(p.name) ?? { fail err("XPST0008", "the variable $$${w.eqname(p.name)} is not declared") }
+                    w.op(.Global(g))
+                },
+            }
+        }
+        match r {
+            .Ok(o) => {
+                w.ops[p.op] = w.ops[o]
+                w.place(c, p.op, p.at)
+            },
+            .Err(e) => { fail w.in_module(c, p.at, e) },
+        }
+    }
+}
+
+/// What can only be done once it is known which functions are called: results get their types, and calls at the end of a function
+/// need no frame of their own.
+fn World.finish_fns(mut w: World) {
+    for f in 0..w.fns.len() {
+        let g = w.fns[f]
+        if g.body == NONE { continue }
+        let body = g.body
+        if g.ret != w.std_items {
+            let role = w.sym(if g.name == NONE { "the result of an inline function" } else { "the result of ${w.eqname(g.name)}()" })
+            body = w.result_as(body, g.ret, role)
+        }
+        w.mark_tail(body)
+        w.fns[f].body = body
+    }
+}
+
+// ---- The prolog -----------------------------------------------------------------------------------------------------
+
+/// A text in quotes.
+fn Comp.literal(mut c: Comp, what: str) -> str fails { Err } {
+    c.ws()?
+    if c.at(0) != '"' && c.at(0) != '\'' { fail c.bad("$what in quotes is missing") }
+    c.string_lit()?
+}
+
+fn Comp.uri_lit(mut c: Comp) -> str fails { Err } { collapse_ws(c.literal("a URI")?) }
+
+/// A prefix in a declaration.
+fn Comp.prefix_name(mut c: Comp) -> str fails { Err } {
+    let n = c.need_name()?
+    if n.uri is .Some(_) || !n.pfx.is_empty() { fail c.bad("a prefix is missing") }
+    n.loc.clone()
+}
+
+/// Something that can be declared once.
+fn Comp.once(mut c: Comp, what: str, code: str) fails { Err } { if !c.q.said.insert(own(what)) { fail err(code, "$what is declared twice") } }
+
+/// One of two words: is it the first?
+fn Comp.either(mut c: Comp, a: str, b: str) -> bool fails { Err } {
+    if c.word(a)? { return true }
+    if c.word(b)? { return false }
+    fail c.bad("$a or $b is missing")
+}
+
+fn World.declare_ns(mut w: World, mut c: Comp, p: str, u: str) fails { Err } {
+    if p == "xmlns" || p == "xml" || u == NS_XML || u == NS_XMLNS { fail err("XQST0070", "the prefix $p cannot stand for ${show_short(u)}") }
+    c.once("the prefix $p", "XQST0033")?
+    let a = w.sym(p)
+    let b = w.sym(u)
+    c.sc.nsm = w.ns_with(c.sc.nsm, a, b)
+}
+
+/// All declarations. The first kind has to come before the second: what it says is for the whole module.
+fn World.prolog(mut w: World, mut c: Comp, mut main: Body, mut types: Vec<u32>) fails { Err } {
+    let second = false
+    while true {
+        c.ws()?
+        let start = c.i
+        let early = true
+        if c.word("import")? {
+            if c.word("module")? { w.import(mut c)? } else if c.word("schema")? { fail err("XQST0009", "schemas cannot be imported") } else {
+                c.i = start
+                return
+            }
+        } else if c.word("declare")? {
+            if !w.setter(mut c)? {
+                early = false
+                if !w.declaration(mut c, mut main, mut types)? {
+                    c.i = start
+                    return
+                }
+                second = true
+            }
+        } else { return }
+        if early && second { c.i = start; fail c.bad("this has to come before all variables, functions and options") }
+        c.need(";")?
+    }
+}
+
+fn World.import(mut w: World, mut c: Comp) fails { Err } {
+    let pos = c.i
+    let p = ""
+    if c.word("namespace")? {
+        p = c.prefix_name()?
+        c.need("=")?
+    }
+    let ns = c.uri_lit()?
+    if ns.is_empty() { fail err("XQST0088", "the namespace of a module cannot be empty") }
+    // A module can import its own namespace, and has the prefix then.
+    if !p.is_empty() {
+        let ps = w.sym(p)
+        let here: bool = c.q.ns == ns && { let u = w.ns_get(c.sc.nsm, ps) ?? 0; w.symv(u) == ns }
+        if !here { w.declare_ns(mut c, p, ns)? }
+    }
+    if (c.q.imports.any { m => m.ns == ns }) { fail err("XQST0047", "the module $ns is imported twice") }
+    let at: Vec<str> = []
+    if c.word("at")? {
+        while true {
+            let u = c.uri_lit()?
+            at.push(u)
+            if !c.eat(",")? { break }
+        }
+    }
+    c.q.imports.push(Import { ns, at, pos })
+}
+
+/// A declaration of the first kind, after `declare`. The answer says whether it was one.
+fn World.setter(mut w: World, mut c: Comp) -> bool fails { Err } {
+    let start = c.i
+    if c.word("namespace")? {
+        let p = c.prefix_name()?
+        c.need("=")?
+        let u = c.uri_lit()?
+        w.declare_ns(mut c, p, u)?
+    } else if c.word("default")? {
+        if c.words2("element", "namespace")? {
+            let u = c.default_ns("default element namespace")?
+            c.sc.elem_ns = w.sym(u)
+            c.sc.nsm = w.ns_with(c.sc.nsm, 0, c.sc.elem_ns)
+        } else if c.words2("function", "namespace")? {
+            let u = c.default_ns("default function namespace")?
+            c.q.fn_ns = w.sym(u)
+        } else if c.word("collation")? {
+            c.once("the default collation", "XQST0038")?
+            c.sc.coll = w.collation(mut c, "XQST0038")?
+        } else if c.words2("order", "empty")? {
+            c.once("the default order", "XQST0069")?
+            c.q.greatest = c.either("greatest", "least")?
+        } else if c.word("decimal-format")? { w.format_decl(mut c, NONE)? } else { c.i = start; return false }
+    } else if c.word("boundary-space")? {
+        c.once("boundary-space", "XQST0068")?
+        c.q.keep_space = c.either("preserve", "strip")?
+    } else if c.word("base-uri")? {
+        c.once("base-uri", "XQST0032")?
+        let u = c.uri_lit()?
+        let base = resolve_uri(own(w.symv(c.sc.base)), u)
+        c.sc.base = w.sym(base)
+    } else if c.word("construction")? {
+        // Without schemas there is nothing to preserve.
+        c.once("construction", "XQST0067")?
+        let _ = c.either("preserve", "strip")?
+    } else if c.word("ordering")? {
+        c.once("ordering", "XQST0065")?
+        let _ = c.either("ordered", "unordered")?
+    } else if c.word("copy-namespaces")? {
+        c.once("copy-namespaces", "XQST0055")?
+        c.q.no_preserve = c.either("no-preserve", "preserve")?
+        c.need(",")?
+        c.q.no_inherit = c.either("no-inherit", "inherit")?
+    } else if c.word("decimal-format")? {
+        let raw = c.need_name()?
+        let n = w.resolve_raw(c, raw, 0)?
+        w.format_decl(mut c, n)?
+    } else {
+        c.i = start
+        return false
+    }
+    true
+}
+
+fn Comp.default_ns(mut c: Comp, what: str) -> str fails { Err } {
+    c.once("the $what", "XQST0066")?
+    let u = c.uri_lit()?
+    if u == NS_XML || u == NS_XMLNS { fail err("XQST0070", "$u cannot be the $what") }
+    u
+}
+
+/// The collation at a URI.
+fn World.collation(mut w: World, mut c: Comp, code: str) -> u32 fails { Err } {
+    let u = c.uri_lit()?
+    let base = own(w.symv(c.sc.base))
+    w.coll_id(u, base) catch { Err { .. } => { fail err(if u.starts_with(UCA) { "FOCH0002" } else { code }, "there is no collation ${show_short(u)}") } }
+}
+
+/// A declaration of the second kind.
+fn World.declaration(mut w: World, mut c: Comp, mut main: Body, mut types: Vec<u32>) -> bool fails { Err } {
+    if c.word("option")? {
+        w.option_decl(mut c)?
+        return true
+    }
+    if c.words2("context", "item")? {
+        c.once("the context item", "XQST0099")?
+        if c.word("as")? {
+            let it = w.item_type(mut c)?
+            types.push(w.sty_of(SeqType { it, occ: .One }))
+        }
+        let ext = c.word("external")?
+        if c.eat(":=")? {
+            if c.q.library { fail err("XQST0113", "only the main module can say what the context item is") }
+            c.push_frame(false)
+            main.item = w.single(mut c)?
+            main.item_slots = c.pop_frame().slots
+        } else if !ext { fail c.bad(":= is missing") }
+        return true
+    }
+    let (hidden, many) = w.annotations(mut c)?
+    if c.word("variable")? {
+        if many > 1 { fail err("XQST0116", "%public or %private twice for a variable") }
+        w.var_decl(mut c, hidden)?
+        return true
+    }
+    if c.word("function")? {
+        if many > 1 { fail err("XQST0106", "%public or %private twice for a function") }
+        w.fn_decl(mut c, hidden)?
+        return true
+    }
+    false
+}
+
+/// `%private` and its like. Is that there, and how many say who can see it?
+fn World.annotations(mut w: World, mut c: Comp) -> (bool, u32) fails { Err } {
+    let hidden = false
+    let seen: u32 = 0
+    c.ws()?
+    while c.at(0) == '%' {
+        c.i += 1
+        let raw = c.need_name()?
+        let xq = w.sym(NS_XQ)
+        let n = w.resolve_raw(c, raw, xq)?
+        let l = own(w.local(n))
+        if w.names[n].ns == xq && (l == "public" || l == "private") {
+            seen += 1
+            hidden = l == "private"
+        } else if is_reserved_uri(w.uri(n)) { fail err("XQST0045", "there is no annotation %${w.eqname(n)}") }
+        if c.eat("(")? {
+            while true {
+                c.ws()?
+                let ch = c.at(0)
+                if ch == '"' || ch == '\'' { let _ = c.string_lit()? } else if std.text.is_ascii_digit(ch) || ch == '.' { let _ = w.number_lit(mut c)? } else { fail c.bad("an annotation takes strings and numbers") }
+                if !c.eat(",")? { break }
+            }
+            c.need(")")?
+        }
+        c.ws()?
+    }
+    (hidden, seen)
+}
+
+fn World.option_decl(mut w: World, mut c: Comp) fails { Err } {
+    let raw = c.need_name()?
+    // A name without a prefix is in the namespace of XQuery, which has no options.
+    let xq = w.sym(NS_XQ)
+    let n = w.resolve_raw(c, raw, xq)?
+    let v = c.literal("the value of an option")?
+    if w.uri(n) != NS_OUT { return }
+    let l = own(w.local(n))
+    if c.q.library { fail err("XQST0108", "a library module cannot say how the result is written") }
+    c.once("the output parameter $l", "XQST0110")?
+    if l == "parameter-document" {
+        let base = own(w.symv(c.sc.base))
+        v = resolve_uri(base, collapse_ws(v))
+    } else {
+        if l == "use-character-maps" { fail err("XQST0109", "character maps are only for a parameter document") }
+        let p = OutProps {}
+        w.set_param(mut p, l, v, c.sc.nsm, true, "SEPM0016") catch { e => { fail if e.code == "SEPM0017" { err("XQST0109", e.msg) } else if e.code == "FORG0001" { err("SEPM0016", e.msg) } else { e } } }
+    }
+    w.pr.options.push((l, v, c.sc.nsm))
+}
+
+fn World.format_decl(mut w: World, mut c: Comp, name: u32) fails { Err } {
+    c.once(if name == NONE { "the default decimal format" } else { "the decimal format ${w.eqname(name)}" }, "XQST0111")?
+    let f = DecFormat {}
+    if name != NONE { f.name = name }
+    f.pkg = c.sc.pkg
+    let had: Vec<str> = []
+    while true {
+        c.ws()?
+        let e = ncname_end(c.s, c.i)
+        if e == c.i { break }
+        let p: str = own(c.s[c.i..e])
+        c.i = e
+        if !in_list(p, ["decimal-separator", "grouping-separator", "infinity", "minus-sign", "NaN", "percent", "per-mille", "zero-digit", "digit", "pattern-separator", "exponent-separator"]) { fail c.bad("a decimal format has no property $p") }
+        c.need("=")?
+        let v = c.literal("the value of $p")?
+        if had.contains(p) { fail err("XQST0114", "$p twice in a decimal format") }
+        had.push(p.clone())
+        if p == "infinity" {
+            f.infinity = v
+            continue
+        }
+        if p == "NaN" {
+            f.nan = v
+            continue
+        }
+        if char_count(v) != 1 { fail err("XQST0097", "$p is one character, not ${show_short(v)}") }
+        let u: u32 = std.text.decode_char(v, 0).c
+        match p {
+            "decimal-separator" => { f.point = u },
+            "grouping-separator" => { f.group = u },
+            "minus-sign" => { f.minus = u },
+            "percent" => { f.percent = u },
+            "per-mille" => { f.per_mille = u },
+            "zero-digit" => {
+                if digit_value(u) != .Some(0) { fail err("XQST0097", "${show_short(v)} is not a zero") }
+                f.zero = u
+            },
+            "digit" => { f.digit = u },
+            "pattern-separator" => { f.sep = u },
+            _ => { f.exp = u },
+        }
+    }
+    let all: [u32; 8] = [f.point, f.group, f.percent, f.per_mille, f.zero, f.digit, f.sep, f.exp]
+    for i in 0..all.len() {
+        for j in 0..i { if all[i] == all[j] { fail err("XQST0098", "a character stands for two things in a decimal format") } }
+        if i != 4 && all[i] > f.zero && all[i] < f.zero + 10 { fail err("XQST0098", "a digit stands for something else in a decimal format") }
+    }
+    w.formats.push(f)
+}
+
+fn World.var_decl(mut w: World, mut c: Comp, hidden: bool) fails { Err } {
+    c.need("$")?
+    let pos = c.i
+    let raw = c.need_name()?
+    let n = w.resolve_raw(c, raw, 0)?
+    let shown = w.eqname(n)
+    if c.q.library && w.uri(n) != c.q.ns { fail err("XQST0048", "$$$shown is not in the namespace of this module") }
+    let ty = if c.word("as")? { w.seq_type(mut c)? } else { w.std_items }
+    c.once("the variable $$$shown", "XQST0049")?
+    let param = c.word("external")?
+    let e = NONE
+    c.push_frame(false)
+    if c.eat(":=")? {
+        c.hidden = n
+        e = w.single(mut c)?
+        c.hidden = NONE
+        e = w.check(e, ty, "the value of $$$shown")
+    } else if !param { fail c.bad(":= is missing") }
+    let slots = c.pop_frame().slots
+    w.globals.push(Global { name: n, body: e, slots, ty, param, required: e == NONE, hidden, pkg: c.sc.pkg })
+    c.globals.insert(n, (w.globals.len() - 1).to_u32())
+    c.q.own.push(n)
+    let _ = pos
+}
+
+/// The value of `e`, which has to be a `ty`: nothing is converted.
+fn World.check(mut w: World, e: u32, ty: u32, what: str) -> u32 {
+    if ty == w.std_items { return e }
+    let role = w.sym(what)
+    w.op(.Check { e, ty, role })
+}
+
+/// The same for what a variable goes through one by one.
+fn World.each_is(mut w: World, e: u32, ty: u32, name: u32) -> u32 {
+    if ty == w.std_items { return e }
+    let s = w.stys[ty]
+    let all = if s.occ.allows(1) { w.sty_of(SeqType { it: s.it, occ: .Star }) } else { ty }
+    // Each part of a list on its own, as not all of them may be needed.
+    if w.ops[e] is .Seq { at, n } && n < 100 {
+        let parts: Vec<u32> = []
+        for i in at..at + n { parts.push(w.check(w.kids[i], all, "what $$${w.eqname(name)} goes through")) }
+        let (at, n) = w.list(parts)
+        return w.op(.Seq { at, n })
+    }
+    w.check(e, all, "what $$${w.eqname(name)} goes through")
+}
+
+fn World.fn_decl(mut w: World, mut c: Comp, hidden: bool) fails { Err } {
+    let raw = c.need_name()?
+    if raw.uri is .None && raw.pfx.is_empty() && is_reserved_fn(raw.loc) { fail c.bad("a function cannot be called ${raw.loc}") }
+    let name = w.resolve_raw(c, raw, c.q.fn_ns)?
+    let shown = w.eqname(name)
+    let (names, types) = w.fn_params(mut c)?
+    if w.names[name].ns == 0 { fail err("XQST0060", "the function $shown is in no namespace") }
+    if is_reserved_uri(w.uri(name)) { fail err("XQST0045", "the function $shown is in a namespace that is not for users") }
+    if c.q.library && w.uri(name) != c.q.ns { fail err("XQST0048", "the function $shown is not in the namespace of this module") }
+    let ret = if c.word("as")? { w.seq_type(mut c)? } else { w.std_items }
+    let key = FnKey { name, n: names.len().to_u32() }
+    if w.pr.pkgs[c.sc.pkg].fn_ix.contains(key) { fail err("XQST0034", "the function $shown#${key.n} is declared twice") }
+    let (params, arity) = w.list(types)
+    w.fns.push(Func { name, arity, params, ret, hidden, slots: arity, pkg: c.sc.pkg })
+    let f = w.fns.len() - 1
+    w.pr.pkgs[c.sc.pkg].fn_ix.insert(key, f.to_u32())
+    let p = w.sym(raw.pfx)
+    w.fn_prefix.insert(name, p)
+    if c.word("external")? {
+        w.fns[f].body = w.raise(err("XPDY0002", "the external function $shown#${key.n} is nowhere to be found"))
+        return
+    }
+    c.push_frame(false)
+    for n in names { let _ = c.declare(n) }
+    let body = w.enclosed(mut c)?
+    for i in 0..std.num.min(names.len(), 64) { if types[i] == w.std_items && c.frames[c.frames.len() - 1].vars[i].uses == 0 { w.fns[f].idle |= 1 << i } }
+    w.fns[f].slots = c.pop_frame().slots
+    w.fns[f].body = body
+}
+
+/// Parameters in parentheses, with their types.
+fn World.fn_params(mut w: World, mut c: Comp) -> (Vec<u32>, Vec<u32>) fails { Err } {
+    let names: Vec<u32> = []
+    let types: Vec<u32> = []
+    c.need("(")?
+    if c.eat(")")? { return (names, types) }
+    while true {
+        c.need("$")?
+        let raw = c.need_name()?
+        let n = w.resolve_raw(c, raw, 0)?
+        if names.contains(n) { fail err("XQST0039", "the parameter $$${w.eqname(n)} twice") }
+        names.push(n)
+        types.push(if c.word("as")? { w.seq_type(mut c)? } else { w.std_items })
+        if !c.eat(",")? { break }
+    }
+    c.need(")")?
+    (names, types)
+}
+
+/// `{ expr? }`.
+fn World.enclosed(mut w: World, mut c: Comp) -> u32 fails { Err } {
+    c.need("{")?
+    if c.eat("}")? { return w.op(.Nil) }
+    let e = w.expr(mut c)?
+    c.need("}")?
+    e
+}
+
+// ---- Running --------------------------------------------------------------------------------------------------------
+
+/// Runs the query, with the first item of `on` as its context item. The answer is what it gives, in the heap.
+fn World.run_query(mut w: World, on: Val, settings: [(str, str)]) -> Val needs { Outside } fails { Err } {
+    if !w.pr.xq { fail err("", "there is no query in this World: begin with salt.Query") }
+    if w.pr.ran { fail err("", "a World runs once: get the next one from the Query") }
+    w.pr.ran = true
+    let props = w.pr.pkgs[0].outputs.get_cloned(NONE) ?? OutProps { method: "xml" }
+    // A mistake in these is known before anything runs.
+    for q in settings { w.set_param(mut props, q.0, q.1, 0, true, "SEPM0016")? }
+    w.pr.settings = settings.to_vec()
+    for i in 0..w.globals.len() {
+        let g = w.globals[i]
+        if !g.param { continue }
+        let v = w.params.get_cloned(g.name) ?? continue
+        let b = w.st.len()
+        w.load(v)
+        let role = w.sym("the external variable $$${w.eqname(g.name)}")
+        if v.n == 1 && w.st[b] is .Str { t: .Untyped, .. } { w.convert(b, g.ty, role)? }
+        if !w.stack_is(b, g.ty) { fail w.unfit(b, g.ty, role) }
+        w.globals[i].val = w.keep(b)
+        w.globals[i].state = .Done
+    }
+    let q = w.pr.query
+    w.xc = XCx {}
+    w.gcx = Focus {}
+    let b = w.st.len()
+    if w.first(on) is .Some(it) { w.gcx = Focus { it, has: true } } else if q.item != NONE {
+        w.run_expr(q.item, q.item_slots)?
+        w.expand(b)?
+        if w.st.len() != b + 1 { fail err("XPTY0004", "the context item is one item, not ${w.st.len() - b}") }
+        w.gcx = Focus { it: w.st[b], has: true }
+        w.st.truncate(b)
+    }
+    if w.gcx.has {
+        for i in q.types..q.types + q.ntypes {
+            let ty = w.kids[i]
+            if !w.item_is(w.gcx.it, w.stys[ty].it) { fail err("XPTY0004", "the context item must be ${w.show_sty(ty)}, not ${w.show_kind(w.gcx.it)}") }
+        }
+    }
+    w.cx = w.gcx
+    w.run_expr(q.e, q.slots)?
+    w.expand(b)?
+    w.keep(b)
+}

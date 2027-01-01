@@ -1,8 +1,8 @@
 /// Mistakes in stylesheets, found before anybody runs them: by the compiler, or by a test.
 namespace examples.mistakes
 
-/// The Blood compiler compiles this stylesheet as well. Write `$$titel` for `$$title`, and this program does not build. (In a Blood text, `$$`
-/// is one dollar.)
+/// The Blood compiler compiles this stylesheet as well. Write `$$titel` for `$$title`, and `blood check` refuses this
+/// program. (In a Blood text, `$$` is one dollar.)
 @derive(salt.Xslt)
 struct Good {
     list: str = """

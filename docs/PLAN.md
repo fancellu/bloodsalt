@@ -1,6 +1,6 @@
 # Bloodsalt: plan
 
-An XSLT 3.0 and XPath 3.1 processor in Blood 0.0.30, modelled on Saxon-HE 13.1.
+An XSLT 3.0 and XPath 3.1 processor in Blood 0.0.30, modelled on Saxon-HE 13.1. XQuery 3.1 came later, and has [a page of its own](XQUERY.md).
 
 ## What "done" means
 
@@ -13,7 +13,7 @@ Saxon-HE 13.1's own W3C test drivers were run on this machine (December 2026) to
 
 Those passes are the denominator. **Score = how many of the tests Saxon-HE 13.1 passes that Bloodsalt passes too.**
 What HE itself skips (schema-awareness, streaming, `XSLT20`-only cases) is out of scope. So are the XSLT 4.0 drafts,
-which HE has only behind a switch, plus the Java APIs, XQuery and extension functions in Java.
+which HE has only behind a switch, plus the Java APIs and extension functions in Java. XQuery was too, at first.
 
 `saxonc-resources` has only samples and API tests for the C++/Python/PHP bindings. Its sample stylesheets become smoke
 tests; the W3C suites (which its driver runs as well) are the real specification.

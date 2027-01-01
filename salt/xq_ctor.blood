@@ -1,0 +1,436 @@
+namespace salt
+
+// Constructors of XQuery. They become the instructions that stylesheets have: see `xsl_run`. What is in braces is worked out as
+// a sequence, and only then goes into the tree. While a tree is being built, an instruction writes into it at once and a number waits on
+// the operand stack, so `<a>{1, <b/>}</a>` would have them the wrong way round otherwise.
+
+/// Atomic values, whatever `e` gives.
+fn World.atoms(mut w: World, e: u32) -> u32 {
+    let ty = w.sty(.Atom(.Any), .Star)
+    let role = w.sym("the content of a node")
+    w.op(.Convert { e, ty, role })
+}
+
+/// One string: atomic values with spaces between them.
+fn World.joined(mut w: World, e: u32) -> u32 {
+    let a = w.atoms(e)
+    let space = w.lit_str(" ")
+    w.do_op(.Join, [a, space], 0)
+}
+
+/// What an expression in braces puts into an element or a document.
+fn World.content_of(mut w: World, c: Comp, e: u32) -> u32 { if w.ops[e] is .Nil { e } else { w.do_op(.Enclosed, [e], if c.q.no_preserve { 1 } else { 0 }) } }
+
+/// `element name { .. }` and those like it, or `.None` when the word is only a name.
+fn World.computed(mut w: World, mut c: Comp, word: str) -> Option<u32> fails { Err } {
+    c.i += word.len()
+    c.ws()?
+    let name: Option<RawName> = .None
+    let e = NONE
+    if c.at(0) == '{' { e = w.expr_in(mut c)? } else {
+        // `element div 2` begins with a path.
+        if ncname_end(c.s, c.i) == c.i { return .None }
+        name = c.raw_name()?
+        c.ws()?
+        if name is .None || c.at(0) != '{' { return .None }
+        if word == "namespace" || word == "processing-instruction" { if name is .Some(n) && (!n.pfx.is_empty() || n.uri is .Some(_)) { return .None } }
+    }
+    let v = w.enclosed(mut c)?
+    let base = c.sc.base
+    match word {
+        "element" => {
+            let body = w.content_of(c, v)
+            let s = ElemSpec { nsm: c.sc.nsm, elem_ns: c.sc.elem_ns, base, inherit: !c.q.no_inherit, outer: c.q.outer }
+            let .Some(r) = name else { let x = w.spec(s); return .Some(w.do_op(.DynElem, [e, NONE, body], x)) }
+            s.name = w.resolve_raw(c, r, c.sc.elem_ns)?
+            s.pfx = w.sym(r.pfx)
+            if w.names[s.name].ns == 2 && s.pfx != 1 { fail err("XQDY0096", "an element in the namespace of xml needs its prefix") }
+            s.nsm = if w.names[s.name].ns == 0 { w.ns_with(s.outer, 0, 0) } else { w.ns_with(s.outer, s.pfx, w.names[s.name].ns) }
+            let x = w.spec(s)
+            .Some(w.do_op(.Elem, [body], x))
+        },
+        "attribute" => {
+            let t = w.joined(v)
+            let .Some(r) = name else { let x = w.spec(ElemSpec { nsm: c.sc.nsm }); return .Some(w.do_op(.DynAttr, [e, NONE, t], x)) }
+            let n = w.resolve_raw(c, r, 0)?
+            if r.loc == "xmlns" && w.names[n].ns == 0 || w.uri(n) == NS_XMLNS { return .Some(w.raise(err("XQDY0044", "xmlns cannot be made an attribute"))) }
+            // In a namespace it needs a prefix, also when it is on its own.
+            let p = w.sym(if w.names[n].ns == 2 { "xml" } else if r.pfx.is_empty() && w.names[n].ns != 0 { "ns0" } else { r.pfx })
+            let x = w.spec(ElemSpec { name: n, pfx: p })
+            .Some(w.do_op(.Attr, [t], x))
+        },
+        _ => {
+            if name is .Some(r) { e = w.lit_str(r.loc) }
+            let t = w.joined(v)
+            .Some(w.do_op(if word == "namespace" { .Ns } else { .Pi }, [e, t], 0))
+        },
+    }
+}
+
+/// `{ expr }`, which cannot be empty.
+fn World.expr_in(mut w: World, mut c: Comp) -> u32 fails { Err } {
+    c.need("{")?
+    let e = w.expr(mut c)?
+    c.need("}")?
+    e
+}
+
+// ---- Direct constructors --------------------------------------------------------------------------------------------
+
+/// What begins with `<`.
+fn World.direct(mut w: World, mut c: Comp) -> u32 fails { Err } {
+    if c.sees("<!--") {
+        let e = (try c.s.find_from("-->", c.i + 4)).ok() ?? { fail c.bad("a comment has no end") }
+        let s = own(c.s[c.i + 4..e])
+        if s.contains("--") || s.ends_with("-") { fail c.bad("a comment cannot have -- in it, or - at its end") }
+        c.i = e + 3
+        let t = w.lit_str(s)
+        return w.do_op(.Comment, [t], 0)
+    }
+    if c.sees("<?") {
+        let e = (try c.s.find_from("?>", c.i + 2)).ok() ?? { fail c.bad("a processing instruction has no end") }
+        let k = ncname_end(c.s, c.i + 2)
+        let name = own(c.s[c.i + 2..k])
+        if name.is_empty() || std.text.ascii_lower_str(name) == "xml" || k < e && !is_ws(c.s.byte(k)) { fail c.bad("a processing instruction needs a name, which cannot be xml") }
+        let t = w.lit_str(own(c.s[k..e]))
+        c.i = e + 2
+        let n = w.lit_str(name)
+        return w.do_op(.Pi, [n, t], 0)
+    }
+    c.depth += 1
+    if w.too_nested(c) { fail err("XPDY0130", "elements are nested too deeply") }
+    let sc = c.sc
+    let outer = c.q.outer
+    let pos = c.i
+    c.i += 1
+    let tag = c.tag_name()?
+    let atts: Vec<(RawName, u64)> = []
+    // Their values can have prefixes that are only declared in a later attribute, so first all declarations are looked for.
+    let said: Vec<str> = []
+    while c.gap(atts.len() + said.len() > 0)? {
+        let n = c.tag_name()?
+        while is_ws(c.at(0)) { c.i += 1 }
+        if c.at(0) != '=' { fail c.bad("= is missing after an attribute") }
+        c.i += 1
+        while is_ws(c.at(0)) { c.i += 1 }
+        if c.at(0) != '"' && c.at(0) != '\'' { fail c.bad("the value of an attribute has to be in quotes") }
+        let is_ns = n.pfx == "xmlns" || n.pfx.is_empty() && n.loc == "xmlns"
+        if !is_ns {
+            atts.push((n, c.i))
+            w.skip_value(mut c)?
+            continue
+        }
+        let p: str = if n.pfx.is_empty() { "" } else { n.loc.clone() }
+        let u = collapse_ws(c.fixed_value()?)
+        if said.contains(p) { fail err("XQST0071", "the prefix ${show_short(p)} is declared twice") }
+        said.push(p.clone())
+        if p == "xmlns" || (p == "xml") != (u == NS_XML) || u == NS_XMLNS { fail err("XQST0070", "the prefix ${show_short(p)} cannot stand for ${show_short(u)}") }
+        let b = w.sym(u)
+        if p.is_empty() {
+            c.sc.elem_ns = b
+            c.sc.nsm = w.ns_with(c.sc.nsm, 0, b)
+            c.q.outer = w.ns_with(c.q.outer, 0, b)
+        } else if p != "xml" {
+            if u.is_empty() && !w.xml11 { fail err("XQST0085", "the prefix $p stands for no namespace") }
+            let a = w.sym(p)
+            c.sc.nsm = w.ns_with(c.sc.nsm, a, b)
+            c.q.outer = w.ns_with(c.q.outer, a, b)
+        }
+    }
+    let after = c.i
+    let name = w.resolve_raw(c, tag, c.sc.elem_ns)?
+    let pfx = w.sym(tag.pfx)
+    let nsm = if w.names[name].ns == 0 { w.ns_with(c.q.outer, 0, 0) } else { w.ns_with(c.q.outer, pfx, w.names[name].ns) }
+    let kids: Vec<u32> = []
+    let names: Vec<u32> = []
+    // Who only looks for the end has seen the attributes already. Reading them twice at each level would double the time for each.
+    if c.q.skim { atts = [] }
+    for a in atts {
+        let n = w.resolve_raw(c, a.0, 0)?
+        if names.contains(n) { fail err("XQST0040", "the attribute ${w.eqname(n)} twice") }
+        names.push(n)
+        let p = w.sym(a.0.pfx)
+        if w.names[n].ns > 2 { nsm = w.ns_with(nsm, p, w.names[n].ns) }
+        c.i = a.1
+        let v = w.att_value(mut c)?
+        let x = w.spec(ElemSpec { name: n, pfx: p })
+        kids.push(w.do_op(.Attr, [v], x))
+    }
+    c.i = after
+    if c.sees("/>") { c.i += 2 } else {
+        if c.at(0) != '>' { fail c.bad("> is missing") }
+        c.i += 1
+        w.element_content(mut c, mut kids)?
+        c.i += 2
+        let end = c.tag_name()?
+        if end.pfx != tag.pfx || end.loc != tag.loc { fail err("XQST0118", "</${shown_name(end)}> cannot end <${shown_name(tag)}>") }
+        while is_ws(c.at(0)) { c.i += 1 }
+        if c.at(0) != '>' { fail c.bad("> is missing") }
+        c.i += 1
+    }
+    c.sc = sc
+    c.q.outer = outer
+    c.depth -= 1
+    let body = if kids.len() == 1 { kids[0] } else { w.do_op(.Body, kids, 0) }
+    let x = w.spec(ElemSpec { name, pfx, nsm, base: c.sc.base, inherit: !c.q.no_inherit })
+    let e = w.do_op(.Elem, [body], x)
+    w.place(c, e, pos)
+    e
+}
+
+fn shown_name(n: RawName) -> str { if n.pfx.is_empty() { n.loc.clone() } else { "${n.pfx}:${n.loc}" } }
+
+/// A name in a tag, where no space and no comment comes before it.
+fn Comp.tag_name(mut c: Comp) -> RawName fails { Err } {
+    if ncname_end(c.s, c.i) == c.i || c.sees("Q{") { fail c.bad("a name is missing") }
+    c.need_name()?
+}
+
+/// Goes to the next attribute of a tag. Is there one?
+fn Comp.gap(mut c: Comp, more: bool) -> bool fails { Err } {
+    let from = c.i
+    while is_ws(c.at(0)) { c.i += 1 }
+    if c.at(0) == '>' || c.sees("/>") { return false }
+    if c.i >= c.s.len() { fail c.bad("a tag has no end") }
+    if c.i == from { fail c.bad(if more { "a space is missing between attributes" } else { "a space is missing after the name of an element" }) }
+    true
+}
+
+/// The value of an attribute that declares a namespace, which cannot be worked out.
+fn Comp.fixed_value(mut c: Comp) -> str fails { Err } {
+    let q = c.at(0)
+    c.i += 1
+    let v: str = ""
+    while true {
+        if c.i >= c.s.len() { fail c.bad("the value of an attribute has no end") }
+        let ch = c.at(0)
+        if ch == q && c.at(1) != q { break }
+        if ch == '<' { fail c.bad("< in the value of an attribute") }
+        if ch == '&' {
+            v.push(c.reference()?)
+            continue
+        }
+        if ch == '{' && c.at(1) != '{' { fail err("XQST0022", "the namespace of a prefix has to be a plain text") }
+        if ch == '}' && c.at(1) != '}' { fail c.bad("} on its own has to be written as }}") }
+        if ch == q || ch == '{' || ch == '}' { c.i += 1 }
+        c.one_char(mut v)
+    }
+    c.i += 1
+    v
+}
+
+/// Takes one character.
+fn Comp.one_char(mut c: Comp, mut to: str) {
+    let n = std.text.decode_char(c.s, c.i).len
+    to.push(c.s[c.i..c.i + n])
+    c.i += n
+}
+
+/// Goes past the value of an attribute. Expressions in it are read to find their end, and forgotten again.
+fn World.skip_value(mut w: World, mut c: Comp) fails { Err } {
+    let from = c.i
+    let q = c.at(0)
+    // Most have none.
+    let b: [u8] = c.s
+    let i = c.i + 1
+    while i < b.len() && b[i] != q && b[i] != '{' { i += 1 }
+    if i < b.len() && b[i] == q && (i + 1 >= b.len() || b[i + 1] != q) {
+        c.i = i + 1
+        return
+    }
+    let skim = c.q.skim
+    let unknown = c.q.unknown.len()
+    let log = c.log.len()
+    let mark = c.mark()
+    c.q.skim = true
+    let _ = w.att_value(mut c)?
+    c.q.skim = skim
+    c.q.unknown.truncate(unknown)
+    c.unuse(log, c.log.len())
+    c.release(mark)
+    let _ = from
+}
+
+fn World.att_value(mut w: World, mut c: Comp) -> u32 fails { Err } {
+    let q = c.at(0)
+    c.i += 1
+    let parts: Vec<u32> = []
+    let v: str = ""
+    while true {
+        if c.i >= c.s.len() { fail c.bad("the value of an attribute has no end") }
+        let ch = c.at(0)
+        if ch == q && c.at(1) != q { break }
+        if ch == '<' { fail c.bad("< in the value of an attribute") }
+        if ch == '&' {
+            v.push(c.reference()?)
+            continue
+        }
+        if ch == '{' && c.at(1) != '{' {
+            if !v.is_empty() { parts.push(w.lit_str(std.mem.replace(mut v, ""))) }
+            let e = w.enclosed(mut c)?
+            parts.push(w.joined(e))
+            continue
+        }
+        if ch == '}' && c.at(1) != '}' { fail c.bad("} on its own has to be written as }}") }
+        if ch == q || ch == '{' || ch == '}' { c.i += 1 }
+        if is_ws(ch) {
+            v.push(" ")
+            c.i += 1
+        } else { c.one_char(mut v) }
+    }
+    c.i += 1
+    if !v.is_empty() || parts.len() == 0 { parts.push(w.lit_str(v)) }
+    if parts.len() == 1 { return parts[0] }
+    let (at, n) = w.list(parts)
+    w.op(.Concat { at, n })
+}
+
+/// What is between the tags of an element, up to the `</`.
+fn World.element_content(mut w: World, mut c: Comp, mut kids: Vec<u32>) fails { Err } {
+    let v: str = ""
+    // White space between two tags does not count, unless some of it was written as a reference or as CDATA.
+    let meant = false
+    while true {
+        if c.i >= c.s.len() { fail c.bad("an element has no end") }
+        let ch = c.at(0)
+        if ch == '<' && c.sees("<![CDATA[") {
+            let e = (try c.s.find_from("]]>", c.i)).ok() ?? { fail c.bad("CDATA has no end") }
+            v.push(c.s[c.i + 9..e])
+            meant = true
+            c.i = e + 3
+            continue
+        }
+        let inner = ch == '{' && c.at(1) != '{'
+        if ch == '<' || inner {
+            if !v.is_empty() && (meant || c.q.keep_space || !all_ws(v)) {
+                let t = w.lit_str(v)
+                kids.push(w.do_op(.Text, [t], 0))
+            }
+            v = ""
+            meant = false
+            if c.sees("</") { return }
+            if inner {
+                let e = w.enclosed(mut c)?
+                kids.push(w.content_of(c, e))
+            } else { kids.push(w.direct(mut c)?) }
+            continue
+        }
+        if ch == '&' {
+            v.push(c.reference()?)
+            meant = true
+            continue
+        }
+        if ch == '}' && c.at(1) != '}' { fail c.bad("} on its own has to be written as }}") }
+        if ch == '{' || ch == '}' { c.i += 1 }
+        c.one_char(mut v)
+    }
+}
+
+// ---- Running --------------------------------------------------------------------------------------------------------
+
+/// The code for what cannot be in a document node.
+fn doc_code(what: str) -> str { if what.contains("namespace") { "XQTY0024" } else { "XPTY0004" } }
+
+/// What `{..}` gives goes into the tree. Each of them is a list of its own: `{1}{2}` has no space in it.
+fn World.put_enclosed(mut w: World, e: u32, bare: bool) needs { Outside } fails { Err } {
+    let b = w.st.len()
+    let k = w.bs.len() - 1
+    w.tree = false
+    w.eval(e)?
+    w.tree = true
+    w.bs[k].atom = false
+    for i in b..w.st.len() {
+        let x = w.st[i]
+        w.put_item(x, !bare)?
+    }
+    w.st.truncate(b)
+    w.bs[k].atom = false
+}
+
+/// A text node from atomic values, unless there are none. `text {""}` is a node, until it goes into an element.
+fn World.text_node(mut w: World, e: u32) needs { Outside } fails { Err } {
+    let b = w.st.len()
+    w.eval(e)?
+    w.expand(b)?
+    if w.st.len() == b { return }
+    w.join(b, " ")?
+    let x = w.st[b]
+    w.st.truncate(b)
+    if x is .Str { at, n, .. } { w.lone(.Text, NONE, 0, at, n, 0) }
+}
+
+/// A single atomic value that is to be a name.
+fn World.one_name(mut w: World, e: u32, what: str) -> Item needs { Outside } fails { Err } {
+    let b = w.st.len()
+    let tree = w.tree
+    w.tree = false
+    w.eval(e)?
+    w.tree = tree
+    w.atomize(b)?
+    if w.st.len() != b + 1 || w.st[b] is .Range { .. } { fail err("XPTY0004", "$what is one value, not ${w.count_from(b)}") }
+    let x = w.st[b]
+    w.st.truncate(b)
+    let ok = match x { .Str { t, .. } => t is .Untyped || t.is_a(.Str), .QName { .. } => true, _ => false }
+    if !ok { fail err("XPTY0004", "$what cannot be ${w.show_kind(x)}") }
+    x
+}
+
+/// The name for `element {..}` or `attribute {..}`: a QName as it is, or a text.
+fn World.xq_name(mut w: World, e: u32, s: ElemSpec, elem: bool) -> (u32, u32) needs { Outside } fails { Err } {
+    let what = if elem { "the name of an element" } else { "the name of an attribute" }
+    let (n, p): (u32, u32) = match w.one_name(e, what)? {
+        .QName { name, pfx, .. } => (name, pfx),
+        .Str { at, n, .. } => {
+            let raw = own(trim_ws(w.view(at, n)))
+            if raw.starts_with("Q{") && own(raw[2..]).contains("{") { fail err("XQDY0074", "${show_short(raw)} is not $what") }
+            if !elem && raw == "xmlns" { fail err("XQDY0044", "xmlns cannot be made an attribute") }
+            w.dyn_name(raw, NONE, s, elem) catch { Err { msg, .. } => { fail err("XQDY0074", msg) } }
+        },
+        _ => (NONE, 0),
+    }
+    let u = own(w.uri(n))
+    let code = if elem { "XQDY0096" } else { "XQDY0044" }
+    if u == NS_XMLNS || w.symv(p) == "xmlns" || !elem && u.is_empty() && w.local(n) == "xmlns" { fail err(code, "$what cannot have to do with xmlns") }
+    if p == 1 && u != NS_XML || p > 1 && u == NS_XML { fail err(code, "the prefix xml and its namespace belong together") }
+    if u == NS_XML { p = 1 }
+    // An attribute in a namespace needs a prefix, also when it is on its own.
+    if !elem && p == 0 && !u.is_empty() { p = w.sym("ns0") }
+    (n, p)
+}
+
+fn World.pi_name(mut w: World, e: u32) -> str needs { Outside } fails { Err } {
+    let what = "the name of a processing instruction"
+    let .Str { at, n, .. } = w.one_name(e, what)? else { fail err("XPTY0004", "$what cannot be a QName") }
+    let s = own(trim_ws(w.view(at, n)))
+    if !is_ncname(s) { fail err("XQDY0041", "${show_short(s)} is not $what") }
+    if std.text.ascii_lower_str(s) == "xml" { fail err("XQDY0064", "xml cannot be $what") }
+    s
+}
+
+/// The prefix for `namespace {..}`, which can be empty.
+fn World.ns_name(mut w: World, e: u32) -> str needs { Outside } fails { Err } {
+    let b = w.st.len()
+    let tree = w.tree
+    w.tree = false
+    w.eval(e)?
+    w.tree = tree
+    w.atomize(b)?
+    if w.st.len() == b { return "" }
+    if w.st.len() != b + 1 { fail err("XPTY0004", "a prefix is one value, not ${w.st.len() - b}") }
+    let x = w.st[b]
+    w.st.truncate(b)
+    let .Str { t, at, n } = x else { fail err("XPTY0004", "a prefix cannot be ${w.show_kind(x)}") }
+    if !(t is .Untyped || t.is_a(.Str)) { fail err("XPTY0004", "a prefix cannot be ${w.show_kind(x)}") }
+    let s = own(trim_ws(w.view(at, n)))
+    if !s.is_empty() && !is_ncname(s) { fail err("XQDY0074", "${show_short(s)} is not a prefix") }
+    s
+}
+
+/// An `xml:id` without the spaces around it.
+fn World.id_text(mut w: World, at: u64, n: u32) -> (u64, u32) {
+    let v = collapse_ws(w.view(at, n))
+    if v == w.view(at, n) { return (at, n) }
+    let p = w.text.len()
+    w.text.push(v)
+    (p, v.len().to_u32())
+}

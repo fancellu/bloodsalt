@@ -82,9 +82,9 @@ fn in_list(s: str, list: [str]) -> bool {
 }
 
 const VOID4: [str; 14] = ["area", "base", "basefont", "br", "col", "embed", "frame", "hr", "img", "input", "isindex", "link", "meta", "param"]
-const VOID5: [str; 16] = [
-    "area", "base", "basefont", "br", "col", "embed", "frame", "hr", "img", "input", "keygen", "link", "meta", "param", "source", "track",
-]
+const VOID5: [str; 14] = ["area", "base", "br", "col", "embed", "hr", "img", "input", "keygen", "link", "meta", "param", "source", "track"]
+/// These have no content either, but only HTML itself knows that, and not XHTML.
+const OLD5: [str; 2] = ["basefont", "frame"]
 const INLINE: [str; 58] = [
     "a", "abbr", "acronym", "applet", "area", "audio", "b", "basefont", "bdi", "bdo", "big", "br", "button", "canvas", "cite",
     "code", "data", "datalist", "del", "dfn", "em", "embed", "font", "i", "iframe", "img", "input", "ins", "kbd", "label", "map",
@@ -377,7 +377,11 @@ fn World.serialize_leaf(mut w: World, mut o: Ser, n: u32) fails { Err } {
         .Text => {
             let s: str = w.view(x.at, x.n).to_owned()
             let cdata = false
-            if o.p.cdata.len() > 0 && x.parent != NONE && !o.html { cdata = o.p.cdata.contains(w.nodes[x.parent].name) }
+            if o.p.cdata.len() > 0 && x.parent != NONE && o.p.cdata.contains(w.nodes[x.parent].name) {
+                // HTML has no CDATA, but an element of another namespace in it can.
+                let u = own(w.uri(w.nodes[x.parent].name))
+                cdata = !o.html || !u.is_empty() && !(o.five && u == NS_XHTML)
+            }
             // With a character map it is done between what the map replaces, but no map applies in a CDATA section.
             if !o.p.form.is_empty() && (o.p.chars.len() == 0 || cdata) { s = normalize(s, o.p.form) }
             o.text(s, x.flags & RAW != 0, cdata)?
@@ -532,7 +536,8 @@ fn World.serialize_start(mut w: World, mut o: Ser, n: u32, up: u32) -> Opened fa
             v = normalize(v, o.p.form)
         }
         o.out.push_str("$name=\"")
-        if a.flags & RAW != 0 { o.raw(v)? } else { o.escaped(v, true)? }
+        // What is in a script stays as it is, also the attributes of elements in it.
+        if a.flags & RAW != 0 || o.html && o.script > 0 { o.raw(v)? } else { o.escaped(v, true)? }
         o.no_maps = false
         o.out.push_str("\"")
         i += 1
@@ -590,7 +595,7 @@ fn World.serialize_end(mut w: World, mut o: Ser, q: Opened) fails { Err } {
     }
     let void5 = in_list(q.low, VOID5) || q.low == "wbr"
     if o.html {
-        if q.is_html && (if o.five { void5 } else { in_list(q.low, VOID4) }) {
+        if q.is_html && (if o.five { void5 || in_list(q.low, OLD5) } else { in_list(q.low, VOID4) }) {
             o.close_tag()
         } else if o.open_tag && !q.is_html {
             o.out.push_str("/>")
@@ -863,7 +868,6 @@ fn World.serialize(mut w: World, base: u64, p: OutProps) -> str fails { Err } {
     let indent = p.indent == "yes" || p.indent.is_empty() && (html || xhtml)
     let o = Ser { out: std.bytes.Bytes.new(), p: p.clone(), html, xhtml, five, charset_only: v.starts_with("5"), indent, limit }
     if p.bom { o.ascii("\u{FEFF}") }
-    if html { o.p.cdata = [] }
     o.after_end = p.omit != "yes" || p.has_system
     if html || xhtml { o.after_end = false }
     if !html { o.declaration()? }
@@ -1123,6 +1127,7 @@ fn World.adaptive_item(mut w: World, x: Item, p: OutProps, mut out: std.bytes.By
         .Dbl(d) => out.push_str(sci_dbl(d)),
         .Int { .. } | .BigInt { .. } | .Dec { .. } | .BigDec(_) | .Range { .. } => out.push_str(w.atom_str(x)),
         .QName { name, .. } => out.push_str("Q{${w.uri(name)}}${w.local(name)}"),
+        .Dur { .. } => out.push_str("xs:duration(\"${w.atom_str(x)}\")"),
         _ => out.push_str("xs:${type_of(x).prim().name()}(\"${w.atom_str(x)}\")"),
     }
 }
@@ -1167,6 +1172,7 @@ fn World.set_param(mut w: World, mut p: OutProps, name: str, value: str, nsm: u3
     let need = err(bad, "${show_short(value)} is not a value for the output parameter $name")
     match name {
         "method" => {
+            if v.starts_with("Q{}") { v = own(v[3..]) }
             if !in_list(v, ["xml", "html", "xhtml", "text", "json", "adaptive"]) && !(v.contains(":") && is_qname(v) || v.starts_with("Q{")) { fail need }
             p.method = v
         },

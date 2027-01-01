@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/banner.png" width="100%" alt="Bloodsalt: an XSLT 3.0 and XPath 3.1 processor written in Blood. No JVM, no libxml, one program of 3 MB. Passes 30,223 W3C tests: every one that Saxon-HE passes. Below, in letters cut from red hatching, a template that turns blood into three grains of salt.">
+  <img src="docs/banner.png" width="100%" alt="Bloodsalt: an XSLT 3.0, XQuery 3.1 and XPath 3.1 processor written in Blood. No JVM, no libxml, one program of 3 MB. Passes 38,441 W3C tests: every one that Saxon-HE passes. In letters cut from red hatching: below, a template that turns blood into three grains of salt, and at the top right a small query that doubles numbers, groups them and counts.">
 </p>
 
 <p align="center">
@@ -10,6 +10,7 @@
   <a href="https://github.com/anomalyco/blood"><img alt="Written in Blood 0.0.30" src="https://img.shields.io/badge/blood-0.0.30-dc1f3a?style=flat-square&labelColor=161616"></a>
   <a href="#how-well-does-it-work"><img alt="XSLT 3.0: 8,222 of 8,222 tests" src="https://img.shields.io/badge/XSLT%203.0-8%2C222%20of%208%2C222-dc1f3a?style=flat-square&labelColor=161616"></a>
   <a href="#how-well-does-it-work"><img alt="XPath 3.1: 22,001 of 22,001 tests" src="https://img.shields.io/badge/XPath%203.1-22%2C001%20of%2022%2C001-dc1f3a?style=flat-square&labelColor=161616"></a>
+  <a href="#how-well-does-it-work"><img alt="XQuery 3.1: 30,116 of 30,116 tests" src="https://img.shields.io/badge/XQuery%203.1-30%2C116%20of%2030%2C116-dc1f3a?style=flat-square&labelColor=161616"></a>
   <a href="LICENSE"><img alt="MPL 2.0 licence" src="https://img.shields.io/badge/licence-MPL%202.0-dc1f3a?style=flat-square&labelColor=161616"></a>
 </p>
 
@@ -24,15 +25,16 @@
   <a href="docs/PLAN.md">Design</a>
 </p>
 
-An XSLT 3.0 and XPath 3.1 processor written in [Blood](https://github.com/anomalyco/blood), modelled on
+An XSLT 3.0, XQuery 3.1 and XPath 3.1 processor written in [Blood](https://github.com/anomalyco/blood), modelled on
 [Saxon-HE](https://github.com/Saxonica/Saxon-HE) 13.1. It is one program without dependencies: no JVM, no libxml.
 
 ```
 bloodsalt -xsl:books.xsl -s:books.xml -o:books.html title="My books"
+bloodsalt -q:cheap.xq    -s:books.xml -o:cheap.html max=10
 ```
 
 > [!WARNING]
-> **This is alpha software.** It went from an empty directory to this in about seven hours. It passes every W3C test that
+> **This is alpha software.** XSLT and XPath went from an empty directory to passing all tests in about seven hours, and XQuery took an afternoon more. It passes every W3C test that
 > Saxon-HE passes, but nobody has used it in earnest yet, and there will be odd cases that no test covers. The library can
 > change with every version, and so can Blood, which is pre-alpha itself. Do not bet your business on it. If something
 > comes out differently than with Saxon, please [open an issue](https://github.com/fancellu/bloodsalt/issues) with a small
@@ -47,12 +49,15 @@ Bloodsalt is scored on the tests that Saxon-HE passes:
 | --- | --- | --- |
 | XSLT 3.0 (`xslt30-test`) | 8,222 | 8,222 (100%) |
 | XPath 3.1 (`qt3tests`) | 22,001 | 22,001 (100%) |
+| XQuery 3.1 (`qt3tests`) | 30,116 | 30,116 (100%) |
+
+Most tests for XPath are tests for XQuery too. Each counted once, that is 38,441 tests.
 
 Error codes must match too. [docs/SUITE.md](docs/SUITE.md) says how strict the comparison is.
 
-The same transformations with both programs, on the samples of SaxonC and Saxon, our own examples, and a DocBook article, give the same
-output in all 109 cases where Saxon gives a result, apart from generated IDs, times, version names and the order of
-namespace declarations. Where both fail, 14 of 107 errors have another code.
+The same transformations and queries with both programs, on the samples of SaxonC and Saxon, our own examples, a DocBook article, and 223 queries that are made to hurt, give the same
+output in all 290 cases where Saxon gives a result, apart from generated IDs, times, version names and the order of
+namespace declarations. Where both fail, 14 of 152 errors have another code.
 
 ### Java against Blood
 
@@ -68,18 +73,19 @@ Each time is for the whole job: read the files, compile the stylesheet, transfor
 * **Memory:** 100 to 180 MB against 270 to 1,100 MB. The JVM takes more than it needs when there is plenty.
 
 Measured on a Ryzen 9 7950X with 64 GB, Windows 11 and Java 25, in December 2026. `python tools/benchmark.py` does it again:
-the stylesheets are in [`tools/benchmark`](tools/benchmark).
+the stylesheets are in [`tools/benchmark`](tools/benchmark). [Queries](docs/XQUERY.md#speed) are about the same, and joins are faster.
 
 ### What is there
 
 Templates, modes, packages, accumulators, `xsl:iterate`, `xsl:merge`, `xsl:try`, `xsl:evaluate`, `fn:transform`, maps,
 arrays, higher-order functions, JSON, all output methods, character maps, DTDs, decimal formats, `format-date` and so on.
-Version 1.0 behaviour is there too, with `exsl:node-set`. XInclude works for whole documents and text, without `xpointer`.
+All of [XQuery](docs/XQUERY.md) that Saxon-HE has: FLWOR with grouping and windows, constructors, modules, `try`, `switch` and `typeswitch`.
+Version 1.0 behaviour of XSLT is there too, with `exsl:node-set`. XInclude works for whole documents and text, without `xpointer`.
 
 ### What is not
 
 * Schema-awareness and streaming. Saxon-HE does not have them either; `streamable="yes"` is accepted and changes nothing.
-* XQuery, XSLT 4.0 drafts, and extension functions in Java.
+* XQuery Update, the drafts of XSLT and XQuery 4.0, and extension functions in Java or Blood.
 * Reading from the web without being told to. `-net:on` allows it, with `curl`, because the TLS in Blood's own packages is
   not audited yet.
 * The full Unicode Collation Algorithm. `http://www.w3.org/2013/collation/UCA` compares by base letter, accent and case,
@@ -96,6 +102,8 @@ sh tools/build.sh          # build/bloodsalt, or build/bloodsalt.exe
 sh tools/dev.sh            # and all tests, when the W3C suites are next to this folder
 ```
 
+`blood test` runs the unit tests, and `blood test -k xquery --list` shows which there are for XQuery: [more about that](docs/SUITE.md#unit-tests).
+
 Windows is where this was made. On Linux (Ubuntu 24.04, x86-64) it builds with the same script and passes the same tests. Nobody
 has tried macOS yet.
 
@@ -103,7 +111,7 @@ has tried macOS yet.
 
 <img src="docs/build-time.png" width="100%" alt="Build times of the Windows program. tools/build.sh with nothing cached: 8.5 s. Clean debug build: 5.1 s. Release after one edit: 3.4 s, 2.5 times faster than a clean one. Debug after one edit: 1.3 s, 4 times faster. Debug with nothing changed: 0.39 s, 13 times faster.">
 
-That is 30,000 lines of Blood. "Release" is with `--lto thin`, as `tools/build.sh` does it. The "one edit" changes a constant in the engine. Measured on a Ryzen 9 7950X (16 cores)
+That was with 30,000 lines of Blood. With XQuery there are 2,400 more in the engine, and a clean release build takes 9.3 s. "Release" is with `--lto thin`, as `tools/build.sh` does it. The "one edit" changes a constant in the engine. Measured on a Ryzen 9 7950X (16 cores)
 in December 2026, with Blood 0.0.29 and the precompiled standard library that comes with it.
 
 Blood keeps compiled code outside this folder, so deleting `build/` does not make the next build a clean one. Give it an
@@ -135,14 +143,14 @@ web is off until you allow it. [More about that](docs/CLI.md#stylesheets-are-pro
 | Folder | What | More |
 | --- | --- | --- |
 | [`salt/`](salt) | the engine, a library that you can use in your own programs | [SALT.md](docs/SALT.md) |
-| [`examples/`](examples) | small programs to copy: HTML, JSON, CSV, FpML, DocBook, and the same in Java with Saxon | [EXAMPLES.md](docs/EXAMPLES.md) |
+| [`examples/`](examples) | small programs to copy: HTML, JSON, CSV, queries, FpML, DocBook, and the same in Java with Saxon | [EXAMPLES.md](docs/EXAMPLES.md) |
 | [`examples/cellar/`](examples/cellar) | a web server with a database, whose pages and drawings are XSLT | [CELLAR.md](docs/CELLAR.md) |
 | [`files/`](files) | files, URIs and the web, for the two programs | [FILES.md](docs/FILES.md) |
 | [`cli/`](cli) | the command line program | [CLI.md](docs/CLI.md) |
 | [`suite/`](suite) | runs the W3C test suites | [SUITE.md](docs/SUITE.md) |
 | [`tools/`](tools) | scripts to build, test and compare | [TOOLS.md](docs/TOOLS.md) |
 
-[docs/PLAN.md](docs/PLAN.md) has the design and its reasons. [AGENTS.md](AGENTS.md) is for working on the code: the rules
+[docs/PLAN.md](docs/PLAN.md) has the design and its reasons, and [docs/XQUERY.md](docs/XQUERY.md) those of XQuery. [AGENTS.md](AGENTS.md) is for working on the code: the rules
 of the engine, and what we learned about Blood.
 
 ## Licence

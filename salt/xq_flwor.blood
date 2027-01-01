@@ -1,0 +1,605 @@
+namespace salt
+
+// FLWOR expressions. `for`, `let` and `where` are the loops that XPath has, in one another. `order by` and `group by` have to see
+// everything first: what comes before them is a loop whose inside saves a row, with the variables and the keys. Then the rows are
+// sorted or grouped, and what comes after runs for each. A second one takes all of the first as its source.
+
+/// A clause, until what comes after it is known.
+@derive(Copy)
+enum Clause {
+    For { slot: u32, pos: u32, e: u32, ty: u32, empty: bool }
+    /// `from` and `to` say where the value is in `Comp.log`.
+    Let { slot: u32, e: u32, from: u64, to: u64 }
+    Where(u32)
+    Count { slot: u32, counter: u32 }
+    Window(u32)
+    Join(u32)
+}
+
+@derive(Copy)
+struct RowKey { e: u32, down: bool, greatest: bool, coll: u32 }
+
+/// What a row has: the slots of variables, then the keys. For `group by`, the keys become variables too.
+struct RowSpec { live: Vec<u32> = [], keys: Vec<RowKey> = [], group: bool = false, slots: Vec<u32> = [] }
+
+/// The clauses before an `order by` or `group by`, what that does, and the variables that there are until then.
+struct Stage { list: Vec<Clause>, spec: u32, vars: Vec<u32> }
+
+/// Rows that are being collected. Each value is a range of `items`: `ends` says where it ends, and the one before where it begins.
+struct RowSet { items: Vec<Item> = [], ends: Vec<u64> = [] }
+
+/// Variables of a window condition: the item, its position, the one before and the one after.
+@derive(Copy)
+struct Edge { it: u32 = NONE, at: u32 = NONE, prev: u32 = NONE, next: u32 = NONE }
+
+@derive(Copy)
+struct WindowSpec { e: u32, slot: u32, ty: u32, sliding: bool, start: Edge, when: u32, end: Edge, until: u32, only: bool, body: u32 = NONE }
+
+fn World.for_var(mut w: World, mut c: Comp) -> u32 fails { Err } {
+    c.need("$")?
+    let raw = c.need_name()?
+    w.resolve_raw(c, raw, 0)?
+}
+
+fn World.flwor(mut w: World, mut c: Comp) -> u32 fails { Err } {
+    c.depth += 1
+    if w.too_nested(c) { fail err("XPDY0130", "the expression is nested too deeply") }
+    let mark = c.mark()
+    let list: Vec<Clause> = []
+    // What comes before each `order by` or `group by`, what that does, and all variables until then.
+    let stages: Vec<Stage> = []
+    let counters: Vec<u32> = []
+    let first = true
+    while true {
+        if c.word("for")? {
+            if c.word("tumbling")? { list.push(w.window(mut c, false)?) } else if c.word("sliding")? { list.push(w.window(mut c, true)?) } else {
+                while true {
+                    list.push(w.for_clause(mut c)?)
+                    if !c.eat(",")? { break }
+                }
+            }
+        } else if c.word("let")? {
+            while true {
+                let n = w.for_var(mut c)?
+                let ty = if c.word("as")? { w.seq_type(mut c)? } else { w.std_items }
+                if !c.eat(":=")? { fail c.bad(":= is missing") }
+                let from = c.log.len()
+                let e = w.single(mut c)?
+                let to = c.log.len()
+                e = w.check(e, ty, "the value of $$${w.eqname(n)}")
+                list.push(.Let { slot: c.declare(n), e, from, to })
+                if !c.eat(",")? { break }
+            }
+        } else if first { fail c.bad("for or let is missing") } else if c.word("where")? { list.push(.Where(w.single(mut c)?)) } else if c.word("count")? {
+            let n = w.for_var(mut c)?
+            let counter = c.declare(NONE)
+            counters.push(counter)
+            list.push(.Count { slot: c.declare(n), counter })
+        } else {
+            let group = c.words2("group", "by")?
+            if !group && !c.words2("order", "by")? {
+                if c.words2("stable", "order")? { if !c.word("by")? { fail c.bad("by is missing") } } else { break }
+            }
+            let s = RowSpec { group }
+            let f = c.frames.len() - 1
+            if group { w.group_keys(mut c, mark, mut list, mut s)? } else { w.order_keys(mut c, mut s)? }
+            for v in c.frames[f].vars[mark..] { if v.name != NONE && !s.slots.contains(v.slot) { s.live.push(v.slot) } }
+            // Each of them is inside the next one when it runs.
+            if stages.len() > 1000 { fail err("XPDY0130", "too many order by and group by in one expression") }
+            w.row_specs.push(s)
+            let here: Vec<u32> = [v.slot for v in c.frames[f].vars[mark..]]
+            stages.push(Stage { list: std.mem.replace(mut list, []), spec: (w.row_specs.len() - 1).to_u32(), vars: here })
+        }
+        first = false
+        // Chains of clauses are trees too.
+        w.link(mut c)?
+    }
+    if !c.word("return")? { fail c.bad("return is missing") }
+    let r = w.single(mut c)?
+    // From the last to the first: what only an unused variable asks for is not used either. Rows need only what somebody asks for.
+    list = w.needed(mut c, list)
+    for i in 0..stages.len() {
+        let k = stages.len() - 1 - i
+        let spec = stages[k].spec
+        w.row_specs[spec].live = [s for s in w.row_specs[spec].live if c.uses(s) > 0]
+        stages[k].list = w.needed(mut c, stages[k].list)
+    }
+    c.release(mark)
+    c.depth -= 1
+    // Everything until the first `order by` ends in saving a row. The next part takes all of these, and so on.
+    let caches: Vec<u32> = []
+    let none: Vec<u32> = []
+    let source = NONE
+    for k in 0..stages.len() {
+        let save = w.do_op(.Save, [], stages[k].spec)
+        let older = if k == 0 { none.clone() } else { stages[k - 1].vars.clone() }
+        let e = w.nest(w.find_joins(mut c, mut caches, stages[k].list, older, k > 0), save)
+        source = if k == 0 { e } else { w.do_op(.Rows, [source, e], stages[k - 1].spec) }
+    }
+    let last = stages.len()
+    let e = w.nest(w.find_joins(mut c, mut caches, list, if last == 0 { none } else { stages[last - 1].vars.clone() }, last > 0), r)
+    if last > 0 { e = w.do_op(.Rows, [source, e], stages[last - 1].spec) }
+    for s in caches { e = w.do_op(.Indexed, [e], s) }
+    for s in counters {
+        let zero = w.op(.Lit(int(0)))
+        e = w.op(.Let { slot: s, e: zero, body: e })
+    }
+    e
+}
+
+/// Clauses without the variables that nobody asks for. One with a type has to be looked at all the same.
+fn World.needed(mut w: World, mut c: Comp, list: Vec<Clause>) -> Vec<Clause> {
+    let out: Vec<Clause> = []
+    for i in 0..list.len() {
+        let x = list[list.len() - 1 - i]
+        if x is .Let { slot, e, from, to } && c.uses(slot) == 0 && !(w.ops[e] is .Check { .. }) { c.unuse(from, to) } else { out.push(x) }
+    }
+    out.reverse()
+    out
+}
+
+/// A `for` inside other loops, with a `where` right after it that compares its variable with something else, becomes a join, if what it goes through does not
+/// depend on those loops. `older` are the variables from before the last `order by` or `group by`, and `rows` says whether there was one.
+fn World.find_joins(mut w: World, mut c: Comp, mut caches: Vec<u32>, list: Vec<Clause>, older: Vec<u32>, rows: bool) -> Vec<Clause> {
+    let out: Vec<Clause> = []
+    let bound = older.clone()
+    let loops = rows
+    let i: u64 = 0
+    while i < list.len() {
+        let x = list[i]
+        i += 1
+        if x is .For { slot, pos: p, e, empty: false, .. } && p == NONE && loops && i < list.len() && list[i] is .Where(q) && w.is_fixed(e) && !(bound.any { s => w.mentions(e, s) }) {
+            if w.join_on(q, slot) is .Some(r) {
+                let (a, b, sc, eq): (u32, u32, u32, bool) = match w.ops[r.0] { .General { a, b, sc, .. } => (a, b, sc, false), .Value { a, b, sc, .. } => (a, b, sc, true), _ => (0, 0, 0, false) }
+                let first = w.mentions(a, slot)
+                let cache = c.declare(NONE)
+                caches.push(cache)
+                let (mine, other) = if first { (a, b) } else { (b, a) }
+                // The index is made once, so its keys cannot depend on the other loops either.
+                if !(bound.any { s => w.mentions(mine, s) }) {
+                    w.join_specs.push(JoinSpec { slot, e, cache, mine, other, eq, sc, rest: r.1, all: q, body: NONE })
+                    out.push(.Join((w.join_specs.len() - 1).to_u32()))
+                    bound.push(slot)
+                    i += 1
+                    continue
+                }
+            }
+        }
+        match x {
+            .For { slot, pos, .. } => {
+                loops = true
+                bound.push(slot)
+                if pos != NONE { bound.push(pos) }
+            },
+            .Let { slot, .. } | .Count { slot, .. } => bound.push(slot),
+            .Window(k) => {
+                loops = true
+                let s = w.windows[k]
+                for v in [s.slot, s.start.it, s.start.at, s.start.prev, s.start.next, s.end.it, s.end.at, s.end.prev, s.end.next] { if v != NONE { bound.push(v) } }
+            },
+            _ => {},
+        }
+        out.push(x)
+    }
+    out
+}
+
+/// Clauses in one another, and `inner` in the last.
+fn World.nest(mut w: World, list: Vec<Clause>, inner: u32) -> u32 {
+    let body = inner
+    for i in 0..list.len() {
+        body = match list[list.len() - 1 - i] {
+            .For { slot, pos, e, ty, empty } => if pos == NONE && !empty { w.op(.For { slot, e, body }) } else { w.do_op(.ForX, [e, body, pos, ty, if empty { 1 } else { 0 }], slot) },
+            .Let { slot, e, .. } => w.op(.Let { slot, e, body }),
+            .Where(q) => {
+                let nil = w.op(.Nil)
+                w.op(.If { c: q, t: body, e: nil })
+            },
+            .Count { slot, counter } => w.do_op(.Count, [body, counter], slot),
+            .Window(k) => {
+                w.windows[k].body = body
+                w.do_op(.Window, [], k)
+            },
+            .Join(k) => {
+                w.join_specs[k].body = body
+                w.do_op(.HashJoin, [], k)
+            },
+        }
+    }
+    body
+}
+
+fn World.for_clause(mut w: World, mut c: Comp) -> Clause fails { Err } {
+    let n = w.for_var(mut c)?
+    let ty = if c.word("as")? { w.seq_type(mut c)? } else { w.std_items }
+    let empty = c.words2("allowing", "empty")?
+    let p = if c.word("at")? { w.for_var(mut c)? } else { NONE }
+    if p == n { fail err("XQST0089", "$$${w.eqname(n)} cannot be an item and its position") }
+    if !c.word("in")? { fail c.bad("in is missing") }
+    let e = w.each_is(w.single(mut c)?, ty, n)
+    let slot = c.declare(n)
+    .For { slot, pos: if p == NONE { NONE } else { c.declare(p) }, e, ty, empty }
+}
+
+/// One atomic value or none, for a key.
+fn World.key_of(mut w: World, e: u32, what: str) -> u32 {
+    let ty = w.sty(.Atom(.Any), .Opt)
+    let role = w.sym(what)
+    w.op(.Convert { e, ty, role })
+}
+
+fn World.order_keys(mut w: World, mut c: Comp, mut s: RowSpec) fails { Err } {
+    while true {
+        let e = w.key_of(w.single(mut c)?, "a key of order by")
+        let down = c.word("descending")?
+        if !down { let _ = c.word("ascending")? }
+        let greatest = if c.word("empty")? { c.either("greatest", "least")? } else { c.q.greatest }
+        let coll = if c.word("collation")? { w.collation(mut c, "XQST0076")? } else { c.sc.coll }
+        s.keys.push(RowKey { e, down, greatest, coll })
+        if !c.eat(",")? { break }
+    }
+}
+
+/// `group by $$x := e` is `let $$x := e group by $$x`. From here on the variables stand for their keys.
+fn World.group_keys(mut w: World, mut c: Comp, mark: u64, mut list: Vec<Clause>, mut s: RowSpec) fails { Err } {
+    let f = c.frames.len() - 1
+    let names: Vec<u32> = []
+    let colls: Vec<u32> = []
+    while true {
+        let n = w.for_var(mut c)?
+        let ty = if c.word("as")? { w.seq_type(mut c)? } else { w.std_items }
+        let what = "the grouping key $$${w.eqname(n)}"
+        if c.eat(":=")? {
+            let from = c.log.len()
+            let e = w.single(mut c)?
+            let to = c.log.len()
+            e = w.check(w.key_of(e, what), ty, what)
+            // The same name before means this variable from now on.
+            colls = [colls[i] for i in 0..names.len() if names[i] != n]
+            names = [x for x in names if x != n]
+            list.push(.Let { slot: c.declare(n), e, from, to })
+        } else {
+            if ty != w.std_items { fail c.bad(":= is missing") }
+            if !(c.frames[f].vars[mark..].any { v => v.name == n }) { fail err("XQST0094", "$$${w.eqname(n)} is no variable of this expression") }
+        }
+        let coll = if c.word("collation")? { w.collation(mut c, "XQST0076")? } else { c.sc.coll }
+        names.push(n)
+        colls.push(coll)
+        if !c.eat(",")? { break }
+    }
+    for i in 0..names.len() {
+        let what = "the grouping key $$${w.eqname(names[i])}"
+        let e = w.op(.Local(c.find_local(f, names[i]) ?? 0))
+        s.keys.push(RowKey { e: w.key_of(e, what), down: false, greatest: false, coll: colls[i] })
+    }
+    for n in names { s.slots.push(c.declare(n)) }
+}
+
+/// A window clause, from the word `window` on.
+fn World.window(mut w: World, mut c: Comp, sliding: bool) -> Clause fails { Err } {
+    if !c.word("window")? { fail c.bad("window is missing") }
+    let n = w.for_var(mut c)?
+    let ty = if c.word("as")? { w.seq_type(mut c)? } else { w.std_items }
+    if !c.word("in")? { fail c.bad("in is missing") }
+    let e = w.single(mut c)?
+    if !c.word("start")? { fail c.bad("start is missing in a window") }
+    let names: Vec<u32> = [n]
+    let start = w.edge(mut c, mut names)?
+    if !c.word("when")? { fail c.bad("when is missing in a window") }
+    let when = w.single(mut c)?
+    let only = c.word("only")?
+    let end = Edge {}
+    let until = NONE
+    if c.word("end")? {
+        end = w.edge(mut c, mut names)?
+        if !c.word("when")? { fail c.bad("when is missing in a window") }
+        until = w.single(mut c)?
+    } else if only || sliding { fail c.bad("end is missing in a window") }
+    w.windows.push(WindowSpec { e, slot: c.declare(n), ty, sliding, start, when, end, until, only })
+    .Window((w.windows.len() - 1).to_u32())
+}
+
+fn World.edge(mut w: World, mut c: Comp, mut names: Vec<u32>) -> Edge fails { Err } {
+    let r = Edge {}
+    c.ws()?
+    if c.at(0) == '$' { r.it = w.edge_var(mut c, mut names)? }
+    if c.word("at")? { r.at = w.edge_var(mut c, mut names)? }
+    if c.word("previous")? { r.prev = w.edge_var(mut c, mut names)? }
+    if c.word("next")? { r.next = w.edge_var(mut c, mut names)? }
+    r
+}
+
+fn World.edge_var(mut w: World, mut c: Comp, mut names: Vec<u32>) -> u32 fails { Err } {
+    let n = w.for_var(mut c)?
+    if names.contains(n) { fail err("XQST0103", "$$${w.eqname(n)} twice in a window") }
+    names.push(n)
+    c.declare(n)
+}
+
+// ---- Running --------------------------------------------------------------------------------------------------------
+
+/// The instructions that only a query has. None of them runs while a tree is being built, apart from `Enclosed` and `TextOf`.
+@inline(never)
+fn World.eval_query(mut w: World, k: I, at: u32, x: u32) needs { Outside } fails { Err } {
+    match k {
+        .Enclosed => w.put_enclosed(w.kids[at], x == 1)?,
+        .TextOf => {
+            let tree = w.tree
+            let b = w.st.len()
+            w.tree = false
+            w.text_node(w.kids[at])?
+            w.tree = tree
+            if tree { w.emit(b)? }
+        },
+        .Case => {
+            let v = w.loc[w.fp + x.to_u64()]
+            let b = w.st.len()
+            let y = w.operand(w.kids[at])?
+            w.st.truncate(b)
+            let same = match y {
+                .None => v.n == 0,
+                .Some(y) => v.n > 0 && { let z = w.typed(w.val_at(v, 0)); let y = w.typed(y); w.equal_atoms(z, y, w.scs[w.kids[at + 1]].coll) || w.both_nan(z, y) },
+            }
+            w.st.push(.Bool(same))
+        },
+        .ForX => w.for_more(at, x)?,
+        .Count => {
+            let c = w.loc[w.fp + w.kids[at + 1].to_u64()]
+            let n: i64 = if w.vs[c.at] is .Int { v, .. } { v + 1 } else { 1 }
+            w.vs[c.at] = int(n)
+            let mark = w.vs.len()
+            w.bind_one(x, int(n))
+            w.eval(w.kids[at])?
+            w.vs.truncate(mark)
+        },
+        .Save => w.save_row(x)?,
+        .Rows => if w.row_specs[x].group { w.group_rows(at, x)? } else { w.sort_rows_by(at, x)? },
+        .Window => w.run_window(w.windows[x])?,
+        .HashJoin => w.run_join(w.join_specs[x])?,
+        .Indexed => {
+            let n = w.joins.len()
+            w.loc[w.fp + x.to_u64()] = Val {}
+            w.eval(w.kids[at])?
+            w.joins.truncate(n)
+        },
+        _ => {},
+    }
+}
+
+/// Sets a variable to one item.
+fn World.bind_one(mut w: World, slot: u32, x: Item) {
+    if slot == NONE { return }
+    let at = w.vs.len().to_u32()
+    w.vs.push(x)
+    w.loc[w.fp + slot.to_u64()] = Val { at, n: 1 }
+}
+
+/// `for` with a position, or that runs once with nothing when there is nothing.
+fn World.for_more(mut w: World, at: u32, slot: u32) needs { Outside } fails { Err } {
+    let base = w.st.len()
+    w.eval(w.kids[at])?
+    let end = w.st.len()
+    let n = w.steps_from(base)?
+    let body = w.kids[at + 1]
+    let pos = w.kids[at + 2]
+    let mark = w.vs.len()
+    if n == 0 && w.kids[at + 4] == 1 {
+        let ty = w.kids[at + 3]
+        if !w.stys[ty].occ.allows(0) { fail err("XPTY0004", "a variable of for must be ${w.show_sty(ty)}, and there is nothing") }
+        w.loc[w.fp + slot.to_u64()] = Val { at: mark.to_u32(), n: 0 }
+        w.bind_one(pos, int(0))
+        w.eval(body)?
+        w.vs.truncate(mark)
+        return
+    }
+    for i in 0..n {
+        w.bind_one(slot, w.nth_from(base, i))
+        w.bind_one(pos, int(i.to_i64() + 1))
+        w.eval_part(body)?
+        w.vs.truncate(mark)
+    }
+    w.drop_under(base, end)
+}
+
+fn World.save_row(mut w: World, x: u32) needs { Outside } fails { Err } {
+    let b = w.st.len()
+    for i in 0..w.row_specs[x].live.len() {
+        let s = w.row_specs[x].live[i]
+        w.load(w.loc[w.fp + s.to_u64()])
+        w.row_value(b)
+    }
+    for i in 0..w.row_specs[x].keys.len() {
+        w.eval(w.row_specs[x].keys[i].e)?
+        w.row_value(b)
+    }
+}
+
+/// Moves what is above `b` to the rows that are being collected.
+fn World.row_value(mut w: World, b: u64) {
+    let k = w.rows.len() - 1
+    for i in b..w.st.len() {
+        let y = w.st[i]
+        w.rows[k].items.push(y)
+    }
+    w.st.truncate(b)
+    let n = w.rows[k].items.len()
+    w.rows[k].ends.push(n)
+}
+
+/// Runs what saves the rows.
+fn World.collect_rows(mut w: World, e: u32) -> RowSet needs { Outside } fails { Err } {
+    w.rows.push(RowSet {})
+    w.eval(e)?
+    (try w.rows.pop()).ok() ?? RowSet {}
+}
+
+/// Value `i` of all in the rows: from where to where.
+fn RowSet.span(r: RowSet, i: u64) -> (u64, u64) { (if i == 0 { 0 } else { r.ends[i - 1] }, r.ends[i]) }
+
+fn RowSet.first(r: RowSet, i: u64) -> Option<Item> {
+    let (a, b) = r.span(i)
+    if b > a { .Some(r.items[a]) } else { .None }
+}
+
+/// Pushes value `i`.
+fn World.push_row(mut w: World, r: RowSet, i: u64) {
+    let (a, b) = r.span(i)
+    for j in a..b { w.st.push(r.items[j]) }
+}
+
+fn World.sort_rows_by(mut w: World, at: u32, x: u32) needs { Outside } fails { Err } {
+    let r = w.collect_rows(w.kids[at])?
+    let s = w.row_specs[x].clone()
+    let live = s.live.len()
+    let width = live + s.keys.len()
+    let order: Vec<u64> = [i for i in 0..r.ends.len() / width]
+    // What compares as text is text from here on.
+    order.sort_by { a, b =>
+        let o: Ordering = .Equal
+        for j in 0..s.keys.len() {
+            o = w.cmp_keys(r.first(a * width + live + j), r.first(b * width + live + j), s.keys[j])?
+            if !(o is .Equal) { break }
+        }
+        if o is .Equal { a.cmp(b) } else { o }
+    }?
+    let body = w.kids[at + 1]
+    let mark = w.vs.len()
+    for i in order {
+        for j in 0..live {
+            let b = w.st.len()
+            w.push_row(r, i * width + j)
+            w.loc[w.fp + s.live[j].to_u64()] = w.to_vars(b)
+        }
+        w.eval_part(body)?
+        w.vs.truncate(mark)
+    }
+}
+
+/// Compares two keys of `order by`. Nothing at all and NaN have places of their own at one end.
+fn World.cmp_keys(w: World, a: Option<Item>, b: Option<Item>, k: RowKey) -> Ordering fails { Err } {
+    let i = w.key_rank(a, k.greatest)
+    let j = w.key_rank(b, k.greatest)
+    let o: Ordering = if i != 2 || j != 2 { i.cmp(j) } else if a is .Some(x) && b is .Some(y) {
+        (w.atom_cmp(w.typed(x), w.typed(y), k.coll, false) catch { Err { msg, .. } => { fail err("XPTY0004", "the keys of order by cannot be compared: $msg") } }) ?? .Equal
+    } else { .Equal }
+    if k.down { o.reverse() } else { o }
+}
+
+fn World.key_rank(w: World, x: Option<Item>, greatest: bool) -> u8 {
+    match x {
+        .None => if greatest { 4 } else { 0 },
+        .Some(y) => if num_kind(y) is .Dbl | .Flt && w.to_dbl(y).is_nan() { if greatest { 3 } else { 1 } } else { 2 },
+    }
+}
+
+fn World.group_rows(mut w: World, at: u32, x: u32) needs { Outside } fails { Err } {
+    let r = w.collect_rows(w.kids[at])?
+    let s = w.row_specs[x].clone()
+    let live = s.live.len()
+    let width = live + s.keys.len()
+    let groups: Vec<Vec<u64>> = []
+    let index: Map<u64, Vec<u64>> = Map.new()
+    for i in 0..r.ends.len() / width {
+        let h: u64 = 3
+        for j in 0..s.keys.len() { h = mix(h ^ (match r.first(i * width + live + j) { .Some(y) => w.hash_key(w.typed(y), s.keys[j].coll), .None => 17 })) }
+        let hit: Option<u64> = .None
+        if index.get_view(h) is .Some(l) { for g in l { if hit is .None && w.same_group(r, groups[g][0] * width + live, i * width + live, s.keys) { hit = .Some(g) } } }
+        if hit is .Some(g) { groups[g].push(i) } else {
+            index.push_entry(h, groups.len())
+            groups.push([i])
+        }
+    }
+    let body = w.kids[at + 1]
+    let mark = w.vs.len()
+    for g in groups {
+        for j in 0..live {
+            let b = w.st.len()
+            for i in g {
+                let from = w.st.len()
+                w.push_row(r, i * width + j)
+                if g.len() > 1 { w.expand(from)? }
+            }
+            w.loc[w.fp + s.live[j].to_u64()] = w.to_vars(b)
+        }
+        for j in 0..s.keys.len() {
+            let b = w.st.len()
+            w.push_row(r, g[0] * width + live + j)
+            w.loc[w.fp + s.slots[j].to_u64()] = w.to_vars(b)
+        }
+        w.eval_part(body)?
+        w.vs.truncate(mark)
+    }
+}
+
+/// Are all keys the same, from `a` on and from `b` on?
+fn World.same_group(w: World, r: RowSet, a: u64, b: u64, keys: Vec<RowKey>) -> bool {
+    for j in 0..keys.len() {
+        let same = match r.first(a + j) {
+            .None => r.first(b + j) is .None,
+            .Some(x) => match r.first(b + j) { .None => false, .Some(y) => { let x = w.typed(x); let y = w.typed(y); (if num_kind(x) is .Not || num_kind(y) is .Not { w.equal_atoms(x, y, keys[j].coll) } else { w.same_key(x, y) }) } },
+        }
+        if !same { return false }
+    }
+    true
+}
+
+/// Sets the variables of a condition for item `i`.
+fn World.set_edge(mut w: World, d: Edge, base: u64, n: u64, i: u64) {
+    w.bind_one(d.it, w.st[base + i])
+    w.bind_one(d.at, int(i.to_i64() + 1))
+    let none = Val { at: w.vs.len().to_u32(), n: 0 }
+    if d.prev != NONE { if i > 0 { w.bind_one(d.prev, w.st[base + i - 1]) } else { w.loc[w.fp + d.prev.to_u64()] = none } }
+    if d.next != NONE { if i + 1 < n { w.bind_one(d.next, w.st[base + i + 1]) } else { w.loc[w.fp + d.next.to_u64()] = none } }
+}
+
+fn World.run_window(mut w: World, s: WindowSpec) needs { Outside } fails { Err } {
+    let base = w.st.len()
+    w.eval(s.e)?
+    w.expand(base)?
+    let end = w.st.len()
+    let n = end - base
+    let mark = w.vs.len()
+    let i: u64 = 0
+    while i < n {
+        w.vs.truncate(mark)
+        w.set_edge(s.start, base, n, i)
+        if !w.holds(s.when)? {
+            i += 1
+            continue
+        }
+        let inner = w.vs.len()
+        // The last item that is in it.
+        let last = i
+        let closed = false
+        if s.until != NONE {
+            while true {
+                w.vs.truncate(inner)
+                w.set_edge(s.end, base, n, last)
+                closed = w.holds(s.until)?
+                if closed || last + 1 == n { break }
+                last += 1
+            }
+        } else {
+            // Without an end, it goes on until the next one starts.
+            closed = true
+            while last + 1 < n {
+                w.vs.truncate(inner)
+                w.set_edge(s.start, base, n, last + 1)
+                if w.holds(s.when)? { break }
+                last += 1
+            }
+            w.vs.truncate(mark)
+            w.set_edge(s.start, base, n, i)
+        }
+        if closed || !s.only {
+            let from = w.st.len()
+            for j in i..last + 1 { let x = w.st[base + j]; w.st.push(x) }
+            if !w.stack_is(from, s.ty) { let role = w.sym("a window"); fail w.unfit(from, s.ty, role) }
+            w.loc[w.fp + s.slot.to_u64()] = w.to_vars(from)
+            w.eval_part(s.body)?
+        }
+        i = if s.sliding { i + 1 } else { last + 1 }
+    }
+    w.vs.truncate(mark)
+    w.drop_under(base, end)
+}

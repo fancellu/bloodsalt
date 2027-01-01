@@ -37,6 +37,7 @@ fn World.fn_higher(mut w: World, g: Builtin, sc: u32, a: Args) needs { Outside }
                 let n = w.funs[h].name
                 let u: str = w.uri(n).to_owned()
                 let p = w.sym(if u == NS_FN { "fn" } else if u == NS_XS { "xs" } else if u == NS_MATH { "math" } else if u == NS_MAP { "map" } else if u == NS_ARRAY { "array" } else { "" })
+                let p = if p == 0 { w.fn_prefix.get_cloned(n) ?? 0 } else { p }
                 w.push(.QName { t: .QName, name: n, pfx: p })
             }
         },

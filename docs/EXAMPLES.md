@@ -39,6 +39,8 @@ build/examples/examples hello prices        # or `all`
 | --- | --- |
 | give it two texts and get a text | [hello](#hello-a-text-in-a-text-out) |
 | use XPath without a stylesheet, and get numbers and strings | [xpath](#xpath-values-instead-of-text) |
+| use XQuery, and get structs | [query](#query-answers-from-a-query) |
+| make one page out of XML and JSON, with a module | [invoices](#invoices-a-query-over-xml-and-json) |
 | read files, pass parameters, make HTML | [books](#books-files-and-parameters) |
 | read CSV, make JSON, use the result in my program | [sales](#sales-csv-to-json-and-into-blood) |
 | give it my own structs, make TSV | [orders](#orders-structs-into-a-stylesheet) |
@@ -63,6 +65,8 @@ stylesheets and print the same.
 | `XsltExecutable` | `Stylesheet` |
 | `load30()`, `Xslt30Transformer` | nothing: each `transform` is a run of its own |
 | `XPathCompiler`, `XPathSelector` | `XPath` |
+| `XQueryCompiler`, `XQueryExecutable`, `XQueryEvaluator` | `Query` |
+| `setExternalVariable` | `param` |
 | `declareVariable`, `setVariable` | `variable` |
 | `applyTemplates`, `callTemplate` | `transform`, `transform_text`, `transform_to` |
 | `callFunction` | `call_function` |
@@ -77,6 +81,7 @@ stylesheets and print the same.
 
 * **`Stylesheet`** is where to begin: `salt.Stylesheet.load(SHEET)?` reads and compiles one, `parse(text)?` does it with a text. Use it as often as you like: `transform` gives the
   result, `transform_to` writes it, `call_function` calls a function in it. `param` gives a copy with a parameter set, and leaves the first as it is.
+* **`Query`** is the same for XQuery: `salt.Query.load(QUERY)?`, then `run` for a text, or `answer` for a value.
 * **`XPath`** is a document and questions about it, without a stylesheet: `salt.XPath.load(BOOKS)?`, and then `text`, `number`, `integer`, `holds`, `each`, `json` or `show`, by the type
   of the answer.
 * **`SourceUri`** is where something is to be read, and **`DestinationUri`** where a result is to be written: `salt.SourceUri.of("app:/books.xsl")`, best as a
@@ -114,7 +119,7 @@ The two texts are in a struct, for a reason: `@derive(salt.Xml)` has the Blood c
 
 <!-- code examples/hello.blood: struct Texts -->
 ```blood
-/// The compiler reads these texts. Leave out a `>`, and this program does not build.
+/// The compiler reads these texts. Leave out a `>`, and `blood check` refuses this program.
 @derive(salt.Xml)
 struct Texts {
     books: str = """
@@ -139,7 +144,7 @@ struct Texts {
 }
 ```
 
-Make the first `<books>` a `<books`, and there is no program, but this:
+Make the first `<books>` a `<books`, and `blood check` says:
 
 ```
 [expand] rejected derive_attr: books: <books> has no > at line 1, column 1 (Xml_for_Texts) (in examples/hello.blood:4:1)
@@ -255,6 +260,184 @@ static List<Book> readBooks(XPathCompiler xpath, XdmNode doc) throws SaxonApiExc
         list.add(new Book(title, year, price));
     }
     return list;
+}
+```
+
+</details>
+
+## query: answers from a query
+
+What would be a loop with a map in Blood is a few lines of [XQuery](XQUERY.md). This one gives JSON, which becomes structs:
+
+<!-- code examples/query.blood: struct Queries -->
+```blood
+/// The compiler reads this one too. Leave out a `return`, and `blood check` refuses this program.
+@derive(salt.Xquery)
+struct Queries {
+    shelves: str = """
+    declare option output:method "json";
+    declare variable $$max as xs:decimal external := 1000;
+    array {
+        for $$b in //book
+        where $$b/price <= $$max
+        group by $$genre := string($$b/@genre)
+        order by count($$b) descending, $$genre
+        return map { "genre": $$genre, "books": count($$b), "total": sum($$b/price ! xs:decimal(.)) }
+    }
+    """
+}
+```
+
+<!-- code examples/query.blood: fn shelves -->
+```blood
+fn shelves(max: f64) -> Vec<Shelf> needs { std.sys.Fs, std.sys.Stdio } fails { salt.Err } {
+    provide { examples.Folder("examples") } {
+        // As a text it becomes what the query declares: a decimal.
+        let json = salt.Query.parse(Queries {}.shelves)?.param("max", "$max").run(BOOKS)?
+        std.json.decode<Vec<Shelf>>(json) catch { _ => { fail salt.err("", "the query gives something else than shelves: $json") } }
+    }
+}
+```
+
+`max` is an external variable. It goes in with `param`, never into the text of the query, where it could change it.
+
+<!-- output query -->
+```
+horror: 3 for 25.7
+science: 1 for 24.0
+```
+
+<details><summary>The same in Java, with Saxon</summary>
+
+<!-- code examples/java/Query.java: public static void main -->
+```java
+public static void main(String[] args) throws SaxonApiException {
+    Processor saxon = new Processor(false);
+    XQueryEvaluator q = saxon.newXQueryCompiler().compile(SHELVES).load();
+    q.setContextItem(saxon.newDocumentBuilder().build(new File("examples/data/books.xml")));
+    q.setExternalVariable(new QName("max"), new XdmAtomicValue(new BigDecimal("25")));
+    for (XdmItem item : q) {
+        XdmMap shelf = (XdmMap) item;
+        System.out.println(shelf.get("genre") + ": " + shelf.get("books") + " for " + ((XdmAtomicValue) shelf.get("total").itemAt(0)).getDoubleValue());
+    }
+}
+```
+
+</details>
+
+## invoices: a query over XML and JSON
+
+Orders are JSON, books are XML, and the result is a page of HTML. The query is a file, and has a module for amounts of money:
+
+<!-- code examples/queries/invoices.xq -->
+```xquery
+xquery version "3.1";
+
+(: Invoices for orders that are JSON and books that are XML. :)
+import module namespace money = "urn:example:money" at "money.xqm";
+
+declare option output:method "html";
+declare option output:indent "yes";
+
+(: Orders below this pay for the post. :)
+declare variable $free-from as xs:decimal external := 50;
+
+let $shop := json-doc("../data/orders.json")
+return
+<html>
+  <body>
+    <h1>{$shop?shop}</h1>
+    {
+        for $order in $shop?orders?*
+        let $lines :=
+            for $line in $order?lines?*, $book in /books/book
+            where $book/@id = $line?book
+            return <tr><td>{$line?copies} x {string($book/title)}</td><td>{money:show($book/price * $line?copies)}</td></tr>
+        where exists($lines)
+        let $sum := sum(for $line in $order?lines?* return $line?copies * /books/book[@id = $line?book]/price)
+        let $post := if ($sum >= $free-from) then 0 else 4.95
+        order by $sum descending
+        count $n
+        return
+        <div class="invoice">
+          <h2>{$n}. {$order?customer}{if ($order?express) then " (express)" else ()}</h2>
+          <table>{$lines}<tr><th>With post</th><th>{money:show($sum + $post)}</th></tr></table>
+        </div>
+    }
+  </body>
+</html>
+```
+
+<!-- code examples/queries/money.xqm -->
+```xquery
+module namespace money = "urn:example:money";
+
+(: 1234.5 becomes € 1,234.50. :)
+declare function money:show($amount as xs:double) as xs:string {
+    "€ " || format-number($amount, "#,##0.00")
+};
+```
+
+`for $line in ..., $book in ... where $book/@id = $line?book` is a join. However many books there are, each line finds its own at once.
+
+<!-- code examples/invoices.blood: fn run -->
+```blood
+fn run() -> str needs { std.sys.Fs, std.sys.Stdio } fails { salt.Err } {
+    provide { examples.Folder("examples") } { salt.Query.load(INVOICES)?.param("free-from", "80").run(BOOKS)? }
+}
+```
+
+<!-- output invoices -->
+```
+<!DOCTYPE HTML>
+<html>
+   <body>
+      <h1>Salt &amp; Blood</h1>
+      <div class="invoice">
+         <h2>1. Whitby Books, Ltd</h2>
+         <table>
+            <tr>
+               <td>12 x Carmilla</td>
+               <td>€ 90.00</td>
+            </tr>
+            <tr>
+               <th>With post</th>
+               <th>€ 90.00</th>
+            </tr>
+         </table>
+      </div>
+      <div class="invoice">
+         <h2>2. Mina Murray (express)</h2>
+         <table>
+            <tr>
+               <td>1 x Dracula</td>
+               <td>€ 9.95</td>
+            </tr>
+            <tr>
+               <td>2 x Salt &amp; Smoke</td>
+               <td>€ 62.80</td>
+            </tr>
+            <tr>
+               <th>With post</th>
+               <th>€ 77.70</th>
+            </tr>
+         </table>
+      </div>
+   </body>
+</html>
+```
+
+<details><summary>The same in Java, with Saxon</summary>
+
+<!-- code examples/java/Invoices.java: public static void main -->
+```java
+public static void main(String[] args) throws SaxonApiException, IOException {
+    Processor saxon = new Processor(false);
+    XQueryEvaluator q = saxon.newXQueryCompiler().compile(new File("examples/queries/invoices.xq")).load();
+    q.setContextItem(saxon.newDocumentBuilder().build(new File("examples/data/books.xml")));
+    q.setExternalVariable(new QName("free-from"), new XdmAtomicValue(new BigDecimal("80")));
+    Serializer out = saxon.newSerializer(System.out);
+    q.run(out);
 }
 ```
 
@@ -797,8 +980,8 @@ A stylesheet in your program can be checked by the Blood compiler, all of it: in
 
 <!-- code examples/mistakes.blood: struct Good -->
 ```blood
-/// The Blood compiler compiles this stylesheet as well. Write `$$titel` for `$$title`, and this program does not build. (In a Blood text, `$$`
-/// is one dollar.)
+/// The Blood compiler compiles this stylesheet as well. Write `$$titel` for `$$title`, and `blood check` refuses this
+/// program. (In a Blood text, `$$` is one dollar.)
 @derive(salt.Xslt)
 struct Good {
     list: str = """
@@ -813,7 +996,7 @@ struct Good {
 }
 ```
 
-With `$$titel` in it, `blood check`, `blood run` and `blood build` all say:
+With `$$titel` in it, `blood check` says:
 
 ```
 [expand] rejected derive_attr: list: XPST0008: the variable $titel is not declared at line 4 (Xslt_for_Good) (in examples/mistakes.blood:4:1)

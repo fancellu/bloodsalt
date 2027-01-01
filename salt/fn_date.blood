@@ -81,6 +81,9 @@ fn World.fn_date(mut w: World, g: Builtin, sc: u32, a: Args) fails { Err } {
                     tz = z.min.to_i16()
                     abbr = z.abbr.clone()
                 }
+            } else if tz != NO_TZ && !place.is_empty() {
+                let day: i64 = if type_of(x) is .Time && w.now is .Dt { s: n, .. } { n - floor_mod(n, DAY) } else { 0 }
+                abbr = zone_in(place, s + day - tz.to_i64() * 60, tz)
             }
             let r = format_dt(s, ns, tz, g.part, w.arg_str(a, 1), w.arg_str(a, 2), w.arg_str(a, 3), abbr)?
             w.push_str(r)

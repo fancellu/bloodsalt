@@ -68,6 +68,8 @@ enum Op {
     Every { slot: u32, e: u32, body: u32 }
     InstOf { e: u32, ty: u32 }
     Treat { e: u32, ty: u32 }
+    /// `as` on a variable of XQuery: the value has to be of that type already.
+    Check { e: u32, ty: u32, role: u32 }
     Castable { e: u32, ty: u32, sc: u32 }
     Cast { e: u32, ty: u32, sc: u32 }
     /// The function conversion rules. `role` is a symbol: what the value is for.
@@ -99,6 +101,8 @@ enum Op {
     V1Arg { e: u32, how: u8 }
     /// Raise an error found while compiling, if it is ever reached.
     Raise(u32)
+    /// A name in a query that is not known yet: [[World.resolve]] puts something else here.
+    Later
     /// An XSLT instruction: its operands are in `kids`, with [[NONE]] for those that are missing.
     Do { k: I, at: u32, n: u32, x: u32 }
 }
@@ -182,6 +186,27 @@ enum I {
     EntryI
     /// [xpath, context item, with-params, namespace context, base-uri, first param, params] x: static context
     Evaluate
+    // What follows is for XQuery only.
+    /// [expression] x: 1 to leave out namespaces that no name needs. What `{...}` in a constructor gives goes into the tree.
+    Enclosed
+    /// [expression]: a text node, if there is anything.
+    TextOf
+    /// [operand, static context] x: the slot of what `switch` looks at. Are they the same?
+    Case
+    /// [source, body, slot for the position, type, 1 for `allowing empty`] x: slot
+    ForX
+    /// [body, slot of the counter] x: slot
+    Count
+    /// x: RowSpec. Adds a row with what its variables and keys are now.
+    Save
+    /// [what saves the rows, body] x: RowSpec. Sorts or groups them, and runs the body for each.
+    Rows
+    /// x: WindowSpec
+    Window
+    /// x: JoinSpec
+    HashJoin
+    /// [body] x: the slot that says where the index of a join is. It lasts as long as the body.
+    Indexed
 }
 
 /// The static context that an instruction needs when it runs.
@@ -215,6 +240,10 @@ struct Func {
     cache: bool = false
     /// new-each-time="no".
     once: bool = false
+    /// `%private` in a module of XQuery.
+    hidden: bool = false
+    /// Parameters without a type that it never looks at, a bit for each of the first 64.
+    idle: u64 = 0
     abst: bool = false
     pkg: u32 = 0
 }
@@ -303,6 +332,7 @@ struct Global {
     val: Val = Val {}
     param: bool = false
     required: bool = false
+    hidden: bool = false
     /// The package that declares it. Only the one that is run has a global context item.
     pkg: u32 = 0
 }

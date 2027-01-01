@@ -6,6 +6,8 @@ pub struct Setup {
     pub stack: u64 = 0
     /// For stylesheets: packages that `xsl:use-package` can find, by the name and version that they say they have.
     pub packages: Vec<SourceUri> = []
+    /// For queries: library modules that `import module` can find when it does not say where, by their namespace. One can have several files.
+    pub modules: Vec<(str, SourceUri)> = []
     /// For stylesheets: parameters that have to be there before it is compiled, as static ones do, and those that are a document or an expression. See [[Input]].
     /// For all others there is [[Stylesheet.param]].
     pub params: Vec<(str, Input)> = []

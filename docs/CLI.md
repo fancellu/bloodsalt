@@ -1,11 +1,12 @@
 # cli: the command line program
 
-`cli/` is the program `bloodsalt`. The options are those of Saxon's `Transform`, as far as they are there. It gives the
-[engine](SALT.md) its files with the help of [files](FILES.md), and writes the results. It uses `salt.Stylesheet` and `salt.XPath` like any other program: `run` in
-[main.blood](../cli/main.blood) is a longer example of both.
+`cli/` is the program `bloodsalt`. The options are those of Saxon's `Transform` and `Query`, as far as they are there. It gives the
+[engine](SALT.md) its files with the help of [files](FILES.md), and writes the results. It uses `salt.Stylesheet`, `salt.Query` and `salt.XPath` like any other program: `run` in
+[main.blood](../cli/main.blood) is a longer example of all three.
 
 ```
 bloodsalt -xsl:STYLESHEET [-s:SOURCE] [options] [parameters]
+bloodsalt -q:QUERY [-s:SOURCE] [options] [parameters]
 ```
 
 `sh tools/build.sh` builds it, and `bloodsalt -?` lists the options.
@@ -15,6 +16,8 @@ bloodsalt -xsl:STYLESHEET [-s:SOURCE] [options] [parameters]
 | Option | Meaning |
 | --- | --- |
 | `-xsl:FILE` | the stylesheet or package |
+| `-q:FILE` | a query, in XQuery: see [below](#queries) |
+| `-qs:QUERY` | the same, written on the command line |
 | `-s:FILE` | the source document, `-` for standard input |
 | `-o:FILE` | where the principal result goes; without it, standard output |
 | `-it`, `-it:NAME` | start with `xsl:initial-template` or another named template |
@@ -28,6 +31,16 @@ bloodsalt -xsl:STYLESHEET [-s:SOURCE] [options] [parameters]
 | `-t` | show how long it takes |
 | `-xpath:EXPR` | no stylesheet: evaluate an expression, with the source as context |
 | `-version` | show the version |
+
+Saxon does not have these. They are short names for what comes after them:
+
+| Option | Short for | |
+| --- | --- | --- |
+| `-omit` | `'!omit-xml-declaration=yes'` | no XML declaration |
+| `-adaptive` | `'!method=adaptive'` | each result on a line of its own, whatever it is |
+| `-pretty` | `'!method=adaptive' '!omit-xml-declaration=yes'` | both, to look at results |
+
+They are in [`cli/aliases.blood`](../cli/aliases.blood). To have one of your own, add a line there and build: `-?` lists it too. What you write out yourself counts more.
 
 Files can be paths or URIs. A path is relative to the working directory.
 
@@ -45,6 +58,24 @@ A name in a namespace is `Q{uri}local`. Static parameters are given in the same 
 ```sh
 bloodsalt -xsl:books.xsl -s:books.xml -o:books.html title="My books" '?years=2020 to 2026' '!indent=no'
 ```
+
+## Queries
+
+```sh
+bloodsalt -q:report.xq -s:books.xml -o:report.html max=30
+bloodsalt -s:books.xml '-qs:for $b in //book order by $b/year return <b>{$b/title, $b/year}</b>'
+```
+
+`-s`, `-o`, `-external`, `-net`, `-xi` and `-t` are as above, and the source is the context item. Parameters are the external variables of the query: `declare variable $max as xs:decimal external;`. What the
+result looks like is for the query to say, `declare option output:method "html";`, or for you, `!method=html`. Otherwise it is XML, with an XML declaration: `-omit` leaves that out. To look at results, `-pretty` is the best:
+
+```
+$ bloodsalt '-qs:for $i in 1 to 3 let $x := $i * 2 where $x gt 2 order by -$x return <n>{$x}</n>' -pretty
+<n>6</n>
+<n>4</n>
+```
+
+`import module namespace m = "urn:m" at "m.xqm";` reads the module from where the query is. [XQUERY.md](XQUERY.md) has the rest. [Quotes](#quotes) are as with XPath.
 
 ## XPath on its own
 
@@ -82,7 +113,7 @@ expression looks as if that has happened, the error says so.
 
 ## Stylesheets are programs
 
-One that you do not trust can read any file that you can, read environment variables, and write files with
+Queries are too, though they write only their result. One that you do not trust can read any file that you can, read environment variables, and write files with
 `xsl:result-document`. A source document can name external entities, which are read, as with Saxon; `-external:off` turns
 that off. Reading from the web is off until `-net:on`.
 
@@ -96,4 +127,5 @@ source, output or package that you name is on a share, or you work in a folder o
 | File | What |
 | --- | --- |
 | `main` | options, parameters, running, and writing results |
+| `aliases` | short names for options: add yours |
 | `disk` | the layer for `salt.Outside`: what may be read, and from where |

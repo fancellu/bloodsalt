@@ -1,6 +1,6 @@
 # salt: the engine
 
-`salt/` is the XSLT 3.0 and XPath 3.1 processor itself, as a library. It asks for no capabilities (`caps: []`): it cannot
+`salt/` is the XSLT 3.0, XQuery 3.1 and XPath 3.1 processor itself, as a library. It asks for no capabilities (`caps: []`): it cannot
 open a file or a connection. All that comes from outside comes through one service, `salt.Outside`, that the program
 provides. The [command line program](CLI.md) and the [test driver](SUITE.md) are two such programs.
 
@@ -112,6 +112,29 @@ let sum = prices.call_function(salt.Name.of("total", "urn:example:prices"), ("9.
 * **Files:** `transform_to` writes with `Outside.store`, in the encoding that the stylesheet asks for, and says where everything is.
 * **Something else than files:** `results` stores nothing. It gives the bytes of the `main` result, and `others` with the place and the bytes of each `xsl:result-document`.
 
+### A query
+
+A `salt.Query` is XQuery, compiled once and used as often as you like, as a `Stylesheet` is:
+
+```
+let cheap = salt.Query.load(salt.SourceUri.of("mem:/cheap.xq"))?      // or parse(text)
+let html = cheap.param("max", 30i64).run(BOOKS)?
+let n = salt.Query.parse("count(//book)")?.answer(BOOKS)?.to_integer()?
+```
+
+| Method | What it gives |
+| --- | --- |
+| `param(name, value)` | a copy with an external variable set: `declare variable $max external;`. A text becomes what is declared; anything else has to be of that type already |
+| `item(value)` | a copy with something else than a document as its context item: a number, or a struct, which is a map for the query |
+| `run(source)`, `run_text(text)` | the result as text, written as the query says with `declare option output:...`. Without that, it is XML |
+| `bytes(source)` | the same as bytes, in the encoding that it asks for: for files |
+| `answer(source)` | the value itself, for `to_text`, `to_number`, `to_integer`, `to_json` or `show` |
+
+The source is the context item, and can be left out. `output: [("indent", "yes")]` comes before what the query says, as for a transformation.
+
+`import module ... at "m.xqm"` goes through `fetch`, and starts from where the query is. A module that the query names without a place is looked for in `modules`, with its namespace:
+`salt.Query.load(MAIN, modules: [("urn:m", MODULE)])`. [XQUERY.md](XQUERY.md) says what is there and what is not.
+
 ### XPath without a stylesheet
 
 A `salt.XPath` is a document and questions about it. Each says which type the answer is to have:
@@ -141,7 +164,7 @@ texts) stays until the `XPath` goes. For a loop without end, take a new one now 
 
 ### How things are loaded
 
-`load`, `parse` and `none` take these by name, as in `salt.Stylesheet.load(SHEET, packages: [PACKAGE], xinclude: true)`:
+`load`, `parse` and `none` of all three take these by name, as in `salt.Stylesheet.load(SHEET, packages: [PACKAGE], xinclude: true)`:
 
 | Name | At first | Meaning |
 | --- | --- | --- |
@@ -151,8 +174,9 @@ texts) stays until the `XPath` goes. For a loop without end, take a new one now 
 | `tz` | 0 | the implicit time zone, in minutes |
 | `language` | `en` | what `default-language()` says |
 | `packages` | none | only for stylesheets: where the packages for `xsl:use-package` are |
-| `params` | none | only for stylesheets: parameters that are there before it is compiled, see below |
-| `base` | the document | where relative URIs in expressions start from |
+| `modules` | none | only for queries: library modules, with their namespaces. One namespace can have several |
+| `params` | none | for stylesheets and queries: parameters that are there before it is compiled, see below |
+| `base` | the document | where relative URIs in expressions start from, and in a query that is at no URI |
 | `assertions` | `true` | only for stylesheets: check `xsl:assert` |
 
 Most parameters are best set with `param`, as above. `params` is for static ones, and for what is not a value of Blood:
@@ -171,12 +195,14 @@ stylesheet does not compile, the error is the first mistake. `salt.Stylesheet.ch
 
 | | What it does |
 | --- | --- |
-| `@derive(salt.Xml)` | on a struct with texts as the defaults of its fields: Blood builds the program only when they are well-formed |
+| `@derive(salt.Xml)` | on a struct with texts as the defaults of its fields: `blood check` refuses the program when they are not well-formed |
 | `@derive(salt.Xslt)` | the same for stylesheets that stand alone, with all templates and expressions |
+| `@derive(salt.Xquery)` | the same for queries that stand alone |
+| `salt.query_mistake(text)` | the first thing that is wrong with a query, or nothing; for tests |
 | `salt.mistakes(text)` | all that is wrong with a stylesheet, a line for each; for tests. With a URI as well, it finds what the text imports |
 | `salt.xml_mistake(text)` | why a text is not well-formed, or `.None` |
 
-The first two run this engine inside the Blood compiler. [EXAMPLES.md](EXAMPLES.md#mistakes-found-before-it-runs) shows them.
+The first three run this engine inside the Blood compiler. With Blood 0.0.30 only `blood check` does that: `blood run` and `blood build` look at no more than the program uses. [EXAMPLES.md](EXAMPLES.md#mistakes-found-before-it-runs) shows them.
 
 ### Untrusted input
 
@@ -231,6 +257,9 @@ without it. The [test driver](SUITE.md) does not, as it looks at nodes and types
 | `format` | `format-number`, `format-integer`, `format-date` |
 | `unicode`, `zones` | properties of characters, and time zones by name |
 | `unicode_data`, `zones_data` | their tables, written by [scripts](TOOLS.md) |
+| **XQuery** | |
+| `xq_module`, `xq_expr`, `xq_ctor`, `xq_flwor`, `xq_tidy` | see [XQUERY.md](XQUERY.md#how-it-works) |
+| `query` | `Query`, which programs use |
 | **XSLT** | |
 | `xsl_load` | modules, `use-when`, static variables |
 | `xsl_check` | what may be where in a stylesheet |
@@ -245,5 +274,5 @@ without it. The [test driver](SUITE.md) does not, as it looks at nodes and types
 | **Writing** | |
 | `serialize` | all output methods, indented as Saxon does it |
 
-Files that end in `_tests` have the unit tests. Most are in `xslt_tests`: whole transformations with files in memory, for
-what the W3C suites do not cover.
+Files that end in `_tests` have the unit tests. Most are in `xslt_tests` and `xquery_tests`: whole transformations with files in memory, for
+what the W3C suites do not cover. [How to see and run them](SUITE.md#unit-tests).

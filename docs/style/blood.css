@@ -44,3 +44,5 @@ body { background: var(--ground); color: var(--white); font: 500 20px/1.75 "Open
 
 /* Code as a picture: letters cut out of red hatching. */
 .code { position: absolute; font: 700 54px/1.2 "OpenMono", monospace; color: transparent; background: repeating-linear-gradient(135deg, var(--red) 0 2.8px, transparent 2.8px 5.2px); -webkit-background-clip: text; background-clip: text; }
+/* Small letters need finer hatching, or nobody can read them. */
+.code.fine { font-size: 20px; line-height: 1.24; background-image: repeating-linear-gradient(135deg, var(--red) 0 1.5px, rgba(220, 31, 58, .38) 1.5px 2.5px); }

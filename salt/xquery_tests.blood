@@ -1,0 +1,208 @@
+namespace salt
+
+// Queries, for what the W3C suite does not look at: the library, lines of errors, what is not worked out, joins, and mistakes that were made once.
+
+const LIB: str = "mem:/lib.xqm"
+const LIBRARY: str = "module namespace l = 'urn:l'; declare variable $$l:two := 2; declare %private function l:hidden() { 1 }; declare function l:twice($$x as xs:integer) as xs:integer { $$x * $$l:two + l:hidden() - 1 };"
+const BOOKS: str = "<books><book year='2001'><price>9</price><title>A</title></book><book year='1999'><price>40</price><title>B</title></book><book year='2001'><price>12</price><title>C</title></book></books>"
+
+/// What a query gives, or the code of its error. Files are `mem:/name`.
+fn asked(text: str, files: Vec<(str, str)> = []) -> str {
+    let all = files.clone()
+    provide { Files(move all) } {
+        match try { Query.parse(text, SourceUri.of("mem:/main.xq"), Setup { stack: 3_000_000 })?.run(SourceUri.NONE, PLAIN)? } { .Ok(s) => s, .Err(e) => e.code }
+    }
+}
+
+const PLAIN: Ask = Ask { output: [("omit-xml-declaration", "yes")] }
+
+test "xquery: one with everything in it" {
+    provide { Files([("mem:/books.xml", BOOKS), (LIB, LIBRARY), ("mem:/main.xq", "import module namespace l = 'urn:l' at 'lib.xqm'; declare variable $$max as xs:decimal external := 30; <r>{for $$b in //book where $$b/price < $$max group by $$y := $$b/@year order by $$y return <y n='{$$y}' k='{l:twice(count($$b))}'>{$$b/title}</y>}</r>")]) } {
+        let q = Query.load(SourceUri.of("mem:/main.xq"))?
+        let books = SourceUri.of("mem:/books.xml")
+        assert q.run(books, PLAIN)? == "<r><y n=\"2001\" k=\"4\"><title>A</title><title>C</title></y></r>"
+        // Each run is a new one, and a parameter is only in its copy.
+        assert q.param("max", "100").run(books, PLAIN)?.contains("1999")
+        assert !q.run(books, PLAIN)?.contains("1999")
+        assert q.run_text("<books/>")? == "<?xml version=\"1.0\" encoding=\"UTF-8\"?><r/>"
+    }
+}
+
+@derive(Value)
+struct Box2 { a: i64 }
+
+test "xquery: answers as something of Blood" {
+    provide { Files([]) } {
+        assert Query.parse("sum(1 to 10)")?.answer()?.to_integer()? == .Some(55)
+        assert Query.parse("declare variable $$x external; $$x?a + 1")?.param("x", Box2 { a: 2 }).answer()?.to_number()? == 3.0
+        assert Query.parse("map { 'a': (1, 2)[1] }")?.answer()?.to_json()? == "{\"a\":1}"
+        assert query_mistake("declare option nowhere:method 'json'; 1").starts_with("XPST0081")
+        assert Query.parse("declare option output:method 'json'; [1, true()]")?.run()? == "[1,true]"
+    }
+}
+
+test "xquery: a context item that is no document" {
+    provide { Files([]) } {
+        let q = Query.parse("declare context item as map(*) external; ?a * 2")?
+        assert q.item(Box2 { a: 21 }).answer()?.to_integer()? == .Some(42)
+        assert try { q.item("x").run()? } is .Err(e) && e.code == "XPTY0004"
+    }
+}
+
+test "xquery: parameters have to fit" {
+    provide { Files([]) } {
+        let q = Query.parse("declare variable $$n as xs:integer external; $$n + 1")?
+        // A text becomes what is declared, and anything else has to be that already.
+        assert q.param("n", "41").answer()?.to_integer()? == .Some(42)
+        assert try { q.param("n", true).run()? } is .Err(e) && e.code == "XPTY0004"
+        assert try { q.param("n", "x").run()? } is .Err(f) && f.code == "FORG0001"
+        assert try { q.run()? } is .Err(g) && g.code == "XPDY0002"
+    }
+}
+
+test "xquery: errors say where they are" {
+    provide { Files([(LIB, "module namespace l = 'urn:l';\n\ndeclare function l:f() {\n  1 +\n  'a'\n};")]) } {
+        let main = SourceUri.of("mem:/main.xq")
+        assert query_mistake("let $$x := 1\nreturn\n  $$y", main).contains("XPST0008: the variable $$y is not declared at line 3 of mem:/main.xq")
+        assert query_mistake("<a>\n  <b>\n</a>", main).contains("at line 3")
+        assert query_mistake("1 +\n\n", main).contains("XPST0003")
+        let far = try { Query.parse("import module namespace l = 'urn:l' at 'lib.xqm';\nl:f()", main)?.run()? }
+        assert far is .Err(e) && e.line >= 3 && e.module == LIB && e.code == "XPTY0004"
+        // The line is where the expression begins, and not where the one before ends.
+        assert try { Query.parse("let $$x := 1\nreturn\n\n\n1 div 0")?.run()? } is .Err(g) && g.line == 5
+        // A name that is only missing once everything has been read.
+        assert query_mistake("declare function local:a() {\n  local:b()\n};\nlocal:a()", main).contains("local:b") || query_mistake("declare function local:a() {\n  local:b()\n};\nlocal:a()", main).contains("line 2")
+    }
+}
+
+test "xquery: modules" {
+    let a = "module namespace a = 'urn:a'; import module namespace b = 'urn:b' at 'b.xqm'; declare function a:even($$n) { if ($$n = 0) then true() else b:odd($$n - 1) };"
+    let b = "module namespace b = 'urn:b'; import module namespace a = 'urn:a' at 'a.xqm'; declare function b:odd($$n) { if ($$n = 0) then false() else a:even($$n - 1) };"
+    let both: Vec<(str, str)> = [("mem:/a.xqm", a), ("mem:/b.xqm", b)]
+    // In a circle, and with calls that need no stack.
+    assert asked("import module namespace a = 'urn:a' at 'a.xqm'; a:even(5000)", both) == "true"
+    // What a imports is not ours.
+    assert asked("import module namespace a = 'urn:a' at 'a.xqm'; declare namespace b = 'urn:b'; b:odd(1)", both) == "XPST0017"
+    assert asked("import module namespace l = 'urn:l' at 'lib.xqm'; l:hidden()", [(LIB, LIBRARY)]) == "XPST0017"
+    assert asked("import module namespace l = 'urn:other' at 'lib.xqm'; 1", [(LIB, LIBRARY)]) == "XQST0059"
+    assert asked("import module namespace l = 'urn:l' at 'nowhere.xqm'; 1") == "XQST0059"
+    provide { Files([(LIB, LIBRARY)]) } {
+        // From where the query is, or from what it says itself, also after the import.
+        let home = SourceUri.of("mem:/main.xq")
+        assert Query.parse("import module namespace l = 'urn:l' at 'lib.xqm'; l:twice(4)", home, base: SourceUri.of("mem:/elsewhere/x"))?.answer()?.to_integer()? == .Some(8)
+        assert Query.parse("import module namespace l = 'urn:l' at '../lib.xqm'; declare base-uri 'a/b'; l:twice(4)", home)?.answer()?.to_integer()? == .Some(8)
+        // A program can say where a module is.
+        let q = Query.parse("import module namespace l = 'urn:l'; l:twice(4)", SourceUri.NONE, modules: [("urn:l", SourceUri.of(LIB))])?
+        assert q.answer()?.to_integer()? == .Some(8)
+    }
+}
+
+test "xquery: what nobody needs is not worked out" {
+    assert asked("let $$x := error() return 5") == "5"
+    assert asked("let $$a := error() let $$b := $$a return 5") == "5"
+    assert asked("let $$x := error() return if (current-date() lt xs:date('1970-01-01')) then $$x else 5") == "5"
+    assert asked("declare function local:f($$a) { 5 }; local:f(error())") == "5"
+    // With a type it has to be looked at.
+    assert asked("declare function local:f($$a as xs:integer) { 5 }; local:f(('a', 'b')[. = 'a'])") == "XPTY0004"
+    assert asked("(1, error()) = 1, 1 = (1, error()), (error(), 1) = 1") == "FOER0000"
+    assert asked("(1, error()) = 1, 1 = (1, error())") == "true true"
+    assert asked("(1, (2, error()) = 3) = 1, ((1, error()), 2) = 1, (1, error()) = ()") == "true true false"
+    assert asked("(for $$x in (1, error()) return $$x)[1], exists(for $$x in (1, error()) return $$x)") == "1 true"
+    assert asked("let $$x := error() for $$a in (2, 1) order by $$a return $$a") == "1 2"
+    // With a type it has to be looked at, whether somebody uses it or not.
+    assert asked("let $$x as xs:integer := 'bad' return 5") == "XPTY0004"
+    assert asked("some $$x in (1, error()) satisfies $$x = 1") == "true"
+    assert asked("every $$x in (2, error()) satisfies $$x = 1") == "false"
+    assert asked("(for $$i in 1 to 3 return if ($$i = 2) then error() else $$i)[1]") == "1"
+    assert asked("head(for $$i in 1 to 1000000000 where $$i mod 7 = 0 return $$i)") == "7"
+    // One element, however often the function is called, and an error that `try` has nothing to do with.
+    assert asked("let $$x := <a/> let $$f := function() { $$x } return $$f() is $$f()") == "true"
+    assert asked("let $$x := 1 div (current-date() lt xs:date('1970-01-01') ! 0) return 1") == "1"
+    assert asked("let $$x := xs:integer('a') return try { $$x } catch * { 1 }") == "FORG0001"
+}
+
+/// Two lists, compared pair by pair in a way that is no join, and as a join.
+fn joined_alike(left: str, right: str, a: str, b: str) -> bool {
+    let plain = asked("string-join(for $$a at $$p in $left for $$b at $$q in $right where $a = $b return $$p || '-' || $$q, ' ')")
+    let fast = asked("let $$r := $right return string-join(for $$a at $$p in $left for $$b in $$r where $a = $b return $$p || '-' || index-of($$r ! generate-id(.), generate-id($$b)), ' ')")
+    plain == fast && !plain.is_empty()
+}
+
+test "xquery: a join finds what comparing finds" {
+    let nodes = "(<r>{for $$i in 1 to 30 return <x k='{$$i mod 7}' j='{$$i mod 4}'><n>{$$i mod 5}</n><n>{$$i mod 3}</n></x>}</r>/x)"
+    assert joined_alike(nodes, nodes, "$$a/@k", "$$b/@j")
+    // Several keys on both sides, and each pair once.
+    assert joined_alike(nodes, nodes, "$$a/n", "$$b/n")
+    assert joined_alike(nodes, nodes, "$$b/@k", "$$a/n")
+    assert joined_alike(nodes, nodes, "$$a/n/number()", "$$b/@k/number()")
+    // Numbers with texts from a document: compared as numbers, which an index of texts cannot do.
+    assert joined_alike(nodes, nodes, "$$a/@k/xs:integer(.)", "$$b/@k")
+    // The second loop depends on the first, so there is nothing to keep.
+    assert asked("count(for $$a in 1 to 3 for $$b in 1 to $$a where $$b = $$a return 1)") == "3"
+    assert asked("let $$s := 1 to 20 return string-join(for $$a in (3, 5, 3) for $$b in $$s where $$b = $$a and $$b > 3 return $$b, ' ')") == "5"
+    // Numbers that are equal without being the same double.
+    assert asked("let $$s := (1 to 10) ! xs:float(0.1 * .) return count(for $$a in (0.1, 0.2) for $$b in $$s where $$b = $$a return $$b)") == "2"
+    // What `where` has to rule out first, and errors that are caught, which leave no index behind.
+    assert asked("for $$a in (0, 2) for $$b in (1 to 10) where $$a != 0 and $$b = (10 div $$a) return $$b") == "5"
+    assert asked("let $$s := 1 to 20 return count(for $$i in 1 to 50 return try { for $$a in (1, 2) for $$b in $$s where $$b = $$a return if ($$b = 2) then error() else $$b } catch * { 1 })") == "50"
+    // Without an index too, an error is an error.
+    assert asked("let $$s := 1 to 20 return for $$a in (3, 'x') for $$b in $$s where $$b = $$a return $$b") == "XPTY0004"
+    // Each call has an index of its own.
+    assert asked("declare function local:f($$s) { count(for $$a in 1 to 3 for $$b in $$s where $$b = $$a return 1) }; (local:f(1 to 20), local:f(2 to 20), local:f(10 to 40))") == "3 2 0"
+}
+
+test "xquery: rows inside rows" {
+    assert asked("string-join(for $$x in (3, 1, 2, 1) order by $$x count $$c group by $$x order by $$x descending return $$x || ':' || string-join($$c, ','), ' ')") == "3:4 2:3 1:1,2"
+    assert asked("for $$x in (3, 1, 2) let $$s := (for $$y in 1 to $$x order by $$y descending return $$y) order by count($$s) return <s>{$$s}</s>") == "<s>1</s><s>2 1</s><s>3 2 1</s>"
+    // An error in the middle leaves no rows behind.
+    assert asked("for $$x in (1, 2, 3) let $$v := try { for $$y in (2, 1) order by (if ($$y = 1) then error() else 1) return $$y } catch * { 99 } order by $$x descending return $$v + $$x") == "102 101 100"
+    assert asked("for $$a in 1 to 2 for $$b in 1 to 3 count $$c return $$c") == "1 2 3 4 5 6"
+    // Variables that a function has taken with it.
+    assert asked("let $$f := for $$x in (2, 1) let $$y := $$x * 10 order by $$x return function() { $$x + $$y } return $$f ! .()") == "11 22"
+}
+
+test "xquery: what goes into an element" {
+    assert asked("<a>{1, <b/>, 2}{3}{4, 5}</a>") == "<a>1<b/>234 5</a>"
+    assert asked("<a>{if (<b/>) then <c/> else <d/>}{let $$x := <b/> return <c>{$$x}</c>}</a>") == "<a><c/><c><b/></c></a>"
+    assert asked("<a>{document {()}, attribute x {1}}</a>") == "XQTY0024"
+    assert asked("<a xmlns:q='urn:q'>{string-join(sort(in-scope-prefixes(element b {})), ' ')}</a>") == "<a xmlns:q=\"urn:q\">q xml</a>"
+    assert asked("string-length(<a xml:id='  x  '/>/@xml:id)") == "1"
+    // Each of these attributes has an element with an attribute in it, and so on.
+    let deep = "1"
+    for _ in 0..20 { deep = "<a b=\"{${deep}}\"/>" }
+    assert asked("count($deep)") == "1"
+    // Names in an attribute that a later one declares.
+    assert asked("<a b=\"{count(<p:c/>)}\" xmlns:p=\"urn:p\"/>") == "<a xmlns:p=\"urn:p\" b=\"1\"/>"
+}
+
+test "xquery: types of variables are only looked at" {
+    assert asked("let $$x as xs:double := 1 return $$x") == "XPTY0004"
+    assert asked("declare function local:f($$x as xs:double) { $$x instance of xs:double }; local:f(1)") == "true"
+    assert asked("for $$x as xs:string in ('a', 1) return $$x") == "XPTY0004"
+    assert asked("declare variable $$x as xs:string := <a>1</a>; $$x") == "XPTY0004"
+}
+
+test "xquery: a code of XSLT is no code of ours" {
+    // These two are the same mistake in XSLT, and a user can raise one of that name.
+    assert asked("document {attribute x {1}}") == "XPTY0004"
+    assert asked("document {namespace p {'urn:p'}}") == "XQTY0024"
+    assert asked("try { error(QName('http://www.w3.org/2005/xqt-errors', 'err:XTDE0410')) } catch * { local-name-from-QName($$err:code) }") == "XTDE0410"
+}
+
+test "xquery: a stylesheet inside a query, which has its own rules" {
+    let sheet = "<xsl:stylesheet version=\"3.0\" xmlns:xsl=\"http://www.w3.org/1999/XSL/Transform\"><xsl:template match=\"/\"><a x=\"1\"><xsl:attribute name=\"x\">2</xsl:attribute></a></xsl:template></xsl:stylesheet>"
+    // Twice the same attribute is fine there, and an error here, also afterwards.
+    assert asked("(transform(map { 'stylesheet-location': 's.xsl', 'source-node': document {<r/>} })?output, try { <a>{attribute x {1}, attribute x {2}}</a> } catch err:XQDY0025 { 'twice' })", [("mem:/s.xsl", sheet)]) == "<a x=\"2\"/>twice"
+}
+
+test "xquery: mistakes in XPath that the W3C queries found" {
+    // A group that takes no part in this turn has nothing from the one before.
+    assert asked("matches('babadad', '^((.)?a\\2)+$$')") == "true"
+    assert asked("matches('aba', '^((a)|b)*\\2$$')") == "true"
+    assert asked("replace('xxab', '(x)\\1((a)|b)*', '[$$3]')") == "[a]"
+    assert asked("format-dateTime(xs:dateTime('2018-01-01T12:00:00-05:00'), '[ZN]', (), (), 'us')") == "EST"
+    assert asked("format-dateTime(xs:dateTime('2018-07-01T12:00:00-05:00'), '[ZN]', (), (), 'us')") == "CDT"
+    provide { Files([("mem:/t.json", "[\"a\u{FFFF}\"]")]) } { assert Query.parse("json-doc('mem:/t.json')?1")?.answer()?.to_text()? == "a\\uFFFF" }
+    // With a time zone of its own, times with and without one can be equal, and then they are one value.
+    provide { Files([]) } { assert Query.parse("count(distinct-values((xs:time('12:00:00'), xs:time('12:00:00+01:00'))))", SourceUri.NONE, tz: 60)?.answer()?.to_integer()? == .Some(1) }
+}

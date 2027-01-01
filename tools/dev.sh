@@ -1,7 +1,7 @@
 #!/bin/sh
-# The inner loop: builds the driver, then runs both W3C suites. The unit tests and the command line program, which need
+# The inner loop: builds the driver, then runs the W3C suites: XPath, XQuery and XSLT. The unit tests and the command line program, which need
 # nothing from that build, run at the same time. So do the tests of examples/cellar, which has a workspace of its own. Arguments
-# go to both suites, for example: sh tools/dev.sh --save
+# go to all of them, for example: sh tools/dev.sh --save
 cd "$(dirname "$0")/.." || exit 1
 mkdir -p build suite/out
 suite=build/suite
@@ -18,6 +18,7 @@ fi
 echo "build: $(($(date +%s) - t0)) s"
 "$suite" qt3 "$@" > suite/out/qt3.log 2>&1 &
 "$suite" xslt "$@" > suite/out/xslt.log 2>&1 &
+"$suite" xquery "$@" > suite/out/xquery.log 2>&1 &
 wait
 tail -4 suite/out/unit.log
 tail -4 suite/out/cellar.log
@@ -29,5 +30,5 @@ elif [ "$behind" -gt 0 ]; then
   echo "cellar: its package.lock has an engine that is $behind commit(s) old. After a push: cd examples/cellar && blood pkg update salt"
 fi
 grep -v "^ok" suite/out/cli.log | head -30
-cat suite/out/qt3.log suite/out/xslt.log
+cat suite/out/qt3.log suite/out/xquery.log suite/out/xslt.log
 echo "all: $(($(date +%s) - t0)) s"

@@ -4,7 +4,7 @@ namespace suite
 // costs one test: the rest of its set goes on in another process.
 
 pub const RUN_USAGE: str = """
-suite qt3|xslt [SETS] [options]    runs test sets; without SETS all of them
+suite qt3|xquery|xslt [SETS] [options]    runs test sets; without SETS all of them
 
   SETS          names, or patterns such as 'op-*'
   -t TEST       only tests with this name or pattern, with the reason when they fail
@@ -15,14 +15,22 @@ suite qt3|xslt [SETS] [options]    runs test sets; without SETS all of them
   --limit SECS  how long a test may be silent before it counts as hung: 20
 
 suite xpath EXPR                   evaluates an XPath expression as the QT3 suite does
+suite query QUERY                  the same for a query
 
 Only tests that Saxon-HE 13.1 passes are run. Start it in the root of the repository.
 """
 
 const SECOND: u64 = 1_000_000_000
 
+/// What can be run: a name, the folder next to this repository, and what Saxon-HE makes of it.
+const KINDS: [(str, str, str); 3] = [
+    ("qt3", "qt3tests", "qt3.tsv"), ("xquery", "qt3tests", "xquery31.tsv"), ("xslt", "xslt30-test", "xslt30.tsv"),
+]
+
+fn in_kinds(s: str) -> bool { KINDS.any { k => k.0 == s } }
+
 struct Plan {
-    qt3: bool = false
+    kind: str = "qt3"
     sets: Vec<str> = []
     only: str = ""
     fails: bool = false
@@ -42,7 +50,7 @@ fn Batch.bad(b: Batch) -> u64 {
 }
 
 fn read_plan(args: Vec<str>) -> Option<Plan> {
-    let p = Plan { qt3: args[0] == "qt3" }
+    let p = Plan { kind: args[0].clone() }
     let i: u64 = 1
     while i < args.len() {
         let a = args[i].clone()
@@ -72,11 +80,12 @@ fn read_plan(args: Vec<str>) -> Option<Plan> {
 
 /// Runs what the command line asks for. The answer is the exit status: 1 when a test that passed before does not any more.
 fn run_suite(p: Plan) -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.sys.FsSys, std.tasks.Tasks } fails { std.sys.IoError, Malformed } {
-    let kind = if p.qt3 { "qt3" } else { "xslt" }
+    let kind = p.kind.clone()
+    let (_, folder, golden) = KINDS[(if kind == "qt3" { 0 } else if kind == "xquery" { 1 } else { 2 })]
     // The suites are next to this repository.
     let here = std.sys.cwd()?.replace("\\", "/")
-    let root = std.path.join(std.path.parent(here) ?? here, if p.qt3 { "qt3tests" } else { "xslt30-test" }).replace("\\", "/")
-    let todo = wanted(std.sys.Fs.read_text(if p.qt3 { "suite/golden/qt3.tsv" } else { "suite/golden/xslt30.tsv" })?, p)
+    let root = std.path.join(std.path.parent(here) ?? here, folder).replace("\\", "/")
+    let todo = wanted(std.sys.Fs.read_text("suite/golden/$golden")?, p)
     // The big sets first, so that no one waits for them at the end.
     let order: Vec<u64> = [i for i in 0..todo.len()]
     order.sort_by { a, b => todo[b].tests.len().cmp(todo[a].tests.len()) }
@@ -279,7 +288,7 @@ test "the floor" {
 }
 
 test "the command line of the suites" {
-    assert read_plan(["qt3", "fn-*", "--limit", "5", "--save"]) is .Some(p) && p.qt3 && p.limit == 5 && p.save && p.sets == ["fn-*"]
+    assert read_plan(["qt3", "fn-*", "--limit", "5", "--save"]) is .Some(p) && p.kind == "qt3" && p.limit == 5 && p.save && p.sets == ["fn-*"]
     assert read_plan(["xslt", "--jobs"]) is .None
     assert read_plan(["xslt", "--jobs", "none"]) is .None
     assert read_plan(["xslt", "--what"]) is .None

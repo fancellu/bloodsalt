@@ -1,0 +1,256 @@
+namespace salt
+
+// What is done to a query once all of it is compiled: nothing is worked out that nobody needs, and two lists are not compared pair by pair.
+// The specification leaves that open. Saxon does it too, so people rely on `let $$x := error() return 5` being 5.
+
+/// How many operations [[World.mentions]] looks at. Then it says yes, which is always safe.
+const MANY_OPS: u32 = 400
+
+/// Could the value of `e` depend on the variable in `slot`? What is not known here counts as yes.
+fn World.mentions(w: World, e: u32, slot: u32) -> bool {
+    let left = MANY_OPS
+    w.looks_at(e, slot, mut left)
+}
+
+fn World.looks_at(w: World, e: u32, slot: u32, mut left: u32) -> bool {
+    if left == 0 { return true }
+    left -= 1
+    match w.ops[e] {
+        .Nil | .Lit(_) | .Global(_) | .Ctx | .Root | .Step { .. } | .FnRef { .. } | .Raise(_) => false,
+        .Local(s) => s == slot,
+        .Path { a, b } | .Bang { a, b } | .And { a, b } | .Or { a, b } | .Is { a, b } | .Before { a, b } | .To { a, b } | .Union { a, b } | .Inter { a, b } | .Except { a, b } => w.looks_at(a, slot, mut left) || w.looks_at(b, slot, mut left),
+        .General { a, b, .. } | .Value { a, b, .. } | .Arith { a, b, .. } => w.looks_at(a, slot, mut left) || w.looks_at(b, slot, mut left),
+        .Filter { e: a, p } => w.looks_at(a, slot, mut left) || w.looks_at(p, slot, mut left),
+        .Nth { e: a, .. } | .Sorted(a) | .Neg { a, .. } | .InstOf { e: a, .. } | .Treat { e: a, .. } | .Check { e: a, .. } | .Castable { e: a, .. } | .Cast { e: a, .. } | .Convert { e: a, .. } | .Curly(a) => w.looks_at(a, slot, mut left),
+        .If { c, t, e: f } => w.looks_at(c, slot, mut left) || w.looks_at(t, slot, mut left) || w.looks_at(f, slot, mut left),
+        .For { e: a, body, .. } | .Let { e: a, body, .. } | .Some { e: a, body, .. } | .Every { e: a, body, .. } => w.looks_at(a, slot, mut left) || w.looks_at(body, slot, mut left),
+        .Seq { at, n } | .Concat { at, n } | .Fn { at, n, .. } | .Call { at, n, .. } | .MapOf { at, n } | .Square { at, n } => {
+            for i in at..at + n { if w.looks_at(w.kids[i], slot, mut left) { return true } }
+            false
+        },
+        .Dyn { f, at, n, .. } => {
+            if w.looks_at(f, slot, mut left) { return true }
+            for i in at..at + n { if w.kids[i] != NONE && w.looks_at(w.kids[i], slot, mut left) { return true } }
+            false
+        },
+        .Inline(f) => {
+            for i in 0..w.fns[f].caps.len() / 2 { if w.fns[f].caps[i * 2] == slot { return true } }
+            false
+        },
+        .Lookup { e: a, key } => w.looks_at(a, slot, mut left) || key != NONE && w.looks_at(key, slot, mut left),
+        _ => true,
+    }
+}
+
+/// A `let` whose variable is only used in a branch goes into that branch. Nothing else is between them: in a loop it would run many times, in a
+/// predicate `.` is something else, a `try` must not catch its errors, and a function would make a new element each time it is called. The answer is what to have
+/// in its place, when there is such a branch.
+fn World.let_late(mut w: World, slot: u32, e: u32, body: u32, deep: u32) -> Option<u32> {
+    match w.ops[body] {
+        .If { c, t, e: f } if !w.mentions(c, slot) => {
+            let in_t = w.mentions(t, slot)
+            if in_t && w.mentions(f, slot) { return .None }
+            let inner = if in_t { t } else { f }
+            let further: Option<u32> = if deep > 0 { w.let_late(slot, e, inner, deep - 1) } else { .None }
+            let x = further ?? w.op(.Let { slot, e, body: inner })
+            .Some(if in_t { w.op(.If { c, t: x, e: f }) } else { w.op(.If { c, t, e: x }) })
+        },
+        .Let { slot: s, e: v, body: b } if deep > 0 && !w.mentions(v, slot) => {
+            let x = w.let_late(slot, e, b, deep - 1)?
+            .Some(w.op(.Let { slot: s, e: v, body: x }))
+        },
+        _ => .None,
+    }
+}
+
+/// Goes through everything that has been compiled since `from`. Inner expressions come first there.
+fn World.tidy(mut w: World, from: u64) {
+    let end = w.ops.len()
+    for i in from..end {
+        match w.ops[i] {
+            .Let { slot, e, body } if w.ops[body] is .If { .. } | .Let { .. } && !(w.ops[e] is .Lit(_) | .Local(_)) => {
+                if w.let_late(slot, e, body, 8) is .Some(x) { w.ops[i] = w.ops[x] }
+            },
+            // Arguments that the function never looks at. One with a type still has to be checked.
+            .Call { f, at, n, .. } if w.fns[f].idle != 0 => {
+                for k in 0..std.num.min(n, 64) { if w.fns[f].idle >> k.to_u64() & 1 == 1 && !(w.ops[w.kids[at + k]] is .Lit(_) | .Local(_) | .Global(_)) { w.kids[at + k] = w.op(.Nil) } }
+            },
+            _ => {},
+        }
+    }
+}
+
+// ---- Joins ----------------------------------------------------------------------------------------------------------
+
+/// `for $$y in B where .. $$x/@k = $$y/@k ..` inside other loops. B is worked out once, and found by its keys.
+@derive(Copy)
+struct JoinSpec {
+    /// The variable, what it goes through, and the slot that says where the index is.
+    slot: u32
+    e: u32
+    cache: u32
+    /// The comparison: what depends on the variable, and what does not. `eq` is for single values.
+    mine: u32
+    other: u32
+    eq: bool
+    sc: u32
+    /// What else `where` asks for, or [[NONE]], all of `where`, and what to do then.
+    rest: u32
+    all: u32
+    body: u32
+}
+
+/// The items of B by their keys: texts, or numbers. With both, or anything else, it is of no use.
+struct JoinIndex { items: Vec<Item> = [], keys: Map<u64, Vec<u32>> = Map.new(), atoms: Vec<(u32, Item)> = [], text: bool = false, number: bool = false, good: bool = true }
+
+/// Nothing but looking things up and working them out: no function of the query, which could call itself. When it fails, it can be tried in another way.
+fn World.is_simple(w: World, e: u32) -> bool {
+    match w.ops[e] {
+        .Nil | .Lit(_) | .Local(_) | .Global(_) | .Ctx | .Root | .Step { .. } => true,
+        .Path { a, b } | .Bang { a, b } | .Union { a, b } | .Arith { a, b, .. } => w.is_simple(a) && w.is_simple(b),
+        .Filter { e: a, p } => w.is_simple(a) && (w.is_simple(p) || w.ops[p] is .General { a: x, b: y, .. } | .Value { a: x, b: y, .. } && w.is_simple(x) && w.is_simple(y)),
+        .Nth { e: a, .. } | .Sorted(a) | .Cast { e: a, .. } | .Convert { e: a, .. } | .Check { e: a, .. } => w.is_simple(a),
+        .Lookup { e: a, key } => w.is_simple(a) && (key == NONE || w.is_simple(key)),
+        .Concat { at, n } | .Fn { at, n, .. } | .Seq { at, n } => {
+            for i in at..at + n { if !w.is_simple(w.kids[i]) { return false } }
+            true
+        },
+        _ => false,
+    }
+}
+
+/// Is this the same each time, whatever the loops around it do? It must not make nodes, which would be others each time.
+fn World.is_fixed(w: World, e: u32) -> bool {
+    match w.ops[e] {
+        .Local(_) | .Global(_) | .Ctx | .Root | .Step { .. } | .Lit(_) => true,
+        .Path { a, b } => w.is_fixed(a) && w.is_fixed(b),
+        .Filter { e: a, p } => w.is_fixed(a) && w.is_fixed_test(p),
+        .Nth { e: a, .. } | .Sorted(a) | .Check { e: a, .. } | .Convert { e: a, .. } => w.is_fixed(a),
+        .To { a, b } | .Union { a, b } | .Inter { a, b } | .Except { a, b } => w.is_fixed(a) && w.is_fixed(b),
+        .Fn { f, at, n, .. } if w.builtins[f].f is .Doc | .Collection | .Subsequence | .Head | .Tail | .Reverse | .Remove | .InsertBefore | .DistinctValues | .Data | .RootFn | .IdFn | .Tokenize | .UnparsedTextLines => {
+            for i in at..at + n { if !w.is_fixed(w.kids[i]) { return false } }
+            true
+        },
+        .Seq { at, n } => {
+            for i in at..at + n { if !w.is_fixed(w.kids[i]) { return false } }
+            true
+        },
+        _ => false,
+    }
+}
+
+fn World.is_fixed_test(w: World, p: u32) -> bool { match w.ops[p] { .General { a, b, .. } | .Value { a, b, .. } => w.is_fixed(a) && w.is_fixed(b), _ => w.is_fixed(p) } }
+
+/// Looks for a comparison for equality in a condition, where one side has the variable and the other does not. The answer is that, and the rest of the condition.
+fn World.join_on(mut w: World, c: u32, slot: u32) -> Option<(u32, u32)> {
+    match w.ops[c] {
+        .General { op: .Eq, a, b, v1: false, .. } | .Value { op: .Eq, a, b, .. } => if w.mentions(a, slot) != w.mentions(b, slot) && w.is_simple(a) && w.is_simple(b) { .Some((c, NONE)) } else { .None },
+        .And { a, b } => {
+            if w.join_on(a, slot) is .Some(r) { return .Some((r.0, if r.1 == NONE { b } else { w.op(.And { a: r.1, b }) })) }
+            if w.join_on(b, slot) is .Some(r) { return .Some((r.0, if r.1 == NONE { a } else { w.op(.And { a, b: r.1 }) })) }
+            .None
+        },
+        _ => .None,
+    }
+}
+
+/// Runs `for $$y in B where ..`. An index is made when it is first needed. When anything fails on the way, or the keys are of a kind that it cannot tell, all of B is gone
+/// through with the `where` as it was written, which may see to it that there is no error.
+fn World.run_join(mut w: World, j: JoinSpec) needs { Outside } fails { Err } {
+    let at = w.fp + j.cache.to_u64()
+    if w.loc[at].n == 0 {
+        let b = w.st.len()
+        w.eval(j.e)?
+        w.expand(b)?
+        let x = JoinIndex { items: [w.st[i] for i in b..w.st.len()] }
+        w.st.truncate(b)
+        let m = w.save()
+        // A few are compared sooner than they are looked up.
+        if x.items.len() < 8 { x.good = false } else if (try w.join_keys(j, mut x)) is .Err(_) {
+            w.restore(m)
+            x.good = false
+        }
+        w.joins.push(x)
+        w.loc[at] = Val { at: (w.joins.len() - 1).to_u32(), n: 1 }
+    }
+    let k = w.loc[at].at.to_u64()
+    let mark = w.vs.len()
+    let hits: Option<Vec<u32>> = .None
+    if w.joins[k].good {
+        let m = w.save()
+        match try w.join_find(j, k) { .Ok(h) => { hits = h.clone() }, .Err(_) => w.restore(m) }
+    }
+    if hits is .Some(list) {
+        for i in list {
+            w.bind_one(j.slot, w.joins[k].items[i])
+            if j.rest == NONE || w.holds(j.rest)? { w.eval_part(j.body)? }
+            w.vs.truncate(mark)
+        }
+        return
+    }
+    for i in 0..w.joins[k].items.len() {
+        w.bind_one(j.slot, w.joins[k].items[i])
+        if w.holds(j.all)? { w.eval_part(j.body)? }
+        w.vs.truncate(mark)
+    }
+}
+
+/// Could a number be found by its value as a double? An `xs:float` is equal to numbers that are not, and so is infinity to those that are too big.
+fn World.is_findable(w: World, x: Item) -> bool { !(num_kind(x) is .Not | .Flt) && !w.to_dbl(x).is_infinite() }
+
+/// Fills in the keys.
+fn World.join_keys(mut w: World, j: JoinSpec, mut r: JoinIndex) needs { Outside } fails { Err } {
+    let b = w.st.len()
+    let mark = w.vs.len()
+    let coll = w.scs[j.sc].coll
+    for i in 0..r.items.len() {
+        w.bind_one(j.slot, r.items[i])
+        w.eval(j.mine)?
+        w.vs.truncate(mark)
+        w.atomize(b)?
+        w.expand(b)?
+        if j.eq && w.st.len() > b + 1 { r.good = false }
+        for q in b..w.st.len() {
+            let y = w.st[q]
+            if y is .Str { .. } { r.text = true } else if w.is_findable(y) { r.number = true } else { r.good = false }
+            if r.text && r.number { r.good = false }
+            if r.good {
+                let h = w.hash_key(w.typed(y), coll)
+                r.keys.push_entry(h, r.atoms.len().to_u32())
+                r.atoms.push((i.to_u32(), y))
+            }
+        }
+        w.st.truncate(b)
+        if !r.good { return }
+    }
+}
+
+/// The positions in the index that fit, in their order, or nothing when it cannot tell.
+fn World.join_find(mut w: World, j: JoinSpec, k: u64) -> Option<Vec<u32>> needs { Outside } fails { Err } {
+    let b = w.st.len()
+    w.eval(j.other)?
+    w.atomize(b)?
+    w.expand(b)?
+    let n = w.st.len() - b
+    let coll = w.scs[j.sc].coll
+    let out: Vec<u32> = []
+    let good = !(j.eq && n > 1)
+    for q in b..w.st.len() {
+        let y = w.st[q]
+        // Texts with texts and numbers with numbers. Anything else has rules of its own.
+        if !(if y is .Str { .. } { !w.joins[k].number } else { w.is_findable(y) && !w.joins[k].text }) { good = false }
+        if !good { break }
+        let z = w.typed(y)
+        if w.joins[k].keys.get_view(w.hash_key(z, coll)) is .Some(l) { for i in l { let a = w.joins[k].atoms[i]; if w.equal_atoms(w.typed(a.1), z, coll) { out.push(a.0) } } }
+    }
+    w.st.truncate(b)
+    if !good { return .None }
+    out.sort()
+    let last = NONE
+    let list: Vec<u32> = []
+    for i in out {
+        if i != last { list.push(i) }
+        last = i
+    }
+    .Some(list)
+}

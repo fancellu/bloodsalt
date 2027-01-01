@@ -17,6 +17,16 @@ fn js_err(j: Json, msg: str) -> Err { err("FOJS0001", "invalid JSON: $msg at cha
 fn Json.ws(mut j: Json) { while j.i < j.b.len() && is_ws(j.b[j.i]) { j.i += 1 } }
 fn Json.peek(j: Json) -> u8 { if j.i < j.b.len() { j.b[j.i] } else { 0 } }
 
+/// The value of an option that is a string, or a node with one.
+fn World.text_option(mut w: World, v: Val, name: str) -> str fails { Err } {
+    if v.n != 1 { fail err("XPTY0004", "the option $name must be one string") }
+    match w.val_at(v, 0) {
+        .Str { at, n, .. } => own(w.view(at, n)),
+        .Node(k) => w.node_str(k),
+        _ => { fail err("XPTY0004", "the option $name must be a string") },
+    }
+}
+
 /// Reads the options of `parse-json` and `json-to-xml`.
 fn World.json_opts(mut w: World, a: Args, to_xml: bool) -> JsonOpts fails { Err } {
     let o = JsonOpts {}
@@ -28,8 +38,7 @@ fn World.json_opts(mut w: World, a: Args, to_xml: bool) -> JsonOpts fails { Err 
         if w.bool_option(v, "validate")? { fail err("FOJS0004", "this processor cannot validate") }
     }
     if w.option(m, "duplicates") is .Some(v) {
-        if v.n != 1 || !(w.val_at(v, 0) is .Str { .. }) { fail err("XPTY0004", "the option duplicates must be a string") }
-        o.dups = w.atom_str(w.val_at(v, 0))
+        o.dups = w.text_option(v, "duplicates")?
         let ok = o.dups == "reject" || o.dups == "use-first" || !to_xml && o.dups == "use-last" || to_xml && o.dups == "retain"
         if !ok { fail err("FOJS0005", "unknown value ${o.dups} for the option duplicates") }
     }
@@ -95,6 +104,16 @@ fn World.json_string(mut w: World, mut j: Json) -> (str, bool) needs { Outside }
                 special = true
                 j.i = next
                 continue
+            }
+            if c >= 0xED {
+                // What XML cannot have is written as JSON would.
+                let (u, next) = step_char(j.b, j.i)
+                if !is_xml_char(u) {
+                    out.push_str(json_u(u))
+                    special = true
+                    j.i = next
+                    continue
+                }
             }
             out.push_byte(c)
             j.i += 1
@@ -488,7 +507,7 @@ fn World.xml_to_json_at(mut w: World, n: u32, j: JNames, mut out: std.bytes.Byte
     let i = n + 1
     while i < x.end && w.nodes[i].kind is .Attr {
         let a = w.nodes[i].name
-        let ok = (a == j.key || a == j.esc_key) && in_map || a == j.esc && x.name == j.string || w.names[a].ns != 0 && w.uri(a) != NS_FN
+        let ok = (a == j.key || a == j.esc_key) && in_map || a == j.esc && (x.name == j.string || depth == 0) || w.names[a].ns != 0 && w.uri(a) != NS_FN
         if !ok && !((a == j.key || a == j.esc_key) && depth == 0) { fail xj_err("the attribute ${w.local(a)} on ${w.local(x.name)}") }
         i += 1
     }

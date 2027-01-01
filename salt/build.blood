@@ -82,7 +82,8 @@ fn World.settle(mut w: World) {
     let el = w.bs[k].open[depth - 1].node
     let m = w.bs[k].nodes[el].nsm
     let up: u32 = if depth > 1 { w.bs[k].pass[depth - 2] } else { 0 }
-    if up != 0 {
+    let alone = std.mem.replace(mut w.bs[k].alone, false)
+    if up != 0 && !alone {
         // A child has its parent's namespaces unless it says otherwise.
         let own = w.bs[k].nodes[el]
         let had_default = w.ns_get(up, 0) is .Some(_)

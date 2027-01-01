@@ -59,10 +59,7 @@ fn World.fn_maps(mut w: World, g: Builtin, a: Args) fails { Err } {
         .MapMerge => {
             let how: str = "use-first"
             if a.n > 1 && w.option(w.arg_map(a, 1), "duplicates") is .Some(v) {
-                if v.n != 1 { fail err("XPTY0004", "the option duplicates must be one string") }
-                let x = w.val_at(v, 0)
-                if !(x is .Str { .. }) { fail err("XPTY0004", "the option duplicates must be a string") }
-                how = w.atom_str(x)
+                how = w.text_option(v, "duplicates")?
             }
             if how != "use-first" && how != "use-last" && how != "use-any" && how != "combine" && how != "reject" {
                 fail err("FOJS0005", "unknown value $how for the option duplicates")

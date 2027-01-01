@@ -10,6 +10,8 @@ pub struct Outcome {
     pub error: Option<salt.Err> = .None
     /// The result as text, when the test asks for serialization.
     pub text: Option<str> = .None
+    /// It came from a query, which can say how it is written.
+    pub query: bool = false
 }
 
 /// Are two nodes the same, with all in them? `skip` leaves out text that is only whitespace.
