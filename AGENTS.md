@@ -110,6 +110,8 @@ every file, and [docs/XQUERY.md](docs/XQUERY.md#how-it-works) says how XQueries 
 * **Measure on a quiet machine, and look at what is running first.** `java` in the path of Windows can be a small launcher.
   A timeout ends that, and the JVM behind it runs on: two of them made our build times look 60% longer. For times and memory
   start `bin/java.exe` of the JDK, without the options that `differential.py` has, which slow Saxon down.
+* **A time for a test can be a time for the web.** Two tests that wait for pages which are not there were 22 of the 26 s of Saxon in the XPath suite. Look at the slowest single tests before you believe a sum:
+  `tools/suites.py` lists them.
 * **A check that always passes looks like one that works.** After changing the driver, break the check on purpose once and
   count the tests that fail.
 * **Read the dependencies of a test.** Pairs of tests want opposite results, one for XML Schema 1.0 and one for 1.1, or one

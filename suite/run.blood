@@ -41,7 +41,7 @@ struct Plan {
 }
 
 /// The tests of a set to run, or how they went: a name, and why it failed or nothing.
-struct Batch { name: str, tests: Vec<(str, str)> = [] }
+struct Batch { name: str, tests: Vec<(str, str)> = [], times: Vec<(str, u64)> = [] }
 
 fn Batch.bad(b: Batch) -> u64 {
     let n: u64 = 0
@@ -102,12 +102,21 @@ fn run_suite(p: Plan) -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Clock, 
     let r = tally(done, floor)
     std.sys.Fs.make_dir_all("suite/out")?
     std.sys.write_text("suite/out/$kind-fails.tsv", r.fails)?
+    let engine: u64 = 0
+    let times: str = ""
+    for b in done {
+        for t in b.times {
+            engine += t.1
+            times.push("${b.name}\t${t.0}\t${t.1}\n")
+        }
+    }
+    std.sys.write_text("suite/out/$kind-times.tsv", times)?
     if p.fails || !p.only.is_empty() {
         for b in done { for t in b.tests { if !t.1.is_empty() { std.sys.Stdio.write_out("${b.name} ${t.0}: ${shortened(t.1, 400)}\n")? } } }
     }
     if p.only.is_empty() { std.sys.Stdio.write_out("most failures: ${worst(done)}\n")? }
     let share = 100.0 * r.passed.to_f64() / std.num.max(r.total, 1).to_f64()
-    std.sys.Stdio.write_out("$kind: ${r.passed} of ${r.total} pass (${fixed(share, 2)}%) in ${fixed(seconds, 1)} s\n")?
+    std.sys.Stdio.write_out("$kind: ${r.passed} of ${r.total} pass (${fixed(share, 2)}%) in ${fixed(seconds, 1)} s, where the engines worked ${fixed(engine.to_f64() / 1e9, 1)} s in all\n")?
     if r.lost.len() > 0 {
         let some: Vec<str> = [x.replace("\t", "/") for x in r.lost[..std.num.min(r.lost.len(), 20)]]
         std.sys.Stdio.write_out("LOST ${r.lost.len()} that passed before: ${std.text.join(some, ", ")}\n")?
@@ -175,8 +184,8 @@ fn worst(done: Vec<Batch>) -> str {
     std.text.join([ "${b.name} ${b.bad()}/${b.tests.len()}" for b in list[..std.num.min(list.len(), 25)]], ", ")
 }
 
-/// What the process that runs a set has said so far. It prints `> name` before each test, then `+`, or `- why`.
-struct Heard { line: std.bytes.Bytes = std.bytes.Bytes.new(), now: str = "", tests: Vec<(str, str)> = [] }
+/// What the process that runs a set has said so far. It prints `> name` before each test, then `= nanoseconds`, and `+`, or `- why`.
+struct Heard { line: std.bytes.Bytes = std.bytes.Bytes.new(), now: str = "", tests: Vec<(str, str)> = [], times: Vec<(str, u64)> = [] }
 
 fn Heard.take(mut h: Heard, b: [u8]) {
     for c in b {
@@ -185,7 +194,7 @@ fn Heard.take(mut h: Heard, b: [u8]) {
             continue
         }
         let s = std.sys.decode_utf8_lossy(std.bytes.Bytes.into_vec(std.mem.replace(mut h.line, std.bytes.Bytes.new())))
-        if s.starts_with("> ") { h.now = salt.own(s[2..]) } else if !h.now.is_empty() && (s.starts_with("+") || s.starts_with("- ")) {
+        if s.starts_with("> ") { h.now = salt.own(s[2..]) } else if s.starts_with("= ") { h.times.push((h.now.clone(), std.num.parse_u64(s[2..]) ?? 0)) } else if !h.now.is_empty() && (s.starts_with("+") || s.starts_with("- ")) {
             h.tests.push((std.mem.replace(mut h.now, ""), if s.starts_with("+") { "" } else { salt.own(s[2..]) }))
         }
     }
@@ -202,6 +211,7 @@ fn run_set(kind: str, root: str, b: Batch, limit: u64) -> Batch needs { std.sys.
         let h = Heard {}
         let end: Result<End, std.sys.IoError> = try { one_process(kind, root, b.name, left, limit, mut h)? }
         for t in h.tests { out.tests.push(t.clone()) }
+        for t in h.times { out.times.push(t.clone()) }
         let why: str = match end { .Ok(.Hung) => "HANG", .Ok(.Exit(s)) => s.clone(), .Err(e) => "$e" }
         let seen: Set<str> = Set.new()
         for t in out.tests { let _ = seen.insert(t.0.clone()) }
@@ -258,12 +268,13 @@ fn fixed(d: f64, digits: u64) -> str {
 
 test "what a process says" {
     let h = Heard {}
-    let first: [u8] = "> a\r\n+\r\n> b\n- not "
+    let first: [u8] = "> a\r\n= 1200\r\n+\r\n> b\n- not "
     h.take(first)
     assert h.now == "b"
     let rest: [u8] = "right\nnoise\n> c\n"
     h.take(rest)
     assert h.tests == [("a", ""), ("b", "not right")]
+    assert h.times == [("a", 1200)]
     // It ended here, in the middle of a test.
     assert h.now == "c"
 }

@@ -74,7 +74,7 @@ status is 1. `--save` adds what is new, and refuses when something is lost, unle
 
 Each test set is a process of its own, as many at once as there are processors. The driver starts itself as
 `suite set KIND FOLDER SET`, with the names of the tests on standard input, and the process answers with `> name` before
-each test and `+` or `- reason` after it. When it crashes, or says nothing for 20 seconds, that test has failed, and another
+each test and, after it, `= nanoseconds` that the engine took and `+` or `- reason`. When it crashes, or says nothing for 20 seconds, that test has failed, and another
 process goes on with the rest.
 
 | File | What |

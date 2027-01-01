@@ -15,6 +15,7 @@ of them can be started from anywhere.
 | `blood run examples.java.main` | compares the examples in Java, with Saxon, to those in Blood | 5 s |
 | `python tools/ranges.py` | looks for functions and instructions that forget compressed ranges | 4 s |
 | `python tools/benchmark.py` | times Bloodsalt and Saxon on the stylesheets in `benchmark/` | 150 s |
+| `python tools/suites.py` | times both on all the tests of the W3C suites | 5 min. |
 | `python tools/show.py NAME` | shows a test of the XSLT suite with its stylesheets | 1 s |
 | `python tools/draw_docs.py` | draws the pictures of the README from `docs/*.html`, with Chrome and Pillow | 3 s |
 | `python tools/make_golden.py` | takes Saxon's results for the W3C suites from its reports | |
@@ -118,6 +119,20 @@ differs or only one of the two fails. Failures with different codes are only lis
 this gives wrong answers without an error. The script runs about 160 expressions, 40 instructions and 40 XQueries twice, once with the
 range as it is and once written out. Add new functions and instructions to its lists.
 
+## Speed: `suites.py`
+
+`python tools/suites.py`, or with `qt3`, `xquery` or `xslt` for one of them, lets both programs do the W3C suites, one test after another on one processor. Saxon runs in its own driver, four times
+in one JVM. To compare the engines and nothing else:
+
+* **The same tests**, all that Saxon passes, and the script says how many each of them ran.
+* **A watch around the engine**, which starts before a test is compiled and stops when there is a result. Reading the catalog, the environment of a test, and the checks are outside. The watch is put into a
+  copy of the source of Saxon's driver in `build/suites`. The column `whole` has the time with everything, which says more about the drivers: ours starts a process for each test set and reads the catalog again.
+* **No output.** Saxon's driver says what it loads and every `xsl:message`, also with `-quiet`, and all that goes nowhere.
+* **No web.** Saxon waited 22 of 26 seconds of the XPath suite for two pages that are not there, which our driver does not even ask for. So the JVM first says which tests go to the web, and these are left out for both.
+* **Where it is not quite even, it is better for Saxon:** its driver compiles the stylesheets of 1,536 tests before the test begins, and ours counts that.
+
+Times of single tests are in `suite/out/KIND-times.tsv` and `build/suites/KIND-saxon-N.tsv`, in nanoseconds: that is the place to look for what is slow.
+
 ## Speed: `benchmark.py`
 
 Fourteen stylesheets and four XQueries, each for one thing, on a document that the script makes. It times the whole job for both programs as
@@ -140,5 +155,5 @@ What they write is checked in, so they are only for a new version of Unicode, th
 | Folder | What | For |
 | --- | --- | --- |
 | `xslt30-test`, `qt3tests` | the W3C suites | `dev.sh`, `show.py`, `differential.py` |
-| `saxon-he` | `work/bin` with the jar, `work/src` with the sources, `work/results*` with the reports | `differential.py`, `benchmark.py`, `make_*.py` |
+| `saxon-he` | `work/bin` with the jar, `work/src` with the sources, `work/results*` with the reports | `differential.py`, `benchmark.py`, `suites.py`, `make_*.py` |
 | `saxonc-resources` | the samples of SaxonC | `differential.py` |

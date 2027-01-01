@@ -85,7 +85,7 @@ fn xslt_places(cat: salt.World, t: u32, env: u32, dir: str) -> Places {
 }
 
 /// Compiles and runs what a test describes.
-fn perform(cat: salt.World, t: u32, env: u32, dir: str, set_uri: salt.SourceUri, mut w: salt.World) -> Outcome needs { salt.Outside } fails { salt.Err } {
+fn perform(cat: salt.World, t: u32, env: u32, dir: str, set_uri: salt.SourceUri, mut w: salt.World, mut watch: Watch) -> Outcome needs { salt.Outside, std.sys.Clock } fails { salt.Err } {
     // The stylesheet, and packages that it can use.
     let main = salt.SourceUri.NONE
     let sheets = elems(cat, t, "stylesheet")
@@ -139,7 +139,9 @@ fn perform(cat: salt.World, t: u32, env: u32, dir: str, set_uri: salt.SourceUri,
             }
         }
     }
+    watch.start()
     w.compile_sheet(main)?
+    watch.stop()
     for p in ps {
         if (attr(cat, p, "static") ?? "no") == "yes" { continue }
         r.params.push(given(cat, p, set_uri, mut w, salt.Focus {})?)
@@ -192,6 +194,7 @@ fn perform(cat: salt.World, t: u32, env: u32, dir: str, set_uri: salt.SourceUri,
     let text = out != salt.NONE && (attr(cat, out, "serialize") ?? "no") == "yes"
     if out != salt.NONE && (attr(cat, out, "tree") ?? "yes") == "no" { r.raw = true }
     if out != salt.NONE && attr(cat, out, "file") is .Some(f) { r.base_out = salt.DestinationUri.of(set_uri.join(f)?.text()) }
+    watch.start()
     let v = w.run_sheet(r)?
     if !r.raw && !text && !(v.n == 1 && w.val_at(v, 0) is .Node(n) && w.nodes[n].kind is .Doc) {
         // The catalog wants a tree, whatever the output method is.
@@ -351,13 +354,14 @@ pub fn run_xslt(root: str, set: str, wanted: Set<str>) needs { std.sys.Fs, std.s
                 env = salt.NONE
                 for x in elems(cat, r, "environment") { if (attr(cat, x, "name") ?? "") == q { env = x } }
             }
-            let why = run_sheet_case(cat, t, env, dir, files.source(file))
-            std.sys.Stdio.write_out(if why.is_empty() { "+\n" } else { "- ${why.replace("\n", " ")}\n" })?
+            let watch = Watch {}
+            let why = run_sheet_case(cat, t, env, dir, files.source(file), mut watch)
+            report(watch, why)?
         }
     }
 }
 
-fn run_sheet_case(cat: salt.World, t: u32, env: u32, dir: str, set_uri: salt.SourceUri) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+fn run_sheet_case(cat: salt.World, t: u32, env: u32, dir: str, set_uri: salt.SourceUri, mut watch: Watch) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
     let q = elem(cat, t, "test")
     let places = xslt_places(cat, q, env, dir)
     provide { Disk(move places) } {
@@ -369,7 +373,8 @@ fn run_sheet_case(cat: salt.World, t: u32, env: u32, dir: str, set_uri: salt.Sou
         for d in elems(cat, elem(cat, t, "dependencies"), "enable_assertions") { if (attr(cat, d, "satisfied") ?? "true") == "false" { w.assertions = false } }
         set_clock(mut w)
         let m = w.save()
-        let r = try perform(cat, q, env, dir, set_uri, mut w)
+        let r = try perform(cat, q, env, dir, set_uri, mut w, mut watch)
+        watch.stop()
         let o = Outcome {}
         match r {
             .Ok(x) => { o = Outcome { val: x.val, text: x.text.clone() } },

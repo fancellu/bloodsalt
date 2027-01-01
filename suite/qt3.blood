@@ -382,8 +382,25 @@ fn w_parent(w: salt.World, n: u32) -> u32 { w.nodes[n].parent }
 /// Where a test is: its catalog and the folder and file of that, and whether it is to be read as an XQuery.
 struct Source { dir: str, file: str, xquery: bool }
 
+/// Times the engine alone: what compiles and runs a test, without reading the catalog, its environment, and the checks.
+@derive(Copy)
+struct Watch { spent: u64 = 0, since: Option<u64> = .None }
+
+fn Watch.start(mut s: Watch) needs { std.sys.Clock } { s.since = .Some(std.sys.Clock.now()) }
+
+/// Also when something failed in between. A watch that stands still goes on standing still.
+fn Watch.stop(mut s: Watch) needs { std.sys.Clock } {
+    if s.since is .Some(from) { s.spent += std.sys.Clock.now() - from }
+    s.since = .None
+}
+
+/// What a process says after a test: how long the engine took, and how it went.
+fn report(s: Watch, why: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out("= ${s.spent}\n${if why.is_empty() { "+" } else { "- ${why.replace("\n", " ")}" }}\n")?
+}
+
 /// Runs one test case. Its environment can be in another file: `env` is a node of `top`, and its files are in `env_dir`.
-fn run_case(cat: salt.World, t: u32, at: Source, top: salt.World, env: u32, env_dir: str) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+fn run_case(cat: salt.World, t: u32, at: Source, top: salt.World, env: u32, env_dir: str, mut watch: Watch) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
     let places = places_of(top, env, env_dir)
     let modules: Vec<(str, salt.SourceUri)> = []
     for m in elems(cat, t, "module") {
@@ -410,16 +427,19 @@ fn run_case(cat: salt.World, t: u32, at: Source, top: salt.World, env: u32, env_
             }
             if at.xquery {
                 w.modules = modules.clone()
+                watch.start()
                 let on = if w.cx.has { w.keep_one(w.cx.it) } else { salt.Val {} }
                 w.compile_xquery(c, text)?
                 w.run_xquery(on, [])?
             } else {
+                watch.start()
                 let e = w.compile(mut c, text)?
                 let k = w.st.len()
                 w.run_expr(e, c.frames[0].slots)?
                 w.keep(k)
             }
         }
+        watch.stop()
         match run {
             .Ok(v) => {
                 o.val = v
@@ -463,6 +483,7 @@ pub fn run_qt3(root: str, set: str, wanted: Set<str>, xquery: bool) needs { std.
             let env = e
             let at = Source { dir: dir.clone(), file: file.clone(), xquery }
             let why: str = ""
+            let watch = Watch {}
             if !ref_name.is_empty() {
                 env = salt.NONE
                 for x in elems(cat, r, "environment") { if (attr(cat, x, "name") ?? "") == ref_name { env = x } }
@@ -471,14 +492,14 @@ pub fn run_qt3(root: str, set: str, wanted: Set<str>, xquery: bool) needs { std.
                     let g = salt.NONE
                     for x in elems(top, croot, "environment") { if (attr(top, x, "name") ?? "") == ref_name { g = x } }
                     if g != salt.NONE {
-                        why = run_case(cat, t, at, top, g, root)
-                        std.sys.Stdio.write_out(if why.is_empty() { "+\n" } else { "- ${why.replace("\n", " ")}\n" })?
+                        why = run_case(cat, t, at, top, g, root, mut watch)
+                        report(watch, why)?
                         continue
                     }
                 }
             }
-            why = run_case(cat, t, at, cat, env, dir)
-            std.sys.Stdio.write_out(if why.is_empty() { "+\n" } else { "- ${why.replace("\n", " ")}\n" })?
+            why = run_case(cat, t, at, cat, env, dir, mut watch)
+            report(watch, why)?
         }
     }
 }

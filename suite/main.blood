@@ -1,6 +1,6 @@
 /// Runs the W3C suites. `suite qt3`, `suite xquery` and `suite xslt` are what people use ([[RUN_USAGE]]). They start `suite set` for each
 /// test set, which gets the names of the tests on standard input. For each test it prints `> name` before it starts, then
-/// `+`, or `- why`.
+/// `= nanoseconds` that the engine took, and `+`, or `- why`.
 namespace suite
 
 pub fn main() -> u8 needs { std.sys.Threads } {
