@@ -41,37 +41,37 @@ fn refuses(src: str) -> bool {
     }
 }
 
-test "elements, attributes, text, comments and instructions" {
+test "xml: elements, attributes, text, comments and instructions" {
     assert parsed("<a x='1' y=\"2\">t<b/>u<!-- c --><?p  q r?></a>")? == "<a x='1' y='2'>t<b></>u<!-- c --><?p q r?></>"
 }
 
-test "references and CDATA join the text around them" {
+test "xml: references and CDATA join the text around them" {
     assert parsed("<a>1&lt;2&#65;&#x42;<![CDATA[<&]]>z</a>")? == "<a>1<2AB<&z</>"
 }
 
-test "namespaces reach down and can be changed" {
+test "xml: namespaces reach down and can be changed" {
     assert parsed("<a xmlns='u' xmlns:p='v' p:x='1' y='2'><p:b/><c xmlns=''/></a>")? == "<Q{u}a Q{v}x='1' y='2'><Q{v}b></><c></></>"
 }
 
-test "white space in attributes is normalized" {
+test "xml: white space in attributes is normalized" {
     assert parsed("<a x='1\n2&#10;3\t4'/>")? == "<a x='1 2\n3 4'></>"
 }
 
-test "internal entities, also with markup in them" {
+test "xml: internal entities, also with markup in them" {
     let dtd = "<!DOCTYPE a [<!ENTITY e 'x<b>y</b>'><!ENTITY f '&e;&e;'><!ENTITY g '&#38;#60;'>]>"
     assert parsed("$dtd<a>&f;&g;</a>")? == "<a>x<b>y</>x<b>y</><</>"
 }
 
-test "attribute defaults, types and element-only content" {
+test "xml: attribute defaults, types and element-only content" {
     let dtd = "<!DOCTYPE a [<!ELEMENT a (b*)><!ATTLIST a t NMTOKENS ' p  q ' u CDATA #IMPLIED v (x|y) 'x'>]>"
     assert parsed("$dtd<a> <b> </b> </a>")? == "<a t='p q' v='x'><b> </></>"
 }
 
-test "parameter entities" {
+test "xml: parameter entities" {
     assert parsed("<!DOCTYPE a [<!ENTITY % d \"<!ENTITY e 'yes'>\"> %d;]><a>&e;</a>")? == "<a>yes</>"
 }
 
-test "what is not well-formed is refused" {
+test "xml: what is not well-formed is refused" {
     assert refuses("")
     assert refuses("<a>")
     assert refuses("<a></b>")
@@ -89,7 +89,7 @@ test "what is not well-formed is refused" {
     assert refuses("<a>&#0;</a>")
 }
 
-test "sibling links and ends describe the tree" {
+test "xml: sibling links and ends describe the tree" {
     provide { Outside.Nothing } {
         let w = World.new()
         let d = w.parse_xml("<a q='1'><b><c/></b>t<d/></a>", XmlOpts {})?

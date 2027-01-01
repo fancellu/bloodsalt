@@ -9,7 +9,7 @@ fn hits(p: str, flags: str, s: str) -> str fails { Err } {
 
 fn bad_regex(p: str) -> bool { (try compile_regex(p, "", false)).is_err() }
 
-test "matching" {
+test "regex: matching" {
     assert hits("a+", "", "baaca")? == "aa|a"
     assert hits("a+?", "", "aa")? == "a|a"
     assert hits("(ab|a)(c|bcd)", "", "abcd")? == "abc"
@@ -27,13 +27,13 @@ test "matching" {
     assert hits("\\p{IsGreek}+", "", "abγδ")? == "γδ"
 }
 
-test "a pattern that explodes still ends" {
+test "regex: a pattern that explodes still ends" {
     let s: str = ""
     for _ in 0..2000 { s.push("a") }
     assert hits("(a+)+b", "", s)? == ""
 }
 
-test "what is not a regular expression" {
+test "regex: what is not a regular expression" {
     assert bad_regex("(")
     assert bad_regex("a)")
     assert bad_regex("[")
@@ -48,7 +48,7 @@ test "what is not a regular expression" {
     assert bad_regex("(?=a)")
 }
 
-test "a loop that counts turns that take nothing" {
+test "regex: a loop that counts turns that take nothing" {
     assert hits("(?:){0,4000000000}b", "", "b")? == "b"
     assert hits("(a?){0,1000000000}b", "", "aab")? == "aab"
     assert hits("(a?){1500}b", "", "aab")? == "aab"
@@ -56,7 +56,7 @@ test "a loop that counts turns that take nothing" {
     assert hits("^a{1001}$", "", "a")? == ""
 }
 
-test "a search that cannot remember gives up" {
+test "regex: a search that cannot remember gives up" {
     for p in ["(a+)+b|x{1001}", "(a+)+b|(x)\\1"] {
         let r = compile_regex(p, "", false)?
         let m = Matcher {}
@@ -64,7 +64,7 @@ test "a search that cannot remember gives up" {
     }
 }
 
-test "long chains in a pattern" {
+test "regex: long chains in a pattern" {
     let s: str = "x"
     for _ in 0..50_000 { s.push("|b") }
     assert hits(s, "", "axb")? == "x|b"

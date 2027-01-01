@@ -43,7 +43,7 @@ fn variable(vars: Vec<str>, name: str) -> Option<str> {
     .None
 }
 
-test "variables" {
+test "cli: variables" {
     let vars: Vec<str> = ["=C:=C:\\x", "", "A=1=2", "B="]
     assert variable(vars, "A") == .Some("1=2")
     assert variable(vars, "B") == .Some("")

@@ -29,6 +29,19 @@ blood test -k xquery                 # run only those
 blood test -k xquery --slowest 50    # run them, and see each with its time
 ```
 
+In `salt` and `cli`, each name begins with what the test is about:
+
+| | |
+| --- | --- |
+| `xslt:`, `xquery:`, `xpath:` | the three languages. What XSLT and XQuery share with XPath is under `xpath:` |
+| `xml:` | reading XML: the parser, DTDs, XInclude |
+| `output:` | writing results |
+| `regex:`, `numbers:`, `characters:` | what is under all of them |
+| `library:` | what programs use: `Stylesheet`, `Query`, `XPath`, parameters, errors |
+| `cli:` | the command line |
+
+Elsewhere the package says it: `examples.`, `files.`, `suite.`, `torture.`. That works with `-k` too.
+
 `cached` in the summary means that nothing has changed that these tests depend on, so the last result still holds. With `BLOOD_NO_VERDICT_CACHE=1` in the environment all of them run again.
 
 **They are those of the workspace that you are in.** The [cellar](CELLAR.md#a-workspace-of-its-own) has one of its own, so its tests are not in that list: `cd examples/cellar` and ask there, or run `sh tools/dev.sh`, which

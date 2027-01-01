@@ -34,6 +34,7 @@ pragmas, which are skipped. `declare function ... external` can be written, but 
 | an error in `try`, after something else has been worked out | `XTDE3530`, a code of XSLT | `catch` gets it |
 | `let $x := (1, error()) return $x[1]` | 1 | the error: see [below](#what-nobody-needs) |
 | trees that have nothing to do with each other, as in `$b \| $a` | some order | another order. The specification allows any |
+| groups, when no `order by` comes after `group by` | in any order | in the order in which they first appear. The specification allows any, so an `order by` before `group by` promises nothing |
 | `method=adaptive` with `omit-xml-declaration=yes` | an XML declaration before each node all the same | none |
 
 ## Speed

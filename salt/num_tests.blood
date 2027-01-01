@@ -2,7 +2,7 @@ namespace salt
 
 fn dec(s: str) -> BigDec { BigDec.parse(s) ?? BigDec.of(0, 0) }
 
-test "decimals add, multiply and divide" {
+test "numbers: decimals add, multiply and divide" {
     assert dec("1.10").add(dec("2.205")).to_str() == "3.305"
     assert dec("-1.5").mul(dec("0.5")).to_str() == "-0.75"
     assert BigDec.trimmed(dec("1").div(dec("3"))).to_str() == "0.333333333333333333"
@@ -11,7 +11,7 @@ test "decimals add, multiply and divide" {
     assert BigDec.trimmed(dec("0.00001").div(dec("100000"))).to_str() == "0.0000000001"
 }
 
-test "rounding" {
+test "numbers: rounding" {
     assert dec("2.5").round(0, .HalfUp).to_str() == "3"
     assert dec("-2.5").round(0, .HalfUp).to_str() == "-2"
     assert dec("2.5").round(0, .HalfEven).to_str() == "2"
@@ -20,7 +20,7 @@ test "rounding" {
     assert dec("-1.1").round(0, .Floor).to_str() == "-2"
 }
 
-test "doubles print as XPath wants" {
+test "numbers: doubles print as XPath wants" {
     assert fmt_dbl(1.0) == "1"
     assert fmt_dbl(1.5) == "1.5"
     assert fmt_dbl(0.000001) == "0.000001"
@@ -33,13 +33,13 @@ test "doubles print as XPath wants" {
     assert fmt_flt(0.1) == "0.1"
 }
 
-test "doubles convert to decimals exactly" {
+test "numbers: doubles convert to decimals exactly" {
     assert BigDec.from_f64(0.1).to_str() == "0.1000000000000000055511151231257827021181583404541015625"
     assert BigDec.from_f64(-2.5).to_str() == "-2.5"
     assert BigDec.from_f64(1.0e20).to_str() == "100000000000000000000"
 }
 
-test "arithmetic on items grows past 64 bits and back" {
+test "numbers: arithmetic on items grows past 64 bits and back" {
     let w = World.new()
     let max = int(std.i64.MAX)
     let big = w.arith_num(.Add, max, int(1))?

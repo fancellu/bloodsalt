@@ -52,7 +52,7 @@ fn aliases_help(list: Vec<Alias>) -> str {
     out
 }
 
-test "short names for options" {
+test "cli: short names for options" {
     let list = aliases("a='!x=1 2' '-t'  # two options\n\nb='-net:on'\n")
     assert list.len() == 2 && list[0].options == ["!x=1 2", "-t"] && list[0].about == "two options" && list[1].about == ""
     assert written_out(["-q:a.xq", "!x=3", "-a", "-b:c"], list) == ["!x=1 2", "-t", "-q:a.xq", "!x=3", "-b:c"]

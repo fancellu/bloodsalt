@@ -148,7 +148,7 @@ fn read_options(args: Vec<str>) -> Options fails { salt.Err } {
     o
 }
 
-test "one thing at a time" {
+test "cli: one thing at a time" {
     assert (try read_options(["-qs:1", "-q:a.xq"])).is_err()
 }
 
@@ -159,7 +159,7 @@ fn equals_at(a: str) -> Option<u64> {
     (try a.find_from("=", from)).ok()
 }
 
-test "parameters" {
+test "cli: parameters" {
     assert equals_at("a=b=c") == .Some(1)
     assert equals_at("?Q{http://x/?a=1}b=c") == .Some(18)
     assert equals_at("Q{http://x/?a=1}b=c") == .Some(17)
@@ -196,7 +196,7 @@ fn uri_of(path: str) -> str needs { std.sys.FsSys } {
     if rest.starts_with("//") { u.text() } else { salt.resolve_uri(u.text(), rest) }
 }
 
-test "dots in paths" {
+test "cli: dots in paths" {
     provide { std.sys.FsSys } {
         assert uri_of("C:/a/./b/../c.xml") == "file:///C:/a/c.xml"
         assert uri_of("//host/share/c.xml") == "file:////host/share/c.xml"
@@ -230,7 +230,7 @@ fn lost_names(text: str) -> bool {
     false
 }
 
-test "variables that the shell took away" {
+test "cli: variables that the shell took away" {
     assert lost_names("for  in 1 to 3 return  * ")
     assert lost_names("let  := 1 return  + 1")
     assert !lost_names("for $$i in 1 to 3 return $$i")
@@ -289,7 +289,7 @@ fn print(bytes: [u8]) needs { std.sys.Stdio } fails { salt.Err } {
     std.sys.Stdio.write_out(bytes) catch { std.sys.IoError { .. } => { fail salt.err("SENR0001", "cannot write to standard output") } }
 }
 
-test "one version everywhere, and only what is meant for programs is public" {
+test "cli: one version everywhere, and only what is meant for programs is public" {
     provide { std.sys.Host } {
         // Tests can be started in a folder of the repository too.
         let up: str = for d in ["", "../", "../../"] { if std.sys.Fs.exists("${d}salt/package.blood")? { break d } } else { "" }

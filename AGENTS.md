@@ -121,6 +121,8 @@ every file, and [docs/XQUERY.md](docs/XQUERY.md#how-it-works) says how queries w
   That move alone put right how `!method=json` works.
 * **`pub` is for programs**, and belongs into `docs/SALT.md`. Everything else in `salt/` has nothing in front of it. It cannot be `priv`: a `priv` method is only for its own file, and `suite/` looks inside.
   A test in `cli/main.blood` sees to it that no method of `World` is `pub`.
+* **A test says what it is about.** In `salt` and `cli` its name begins with `xslt:`, `xpath:`, `xquery:`, `xml:`, `output:`, `regex:`, `numbers:`, `characters:`, `library:` or `cli:`, so that people see at a glance that
+  their language is tested. [docs/SUITE.md](docs/SUITE.md#unit-tests) has the list.
 * **An example needs tests with numbers worked out elsewhere.** `docs/EXAMPLES.md` shows whatever comes out, also when it is wrong.
 * **Try big things that others wrote, through the library and not only the command line.** DocBook did not load with the default stack, because operators in all patterns were counted
   together. All tests passed, as the programs run on 1 GB.

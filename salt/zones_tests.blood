@@ -4,7 +4,7 @@ fn zone_at_noon(name: str, y: i64, m: i64, d: i64) -> str {
     match zone_at(name, days_of(y, m, d) * DAY + 43_200) { .Some(z) => "${z.abbr} ${z.min}", .None => "none" }
 }
 
-test "zones" {
+test "xpath: zones" {
     assert zone_at_noon("America/New_York", 2015, 2, 15) == "EST -300"
     assert zone_at_noon("America/New_York", 2015, 8, 15) == "EDT -240"
     assert zone_at_noon("Europe/Paris", 2050, 8, 1) == "CEST 120"

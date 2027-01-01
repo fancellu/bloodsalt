@@ -1,6 +1,6 @@
 namespace salt
 
-test "names" {
+test "characters: names" {
     assert is_ncname("a-b.c")
     assert is_ncname("é1")
     assert !is_ncname("1a")
@@ -10,7 +10,7 @@ test "names" {
     assert !is_qname(":b")
 }
 
-test "relative URIs resolve as RFC 3986 says" {
+test "library: relative URIs resolve as RFC 3986 says" {
     let base = "http://a/b/c/d;p?q"
     assert resolve_uri(base, "g") == "http://a/b/c/g"
     assert resolve_uri(base, "./g/") == "http://a/b/c/g/"
@@ -25,13 +25,13 @@ test "relative URIs resolve as RFC 3986 says" {
     assert resolve_uri(base, "urn:x") == "urn:x"
 }
 
-test "encodings" {
+test "characters: encodings" {
     assert decode([0xE9], "iso-8859-1")? == "é"
     assert decode([0xFE, 0xFF, 0, 0x41, 0xD8, 0x3D, 0xDE, 0x00], "")? == "A😀"
     assert decode_xml(std.bytes.of_str("<?xml version='1.0' encoding='us-ascii'?>\r\n<a/>"))? == "<?xml version='1.0' encoding='us-ascii'?>\n<a/>"
 }
 
-test "whitespace" {
+test "characters: whitespace" {
     assert collapse_ws("  a \n b ") == "a b"
     assert trim_ws(" a b\t") == "a b"
     assert words(" x  yy ").len() == 2

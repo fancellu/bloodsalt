@@ -52,14 +52,14 @@ fn xpath(text: str) -> str {
     }
 }
 
-test "templates and modes" {
+test "xslt: templates and modes" {
     assert one("<xsl:mode on-no-match=\"shallow-copy\"/>", "<a b=\"1\">x<c/></a>") == "<a b=\"1\">x<c/></a>"
     assert one("<xsl:template match=\"a\" mode=\"#all\"><o><xsl:apply-templates mode=\"m\"/></o></xsl:template><xsl:template match=\"b\" mode=\"m\">B</xsl:template>", "<a><b/></a>") == "<o>B</o>"
     assert one("<xsl:template match=\"/\"><xsl:next-match/></xsl:template><xsl:template match=\"node()\" priority=\"-9\">n<xsl:apply-templates/></xsl:template>", "<a><b/></a>") == "nn"
     assert one("<xsl:template match=\"/\"><xsl:apply-templates select=\"nothing\"/><xsl:call-template name=\"none\"/></xsl:template>", "<a/>") == "XTSE0650"
 }
 
-test "patterns" {
+test "xslt: patterns" {
     // Positions count from each ancestor, and both sides of `except` are relative to one node.
     let deep = "<c><p><f>1</f><f>2</f></p><f>3</f></c>"
     assert one("<xsl:template match=\"c/descendant::f[2]\">[<xsl:value-of select=\".\"/>]</xsl:template>", deep) == "1[2]3"
@@ -68,19 +68,19 @@ test "patterns" {
     assert one("<xsl:template match=\". | a\"/>", "<a/>") == "XTSE0340"
 }
 
-test "keys look at the whole document" {
+test "xslt: keys look at the whole document" {
     let keys = "<xsl:key name=\"k\" match=\"i\" use=\"@n\"/><xsl:template match=\"/\"><xsl:for-each select=\"//i\"><xsl:value-of select=\"count(key('k', @n))\"/></xsl:for-each>"
     assert one("$keys</xsl:template>", "<d><i n=\"1\"/><i n=\"2\"/><i n=\"1\"/></d>") == "212"
     assert one("$keys<xsl:value-of select=\"count(key('k', '1', /d/e))\"/></xsl:template>", "<d><i n=\"1\"/><e><i n=\"1\"/></e></d>") == "221"
 }
 
-test "variables that nobody uses cost nothing" {
+test "xslt: variables that nobody uses cost nothing" {
     assert one("<xsl:template match=\"/\"><xsl:variable name=\"v\" select=\"1 div 0\"/>ok</xsl:template>", "<a/>") == "ok"
     assert one("<xsl:template match=\"/\"><xsl:variable name=\"v\" select=\"1 div 0\"/><xsl:value-of select=\"$$v\"/></xsl:template>", "<a/>") == "FOAR0001"
     assert one("<xsl:variable name=\"g\" select=\"$$g + 1\"/><xsl:template match=\"/\"/>", "<a/>") == "XPST0008"
 }
 
-test "try" {
+test "xslt: try" {
     let sheet = "<xsl:template match=\"/\"><o><xsl:try><a/><xsl:sequence select=\"error((), 'x')\"/><xsl:catch>caught</xsl:catch></xsl:try></o></xsl:template>"
     assert one(sheet, "<a/>") == "<o>caught</o>"
     // Whatever was going on when the error happened is put back.
@@ -88,36 +88,36 @@ test "try" {
     assert one(nested, "<a/>") == "<o>12</o>"
 }
 
-test "namespaces of copies" {
+test "xslt: namespaces of copies" {
     assert one("<xsl:template match=\"/\"><o xmlns=\"u\"><xsl:copy-of select=\"a\"/></o></xsl:template>", "<a><b/></a>") == "<o xmlns=\"u\"><a xmlns=\"\"><b/></a></o>"
     assert one("<xsl:template match=\"/\"><xsl:element name=\"p:e\" namespace=\"one\"><xsl:namespace name=\"p\">two</xsl:namespace></xsl:element></xsl:template>", "<a/>") == "<p_0:e xmlns:p=\"two\" xmlns:p_0=\"one\"/>"
 }
 
-test "loops" {
+test "xslt: loops" {
     let sheet = "<xsl:template match=\"/\"><xsl:iterate select=\"1 to 1000000\"><xsl:param name=\"s\" select=\"0\"/><xsl:on-completion>end</xsl:on-completion><xsl:choose><xsl:when test=\". = 4\"><xsl:break select=\"$$s\"/></xsl:when><xsl:otherwise><xsl:next-iteration><xsl:with-param name=\"s\" select=\"$$s + .\"/></xsl:next-iteration></xsl:otherwise></xsl:choose></xsl:iterate></xsl:template>"
     assert one(sheet, "<a/>") == "6"
     assert one("<xsl:template match=\"/\"><xsl:iterate select=\"1 to 3\"><e><xsl:break/></e></xsl:iterate></xsl:template>", "<a/>") == "XTSE3120"
 }
 
-test "modules and packages" {
+test "xslt: modules and packages" {
     let files: Vec<(str, str)> = [("mem:/a.xsl", "$HEAD<xsl:template name=\"t\">import</xsl:template><xsl:template name=\"u\">u</xsl:template></xsl:stylesheet>")]
     assert xslt("<xsl:import href=\"a.xsl\"/><xsl:template name=\"t\">main</xsl:template><xsl:template match=\"/\"><xsl:call-template name=\"t\"/><xsl:call-template name=\"u\"/></xsl:template>", "<a/>", files) == "mainu"
     assert xslt("<xsl:include href=\"main.xsl\"/>", "<a/>", []) == "XTSE0180"
     assert one("<xsl:variable name=\"s\" static=\"yes\" select=\"2\"/><xsl:template match=\"/\"><xsl:value-of _select=\"{$$s} * 3\"/></xsl:template>", "<a/>") == "6"
 }
 
-test "runaway recursion is an error" {
+test "xslt: runaway recursion is an error" {
     // Few levels are enough here: tests run on a small stack.
     assert one("<xsl:attribute-set name=\"a\" use-attribute-sets=\"b\"/><xsl:attribute-set name=\"b\" use-attribute-sets=\"a\"/><xsl:template match=\"/\"/>", "<a/>") == "XTSE0720"
     assert one("<xsl:key name=\"k\" match=\"key('k', '1')\" use=\"@n\"/><xsl:template match=\"/\"><xsl:value-of select=\"count(key('k', '1'))\"/></xsl:template>", "<a/>") == "XTDE0640"
 }
 
-test "steps go through nodes in document order" {
+test "xpath: steps go through nodes in document order" {
     assert one("<xsl:template match=\"/\"><xsl:value-of select=\"//c/ancestor::*/name()\"/></xsl:template>", "<a><b><c/></b></a>") == "a b"
     assert one("<xsl:template match=\"/\"><xsl:value-of select=\"//c/ancestor::*[1]/name()\"/></xsl:template>", "<a><b><c/></b></a>") == "b"
 }
 
-test "numbers at their limits" {
+test "xpath: numbers at their limits" {
     assert xpath("9223372036854775807 + 1") == "9223372036854775808"
     assert xpath("-9223372036854775808 idiv -1") == "9223372036854775808"
     assert xpath("count(1 to 9223372036854775807)") == "9223372036854775807"
@@ -126,7 +126,7 @@ test "numbers at their limits" {
     assert xpath("map:size(map:merge((1 to 1000) ! map:entry(., .)))") == "1000"
 }
 
-test "entities that grow are refused" {
+test "xml: entities that grow are refused" {
     let bomb: str = "<!DOCTYPE a [<!ENTITY a0 \"xxxxxxxxxxxxxxxxxxxx\">"
     for i in 1..12 {
         let step: str = "<!ENTITY a$i \""
@@ -138,75 +138,75 @@ test "entities that grow are refused" {
 
 // ---- Found in review ------------------------------------------------------------------------------------------------
 
-test "a function item has no regex groups" {
+test "xslt: a function item has no regex groups" {
     assert one("<xsl:template name=\"xsl:initial-template\"><xsl:variable name=\"fn\" as=\"function(xs:integer) as xs:string\"><xsl:analyze-string select=\"'ab'\" regex=\"(a)(b)\"><xsl:matching-substring><xsl:sequence select=\"regex-group#1\"/></xsl:matching-substring></xsl:analyze-string></xsl:variable><out><xsl:value-of select=\"$$fn(1)\"/></out></xsl:template>", "") == "<out/>"
 }
 
-test "transform() gives results to a function of the caller" {
+test "xslt: transform() gives results to a function of the caller" {
     assert one("<xsl:template name=\"t0\">T0</xsl:template><xsl:template name=\"t1\">OUTER-T1</xsl:template><xsl:function name=\"f:post\" as=\"item()*\"><xsl:param name=\"uri\" as=\"xs:string\"/><xsl:param name=\"val\" as=\"item()*\"/><post u=\"{$$uri}\"><xsl:call-template name=\"t1\"/></post></xsl:function><xsl:template name=\"xsl:initial-template\"><xsl:variable name=\"inner\" as=\"xs:string\">&lt;xsl:stylesheet version=\"3.0\" xmlns:xsl=\"http://www.w3.org/1999/XSL/Transform\" xmlns:f=\"urn:f\" expand-text=\"yes\"&gt;&lt;xsl:template name=\"xsl:initial-template\"&gt;&lt;a/&gt;&lt;/xsl:template&gt;&lt;/xsl:stylesheet&gt;</xsl:variable><xsl:sequence select=\"transform(map{'stylesheet-text':$$inner,'post-process':f:post#2})?output\"/></xsl:template>", "") == "<post u=\"output\">OUTER-T1</post>"
 }
 
-test "numbers that start too high" {
+test "xslt: numbers that start too high" {
     assert one("<xsl:template match=\"/root\"><out><xsl:for-each select=\"item\"><xsl:number start-at=\"9223372036854775807\"/>,</xsl:for-each></out></xsl:template>", "<root><item/><item/></root>") == "XTDE0030"
 }
 
-test "a call through a function item leaves the group alone" {
+test "xslt: a call through a function item leaves the group alone" {
     assert one("<xsl:key name=\"k\" match=\"item\" use=\"@id\"/><xsl:template match=\"/\"><xsl:for-each-group select=\"//item\" group-by=\"@g\"><xsl:variable name=\"kf\" select=\"key#2\"/><xsl:variable name=\"hit\" select=\"$$kf('k','1')\"/><g key=\"{current-grouping-key()}\" count=\"{count(current-group())}\" hit=\"{$$hit/@id}\"/></xsl:for-each-group></xsl:template>", "<root><item id=\"1\" g=\"A\"/><item id=\"2\" g=\"A\"/></root>") == "<g key=\"A\" count=\"2\" hit=\"1\"/>"
 }
 
-test "decimal formats stay in their stylesheet" {
+test "xslt: decimal formats stay in their stylesheet" {
     assert one("<xsl:decimal-format decimal-separator=\",\" grouping-separator=\".\"/><xsl:template name=\"xsl:initial-template\"><xsl:variable name=\"before\" select=\"format-number(1234.5,'#.##0,0')\"/><xsl:variable name=\"inner\" as=\"xs:string\">&lt;xsl:stylesheet version=\"3.0\" xmlns:xsl=\"http://www.w3.org/1999/XSL/Transform\" xmlns:f=\"urn:f\" expand-text=\"yes\"&gt;&lt;xsl:decimal-format decimal-separator=\":\" grouping-separator=\"_\"/&gt;&lt;xsl:template name=\"xsl:initial-template\"&gt;&lt;x&gt;&lt;xsl:value-of select=\"format-number(1234.5,'#_##0:0')\"/&gt;&lt;/x&gt;&lt;/xsl:template&gt;&lt;/xsl:stylesheet&gt;</xsl:variable><xsl:variable name=\"r\" select=\"transform(map{'stylesheet-text':$$inner})?output/x\"/><out before=\"{$$before}\" inner=\"{$$r}\" after=\"{format-number(1234.5,'#.##0,0')}\"/></xsl:template>", "") == "<out before=\"1.234,5\" inner=\"1_234:5\" after=\"1.234,5\"/>"
 }
 
-test "a key that failed can be used again" {
+test "xslt: a key that failed can be used again" {
     assert one("<xsl:key name=\"k\" match=\"item\" use=\"1 div xs:integer(@n)\"/><xsl:template match=\"item[key('k',1)]\">MATCH</xsl:template><xsl:template match=\"item\"><xsl:variable name=\"good\"><root><item n=\"1\">OK</item></root></xsl:variable><out><xsl:value-of select=\"key('k',1,$$good)\"/></out></xsl:template>", "<root><item n=\"0\"/></root>") == "<out>OK</out>"
 }
 
-test "a cache tells equal values apart" {
+test "xslt: a cache tells equal values apart" {
     assert one("<xsl:function name=\"f:z\" as=\"xs:string\" cache=\"yes\"><xsl:param name=\"x\" as=\"xs:double\"/><xsl:sequence select=\"string(1 div $$x)\"/></xsl:function><xsl:function name=\"f:dt\" as=\"xs:string\" cache=\"yes\"><xsl:param name=\"x\" as=\"xs:dateTime\"/><xsl:sequence select=\"string($$x)\"/></xsl:function><xsl:function name=\"f:qn\" as=\"xs:string\" new-each-time=\"no\"><xsl:param name=\"x\" as=\"xs:QName\"/><xsl:sequence select=\"string(prefix-from-QName($$x))\"/></xsl:function><xsl:template name=\"xsl:initial-template\"><out z=\"{f:z(xs:double('0'))},{f:z(xs:double('-0'))}\" dt=\"{f:dt(xs:dateTime('2020-01-01T12:00:00Z'))},{f:dt(xs:dateTime('2020-01-01T07:00:00-05:00'))}\" qn=\"{f:qn(QName('urn:a','p1:x'))},{f:qn(QName('urn:a','p2:x'))}\"/></xsl:template>", "") == "<out z=\"INF,-INF\" dt=\"2020-01-01T12:00:00Z,2020-01-01T07:00:00-05:00\" qn=\"p1,p2\"/>"
 }
 
-test "an error in a copy leaves no base URI" {
+test "xslt: an error in a copy leaves no base URI" {
     assert one("<xsl:template match=\"/\"><xsl:variable name=\"before\" select=\"base-uri(copy-of(/root/a))\"/><xsl:variable name=\"discard\"><xsl:try rollback-output=\"yes\"><out xml:base=\"http://leaked.example/dir/\"><child/><xsl:copy-of select=\"/root/a/@xml:base\"/></out><xsl:catch>ok</xsl:catch></xsl:try></xsl:variable><res d=\"{$$discard}\" same=\"{$$before eq base-uri(copy-of(/root/a))}\"/></xsl:template>", "<root xml:base=\"http://orig.example/base/\"><a xml:base=\"sub.xml\"/></root>") == "<res d=\"ok\" same=\"true\"/>"
 }
 
-test "an error in a pattern leaves the pattern around it alone" {
+test "xslt: an error in a pattern leaves the pattern around it alone" {
     assert one("<xsl:key name=\"k\" match=\"(c|d)[1 div 0]\" use=\".\"/><xsl:template match=\"/\"><out><xsl:apply-templates select=\"/root/a[@id='2']\"/></out></xsl:template><xsl:template match=\"(a[@id='2' or count(key('k','x')) eq 0] | b)[2]\">SECOND:<xsl:value-of select=\"@id\"/></xsl:template><xsl:template match=\"a\">OTHER:<xsl:value-of select=\"@id\"/></xsl:template>", "<root><other><c/></other><a id=\"1\"/><a id=\"2\"/></root>") == "<out>SECOND:2</out>"
 }
 
-test "the last character map wins" {
+test "output: the last character map wins" {
     assert one("<xsl:output method=\"text\" use-character-maps=\"m1 m2\"/><xsl:character-map name=\"m1\"><xsl:output-character character=\"a\" string=\"X\"/></xsl:character-map><xsl:character-map name=\"m2\"><xsl:output-character character=\"a\" string=\"Y\"/></xsl:character-map><xsl:template name=\"xsl:initial-template\">a</xsl:template>", "") == "Y"
 }
 
-test "an empty string is an item" {
+test "xslt: an empty string is an item" {
     assert one("<xsl:template name=\"xsl:initial-template\"><xsl:variable name=\"a\" as=\"item()*\"><xsl:sequence select=\"''\"/><xsl:on-empty>WAS-EMPTY</xsl:on-empty></xsl:variable><xsl:variable name=\"c\" as=\"item()*\"><xsl:sequence select=\"[]\"/><xsl:on-empty>ARR-EMPTY</xsl:on-empty></xsl:variable><out a=\"{count($$a)}:{$$a[2]}\" c=\"{count($$c)}:{$$c[2]}\"/></xsl:template>", "") == "<out a=\"1:\" c=\"1:\"/>"
 }
 
-test "the name of a character map has braces" {
+test "output: the name of a character map has braces" {
     assert one("<xsl:character-map name=\"m:cm\"><xsl:output-character character=\"a\" string=\"Z\"/></xsl:character-map><xsl:template name=\"xsl:initial-template\"><xsl:result-document href=\"\" use-character-maps=\"Q{urn:m}cm\"><out>a</out></xsl:result-document></xsl:template>", "") == "<out>Z</out>"
 }
 
-test "transform() with a function and JSON" {
+test "xslt: transform() with a function and JSON" {
     assert one("<xsl:template name=\"xsl:initial-template\"><xsl:variable name=\"inner\" as=\"xs:string\">&lt;xsl:stylesheet version=\"3.0\" xmlns:xsl=\"http://www.w3.org/1999/XSL/Transform\" xmlns:f=\"urn:f\" expand-text=\"yes\"&gt;&lt;xsl:output method=\"json\"/&gt;&lt;xsl:function name=\"f:go\" visibility=\"public\"&gt;&lt;xsl:sequence select=\"map{'a':1}\"/&gt;&lt;/xsl:function&gt;&lt;/xsl:stylesheet&gt;</xsl:variable><out><xsl:value-of select=\"transform(map{'stylesheet-text':$$inner,'initial-function':QName('urn:f','go'),'function-params':[],'delivery-format':'serialized'})?output\"/></out></xsl:template>", "") == "<out>{\"a\":1}</out>"
 }
 
-test "comments in a stylesheet as text" {
+test "xslt: comments in a stylesheet as text" {
     assert one("<xsl:template name=\"xsl:initial-template\"><xsl:variable name=\"inner\" as=\"xs:string\">&lt;xsl:stylesheet version=\"3.0\" xmlns:xsl=\"http://www.w3.org/1999/XSL/Transform\" xmlns:f=\"urn:f\" expand-text=\"yes\"&gt;&lt;xsl:template name=\"xsl:initial-template\"&gt;&lt;out&gt;{1&lt;!--c--&gt; + 2}&lt;/out&gt;&lt;/xsl:template&gt;&lt;/xsl:stylesheet&gt;</xsl:variable><xsl:sequence select=\"transform(map{'stylesheet-text':$$inner})?output\"/></xsl:template>", "") == "<out xmlns:f=\"urn:f\">3</out>"
 }
 
-test "comments in a stylesheet as a node" {
+test "xslt: comments in a stylesheet as a node" {
     assert one("<xsl:template name=\"xsl:initial-template\"><xsl:variable name=\"inner\" as=\"xs:string\">&lt;xsl:stylesheet version=\"3.0\" xmlns:xsl=\"http://www.w3.org/1999/XSL/Transform\" xmlns:f=\"urn:f\" expand-text=\"yes\"&gt;&lt;xsl:template name=\"xsl:initial-template\"&gt;&lt;out&gt;{1&lt;!--c--&gt; + 2}&lt;/out&gt;&lt;/xsl:template&gt;&lt;/xsl:stylesheet&gt;</xsl:variable><xsl:sequence select=\"transform(map{'stylesheet-node':parse-xml($$inner)})?output\"/></xsl:template>", "") == "<out xmlns:f=\"urn:f\">3</out>"
 }
 
 // ---- Found with the last of the W3C tests ----------------------------------------------------------------------------
 
-test "namespaces go past an element that passes on nothing" {
+test "xslt: namespaces go past an element that passes on nothing" {
     let sheet = "<xsl:template match=\"/\"><o xmlns:p=\"one\"><xsl:element name=\"q:e\" xmlns:q=\"two\" inherit-namespaces=\"no\"><e/></xsl:element></o></xsl:template>"
     assert one("$sheet", "<a/>") == "<o xmlns:p=\"one\"><q:e xmlns:q=\"two\"><e/></q:e></o>"
     assert one("<xsl:variable name=\"v\"><o xmlns:p=\"one\"><xsl:element name=\"e\" inherit-namespaces=\"no\"><xsl:namespace name=\"q\">two</xsl:namespace><xsl:element name=\"f\"/></xsl:element></o></xsl:variable><xsl:template match=\"/\"><xsl:value-of select=\"sort(in-scope-prefixes($$v//f))\"/></xsl:template>", "<a/>") == "p xml"
 }
 
-test "every static error is reported" {
+test "xslt: every static error is reported" {
     let sheet = "$HEAD<xsl:template match=\"/\"><xsl:value-of select=\"$$nope\"/><xsl:iff/><xsl:variable name=\"v\" select=\"1 +\"/><xsl:value-of select=\"$$v\"/></xsl:template><xsl:template name=\"t\"><xsl:call-template name=\"u\"/></xsl:template></xsl:stylesheet>"
     provide { Files([("mem:/main.xsl", sheet)]) } {
         let w = World.new()
@@ -216,12 +216,12 @@ test "every static error is reported" {
     }
 }
 
-test "xsl:evaluate has only the functions of XPath" {
+test "xslt: xsl:evaluate has only the functions of XPath" {
     assert one("<xsl:template match=\"/\"><xsl:evaluate xpath=\"'string-length(''abc'')'\"/></xsl:template>", "<a/>") == "3"
     assert one("<xsl:template match=\"/\"><xsl:evaluate xpath=\"'system-property(''xsl:version'')'\"/></xsl:template>", "<a/>") == "XTDE3160"
 }
 
-test "XInclude" {
+test "xml: XInclude" {
     let files: Vec<(str, str)> = [
         ("mem:/source.xml", "<a xmlns:xi=\"$NS_XI\"><xi:include href=\"d/b.xml\"/><xi:include href=\"t.txt\" parse=\"text\"/><xi:include href=\"none\"><xi:fallback><f/></xi:fallback></xi:include></a>")
         ("mem:/d/b.xml", "<!--c--><b xmlns:xi=\"$NS_XI\"><xi:include href=\"c.xml\"/></b>")
@@ -240,7 +240,7 @@ test "XInclude" {
     }
 }
 
-test "where an element starts" {
+test "xml: where an element starts" {
     assert starts_as_xml("<?xml version=\"1.0\"?><!DOCTYPE a [<!ENTITY x \"]>\"><!-- ]> -->]>\n<a")
     assert !starts_as_xml("<!DOCTYPE a [<!ELEMENT a ANY>]>")
     assert !starts_as_xml("text")
@@ -248,19 +248,19 @@ test "where an element starts" {
 
 // ---- Found with the last of the XPath tests --------------------------------------------------------------------------
 
-test "ranges beyond 64 bits are compared by their ends" {
+test "xpath: ranges beyond 64 bits are compared by their ends" {
     assert xpath("100000000000000000005 = 100000000000000000000 to 900000000000000000000") == "true()"
     assert xpath("100000000000000000000 to 900000000000000000000 < 5") == "false()"
     assert xpath("100000000000000000000.5 = 100000000000000000000 to 900000000000000000000") == "false()"
     assert xpath("(1, 2) = 900000000000000000000 to 100000000000000000000") == "false()"
 }
 
-test "a collation that must be exact is refused" {
+test "xpath: a collation that must be exact is refused" {
     assert xpath("compare('a', 'B', 'http://www.w3.org/2013/collation/UCA?lang=en')") == "-1"
     assert xpath("compare('a', 'B', 'http://www.w3.org/2013/collation/UCA?lang=en;fallback=no')") == "FOCH0002"
 }
 
-test "dates at a place" {
+test "xpath: dates at a place" {
     let at = "format-dateTime(xs:dateTime('2015-08-15T12:00:00"
     assert xpath("${at}Z'), '[H01]:[m01] [ZN]', 'en', (), 'America/New_York')") == "\"08:00 EDT\""
     // Without an offset nobody knows which moment it is.
@@ -268,7 +268,7 @@ test "dates at a place" {
     assert xpath("format-date(xs:date('2026-01-01Z'), '[Y]-[M01]-[D01]', 'en', (), 'America/New_York')") == "\"2025-12-31\""
 }
 
-test "what transform() is asked for must make sense" {
+test "xpath: what transform() is asked for must make sense" {
     let sheet = "&lt;xsl:stylesheet version='3.0' xmlns:xsl='http://www.w3.org/1999/XSL/Transform'>&lt;xsl:include href='main.xsl'/>&lt;/xsl:stylesheet>"
     assert transform_gives(sheet, "") == "XTSE0165"
     assert transform_gives(sheet, ", 'xslt-version': '3.0'") == "XPTY0004"
@@ -282,18 +282,18 @@ fn transform_gives(sheet: str, options: str) -> str {
 
 // ---- Found by the third review ---------------------------------------------------------------------------------------
 
-test "a function that remembers its results does so in a tail call" {
+test "xslt: a function that remembers its results does so in a tail call" {
     let s = "<xsl:function name=\"f:make\" new-each-time=\"no\"><a/></xsl:function><xsl:function name=\"f:wrap\"><xsl:variable name=\"fn\" select=\"f:make#0\"/><xsl:sequence select=\"$$fn()\"/></xsl:function>"
     assert one("$s<xsl:template match=\"/\"><xsl:value-of select=\"f:make() is f:make(), f:wrap() is f:wrap(), f:make() is f:wrap()\"/></xsl:template>", "<x/>") == "true true true"
 }
 
-test "trees without a document are counted on their own" {
+test "xslt: trees without a document are counted on their own" {
     let ten = "<a><b/><b/><b/><b/><b/><b/><b/><b/><b/><b/></a>"
     let s = "<xsl:variable name=\"t1\" as=\"element()\">$ten</xsl:variable><xsl:variable name=\"t2\" as=\"element()\">$ten</xsl:variable>"
     assert one("$s<xsl:template match=\"/\"><xsl:apply-templates select=\"$$t1, $$t2\"/></xsl:template><xsl:template match=\"(a)[1]\">HIT;</xsl:template><xsl:template match=\"a\">MISS;</xsl:template>", "<x/>") == "HIT;HIT;"
 }
 
-test "an element in no namespace ends the default one for what is in it" {
+test "xslt: an element in no namespace ends the default one for what is in it" {
     let show = "<xsl:value-of select=\"sort(in-scope-prefixes($$v//*[local-name()='b']))\"/>"
     let t = "<xsl:variable name=\"t\"><a><p:b xmlns:p=\"urn:p\"/></a></xsl:variable>"
     for how in ["yes", "no"] {
@@ -301,12 +301,12 @@ test "an element in no namespace ends the default one for what is in it" {
     }
 }
 
-test "a snapshot has the namespaces of the original" {
+test "xslt: a snapshot has the namespaces of the original" {
     let v = "<xsl:variable name=\"v\"><xsl:element name=\"e\" inherit-namespaces=\"no\"><xsl:namespace name=\"q\">two</xsl:namespace><xsl:element name=\"f\"/></xsl:element></xsl:variable>"
     assert one("<xsl:template match=\"/\">$v<xsl:value-of select=\"in-scope-prefixes(snapshot($$v//f)), in-scope-prefixes(snapshot($$v//f)/..) = 'q'\"/></xsl:template>", "<x/>") == "xml true"
 }
 
-test "the ends of a big range are integers" {
+test "xpath: the ends of a big range are integers" {
     assert xpath("1 = (1.5 to 100000000000000000000)") == "XPTY0004"
     assert xpath("1 = ('1' to 100000000000000000000)") == "XPTY0004"
     assert xpath("1 = (xs:untypedAtomic('1') to 100000000000000000000)") == "true()"
@@ -317,33 +317,33 @@ test "the ends of a big range are integers" {
     assert xpath("(1 to 1000000000) < (100000000000000000000 to 900000000000000000000)") == "true()"
 }
 
-test "prefixes in comparisons of version 1.0" {
+test "xslt: prefixes in comparisons of version 1.0" {
     assert one("<xsl:template match=\"/\"><xsl:value-of version=\"1.0\" xmlns:p=\"urn:p\" select=\"xs:untypedAtomic('p:x') = QName('urn:p', 'p:x')\"/></xsl:template>", "<x/>") == "true"
 }
 
-test "the output URI through a function item" {
+test "xslt: the output URI through a function item" {
     let s = "<xsl:variable name=\"f\" select=\"current-output-uri#0\"/><xsl:value-of select=\"exists($$f()) eq exists(current-output-uri())\"/>"
     assert one("<xsl:template match=\"/\">$s</xsl:template>", "<x/>") == "true"
 }
 
-test "xs:error is part of every atomic type" {
+test "xpath: xs:error is part of every atomic type" {
     assert xpath("(function() as xs:error { error() }) instance of function() as xs:integer") == "true()"
     assert xpath("(function() as xs:integer { 1 }) instance of function() as xs:error") == "false()"
 }
 
-test "a float has less room for per cent than a double" {
+test "xpath: a float has less room for per cent than a double" {
     assert xpath("format-number(xs:float('1e37'), '0%')") == "\"Infinity%\""
     assert xpath("format-number(1e37, '0%')") != "\"Infinity%\""
     assert xpath("format-number(xs:float('0.5'), '0%')") == "\"50%\""
 }
 
-test "dates of the web need a space before the year" {
+test "xpath: dates of the web need a space before the year" {
     for z in ["GMT", "+0200(UTC)", "-02:"] { assert xpath("parse-ietf-date('Jun 6 07:29:35 ${z}1994')") == "FORG0010" }
     assert xpath("parse-ietf-date('Jun 6 07:29:35 GMT 1994')") == "xs:dateTime(\"1994-06-06T07:29:35Z\")"
     assert xpath("parse-ietf-date('Jun 6 07:29:35 1994')") == "xs:dateTime(\"1994-06-06T07:29:35Z\")"
 }
 
-test "a DOCTYPE starts a line, as with Saxon" {
+test "output: a DOCTYPE starts a line, as with Saxon" {
     let t = "<xsl:template match=\"/\"><a/></xsl:template>"
     for indent in ["yes", "no"] { assert one("<xsl:output doctype-system=\"s\" indent=\"$indent\"/>$t", "<x/>").starts_with("\n<!DOCTYPE a\n  SYSTEM \"s\">\n<a/>") }
 }
@@ -363,7 +363,7 @@ fn wrongs(body: str, files: Vec<(str, str)>) -> str {
     }
 }
 
-test "each static error is reported once" {
+test "xslt: each static error is reported once" {
     let ns = "xmlns:xsl=\"http://www.w3.org/1999/XSL/Transform\" version=\"3.0\""
     let bad = "<xsl:package name=\"urn:a\" $ns><xsl:template name=\"t\"><xsl:sequence select=\"1 +\"/></xsl:template></xsl:package>"
     let good = "<xsl:package name=\"urn:b\" $ns/>"
@@ -372,7 +372,7 @@ test "each static error is reported once" {
     assert wrongs("<xsl:stylesheet $ns extension-element-prefixes=\"xsl\"><xsl:template name=\"t\"/><xsl:template name=\"t\"/></xsl:stylesheet>", []) == "XTSE0085 XTSE0660"
 }
 
-test "errors deep in expressions leave the next expression alone" {
+test "xslt: errors deep in expressions leave the next expression alone" {
     let deep: str = ""
     for _ in 0..100 { deep.push("(") }
     let bad = "<xsl:value-of select=\"${deep}1 +\"/>"
@@ -394,30 +394,30 @@ fn included(files: Vec<(str, str)>) -> str {
     }
 }
 
-test "what stands in for a file does not bring its attributes" {
+test "xml: what stands in for a file does not bring its attributes" {
     assert included([("mem:/a.xml", "<a xmlns:xi=\"$NS_XI\" id=\"1\"><b/><xi:include href=\"none\"><xi:fallback id=\"2\" foo=\"bar\"><f/></xi:fallback></xi:include></a>")]) == "<a id=\"1\"><b/><f/></a>"
 }
 
-test "the way through files that only include others" {
+test "xml: the way through files that only include others" {
     let top = ("mem:/a.xml", "<a xmlns:xi=\"$NS_XI\"><xi:include href=\"sub/b.xml\"/></a>")
     assert included([top.clone(), ("mem:/sub/b.xml", "<xi:include xmlns:xi=\"$NS_XI\" href=\"c.xml\"/>"), ("mem:/sub/c.xml", "<c/>")]) == "<a><c xml:base=\"sub/c.xml\"/></a>"
     assert included([top, ("mem:/sub/b.xml", "<xi:include xmlns:xi=\"$NS_XI\" href=\"none\"><xi:fallback><g/></xi:fallback></xi:include>")]) == "<a><g xml:base=\"sub/b.xml\"/></a>"
 }
 
-test "files that include the next one twice" {
+test "xml: files that include the next one twice" {
     let files: Vec<(str, str)> = [("mem:/a.xml", "<a xmlns:xi=\"$NS_XI\"><xi:include href=\"0\"/></a>")]
     for i in 0..30 { files.push(("mem:/$i", "<b xmlns:xi=\"$NS_XI\"><xi:include href=\"${i + 1}\"/><xi:include href=\"${i + 1}\"/></b>")) }
     files.push(("mem:/30", "<c/>"))
     assert included(files) == "FODC0002"
 }
 
-test "white space around the identifiers of a DOCTYPE" {
+test "output: white space around the identifiers of a DOCTYPE" {
     assert one("<xsl:output doctype-public=\" -//X//Y \" doctype-system=\" s \"/><xsl:template match=\"/\"><a/></xsl:template>", "<x/>").contains("PUBLIC \"-//X//Y\" \"s\"")
 }
 
 // ---- Found by the last review ----------------------------------------------------------------------------------------
 
-test "a compressed range next to other items is written out" {
+test "xpath: a compressed range next to other items is written out" {
     // More than 100,000 integers stay one item on the stack, but only alone.
     let r = "1 to 150000"
     assert xpath("count(for-each(1 to 2, function($$x) { $r }))") == "300000"
@@ -440,7 +440,7 @@ test "a compressed range next to other items is written out" {
     }
 }
 
-test "ranges of all 64 bits" {
+test "xpath: ranges of all 64 bits" {
     let all = "-9223372036854775808 to 9223372036854775807"
     assert xpath("count($all)") == "18446744073709551616"
     assert xpath("count(tail($all))") == "18446744073709551615"
@@ -456,7 +456,7 @@ test "ranges of all 64 bits" {
     assert xpath("some $$x in 1 to 9223372036854775807 satisfies $$x = 5") == "true()"
 }
 
-test "an integer in a range is compared with a double as a double" {
+test "xpath: an integer in a range is compared with a double as a double" {
     for end in ["995", "940993"] {
         let last = if end == "995" { "9007199254740995" } else { "9007199254940993" }
         assert xpath("(9007199254740993 to $last) = 9007199254740992e0") == "true()"
@@ -465,11 +465,11 @@ test "an integer in a range is compared with a double as a double" {
     assert xpath("(1 to 200000) = 200001") == "false()"
 }
 
-test "equal numbers beyond doubles are one key" {
+test "xpath: equal numbers beyond doubles are one key" {
     assert xpath("let $$i := fold-left(1 to 310, 1, function($$a, $$b) { $$a * 10 }) return map:size(map:put(map { $$i: 1 }, $$i * 1.0, 2))") == "1"
 }
 
-test "the namespaces for xsl:evaluate can come from any node" {
+test "xslt: the namespaces for xsl:evaluate can come from any node" {
     let source = "<a xmlns:p=\"urn:d\" at=\"1\"><p:x>ok</p:x>t<!--c--><?pi z?></a>"
     for n in ["/*", "/*/namespace::p", "/*/comment()", "/*/text()", "/*/@at", "/*/processing-instruction()"] {
         assert one("<xsl:template match=\"/\"><xsl:evaluate xpath=\"'string(p:x)'\" namespace-context=\"$n\" context-item=\"/*\"/></xsl:template>", source) == "ok"
@@ -479,24 +479,24 @@ test "the namespaces for xsl:evaluate can come from any node" {
     assert one("<xsl:template match=\"/\">$v<xsl:evaluate xpath=\"'1 + 1'\" namespace-context=\"$$d\"/></xsl:template>", source) == "2"
 }
 
-test "each source of a merge is selected from the same place" {
+test "xslt: each source of a merge is selected from the same place" {
     let key = "<xsl:merge-key select=\"@k\"/>"
     let s = "<xsl:merge><xsl:merge-source select=\"a/i\">$key</xsl:merge-source><xsl:merge-source for-each-item=\"b\" select=\"i\">$key</xsl:merge-source><xsl:merge-action><xsl:value-of select=\"current-merge-key(), count(current-merge-group()), ''\"/></xsl:merge-action></xsl:merge>"
     assert one("<xsl:template match=\"r\">$s</xsl:template>", "<r><a><i k=\"a\"/><i k=\"c\"/></a><b><i k=\"a\"/><i k=\"b\"/></b><b><i k=\"c\"/></b></r>") == "a 2 b 1 c 2 "
 }
 
-test "text that starts like XML is still text" {
+test "xpath: text that starts like XML is still text" {
     let get = "string-to-codepoints(unparsed-text('mem:/t'))"
     assert xslt("<xsl:template match=\"/\"><xsl:value-of select=\"$get\"/></xsl:template>", "<x/>", [("mem:/t", "<?xml ?>\r\n")]) == "60 63 120 109 108 32 63 62 13 10"
     assert xslt("<xsl:template match=\"/\"><xsl:value-of select=\"$get\"/></xsl:template>", "<x/>", [("mem:/t", "<?xml ?>\u{7}")]) == "FOUT1190"
 }
 
-test "normalization in a CDATA section" {
+test "output: normalization in a CDATA section" {
     let s = "<xsl:character-map name=\"m\"><xsl:output-character character=\"@\" string=\"AT\"/></xsl:character-map><xsl:output cdata-section-elements=\"p\" use-character-maps=\"m\" normalization-form=\"NFC\"/>"
     assert one("$s<xsl:template match=\"/\"><p>e&#x301;@</p></xsl:template>", "<x/>") == "<p><![CDATA[\u{E9}@]]></p>"
 }
 
-test "halves of characters in JSON" {
+test "xpath: halves of characters in JSON" {
     let ns = "xmlns=\"http://www.w3.org/2005/xpath-functions\""
     let two = "<map $ns><string key=\"\\uD800\\uDC00\" escaped-key=\"true\">1</string><string key=\"\\uD800\\uDC01\" escaped-key=\"true\">2</string></map>"
     assert xpath("string-length(xml-to-json(parse-xml('$two')))") == "39"
@@ -504,7 +504,7 @@ test "halves of characters in JSON" {
     assert xpath("parse-json('\"\\ud800\\u001f\"', map { 'escape': true() })") == "\"\\ud800\\u001F\""
 }
 
-test "characters and declarations that XML does not allow" {
+test "xml: characters and declarations that XML does not allow" {
     let copy = "<xsl:template match=\"/\"><xsl:copy-of select=\".\"/></xsl:template>"
     assert one(copy, "<a x=\"\u{FFFE}\"/>") == "FODC0002"
     assert one(copy, "<a x=\"\u{FEFF}\"/>") == "<a x=\"\u{FEFF}\"/>"
@@ -515,7 +515,7 @@ test "characters and declarations that XML does not allow" {
     assert xslt(copy, doc, [("mem:/e.xml", "<?xml-model href=\"a\"?><p/>")]) == "<d><?xml-model href=\"a\"?><p/></d>"
 }
 
-test "searching with a collation" {
+test "xpath: searching with a collation" {
     let uca = "http://www.w3.org/2013/collation/UCA?"
     assert xpath("contains('abc', '-', '${uca}alternate=blanked;strength=quaternary')") == "false()"
     assert xpath("contains('abc', '', '${uca}strength=primary')") == "true()"
@@ -528,35 +528,35 @@ test "searching with a collation" {
     assert xpath("contains(string-join((1 to 3000) ! 'ab'), 'ABBA', '${uca}strength=primary')") == "false()"
 }
 
-test "functions of a random number generator" {
+test "xpath: functions of a random number generator" {
     assert xpath("random-number-generator(1)?next instance of function() as map(*)") == "true()"
     assert xpath("random-number-generator(1)?permute(1 to 200000000)") == "XPDY0130"
 }
 
-test "an empty string that a pattern matches" {
+test "xslt: an empty string that a pattern matches" {
     let parts = "<xsl:matching-substring>M</xsl:matching-substring><xsl:non-matching-substring>N</xsl:non-matching-substring></xsl:analyze-string>"
     assert one("<xsl:template match=\"/\"><xsl:analyze-string select=\"''\" regex=\"a*\">$parts</xsl:template>", "<x/>") == "M"
     assert one("<xsl:template match=\"/\"><xsl:analyze-string select=\"''\" regex=\"a\">$parts</xsl:template>", "<x/>") == ""
 }
 
-test "a function with many parameters is available" {
+test "xslt: a function with many parameters is available" {
     let ps: str = ""
     for i in 0..13 { ps.push("<xsl:param name=\"p$i\"/>") }
     assert one("<xsl:function name=\"f:many\">$ps<xsl:sequence select=\"1\"/></xsl:function><xsl:template match=\"/\"><xsl:value-of select=\"function-available('f:many'), function-available('f:none')\"/></xsl:template>", "<x/>") == "true false"
 }
 
-test "a separator of several characters" {
+test "xslt: a separator of several characters" {
     assert one("<xsl:template match=\"/\"><xsl:number value=\"1234567\" grouping-separator=\"ab\" grouping-size=\"3\"/></xsl:template>", "<x/>") == "1ab234ab567"
 }
 
-test "codes of the last review" {
+test "xslt: codes of the last review" {
     assert one("<xsl:param name=\"p\" as=\"xs:integer\" select=\"'x'\"/><xsl:template match=\"/\"><xsl:value-of select=\"$$p\"/></xsl:template>", "<x/>") == "XTTE0590"
     assert one("<xsl:template match=\"/\"><xsl:value-of select=\"self::Q{http://a{b}*\"/></xsl:template>", "<x/>") == "XPST0003"
     let doc = "<xsl:result-document href=\"s.xml\"><a><xsl:value-of select=\"1 idiv 0\"/></a></xsl:result-document>"
     assert one("<xsl:template match=\"/\"><xsl:try>$doc<xsl:catch>$doc</xsl:catch></xsl:try></xsl:template>", "<x/>") == "XTDE1490"
 }
 
-test "a compiled stylesheet runs once" {
+test "library: a compiled stylesheet runs once" {
     provide { Files([("mem:/main.xsl", "$HEAD<xsl:template name=\"xsl:initial-template\">1</xsl:template></xsl:stylesheet>")]) } {
         let w = World.new()
         w.compile_sheet(MAIN)?
@@ -570,7 +570,7 @@ test "a compiled stylesheet runs once" {
 
 // ---- Predicates that compare with something that stays the same -------------------------------------------------------
 
-test "a predicate with one side that stays the same" {
+test "xpath: a predicate with one side that stays the same" {
     // The second way of writing each is not worked out once: count() is in the way.
     let doc = "<r><o k=\"1\"><q>5</q></o><o k=\"2\"><q>7</q><q>5</q></o><o k=\"3\"/><o k=\"4\"><q>10</q></o></r>"
     let both: Vec<(str, str)> = [
@@ -594,7 +594,7 @@ test "a predicate with one side that stays the same" {
 
 // ---- Small integers, which have a way of their own ---------------------------------------------------------------------
 
-test "small integers give what all others give" {
+test "xpath: small integers give what all others give" {
     // At the edges of 64 bits the short way ends and the long one goes on.
     assert xpath("let $$x := 9223372036854775807 return ($$x + 1, $$x - 1, $$x * 2, -$$x - 2)") == "9223372036854775808\n9223372036854775806\n18446744073709551614\n-9223372036854775809"
     assert xpath("let $$x := 9223372036854775807 return ($$x + 1 > $$x, $$x + 1 - 1 = $$x, $$x + 1 lt $$x)") == "true()\ntrue()\nfalse()"
@@ -612,7 +612,7 @@ test "small integers give what all others give" {
     assert xpath("let $$a := 1 return $$a+$$a+$$a+$$a+$$a+$$a+$$a+$$a+$$a+$$a+$$a+$$a") == "12"
 }
 
-test "what is declared as an integer keeps its own type" {
+test "xpath: what is declared as an integer keeps its own type" {
     let f = "let $$f := function($$x as xs:integer) as xs:integer { $$x } return"
     assert xpath("$f $$f(xs:byte(3)) instance of xs:byte") == "true()"
     assert xpath("$f $$f(xs:byte(3) + 1) instance of xs:byte") == "false()"
@@ -630,7 +630,7 @@ fn sheet(s: str) -> str {
     one("<xsl:function name=\"f:g\"><xsl:param name=\"n\"/>$s</xsl:function><xsl:template name=\"xsl:initial-template\"><xsl:sequence select=\"f:g(1)\"/></xsl:template>", "")
 }
 
-test "endless recursion is an error in every guise" {
+test "xslt: endless recursion is an error in every guise" {
     assert sheet("<a><xsl:for-each select=\"1\"><b><xsl:sequence select=\"f:g(1)\"/></b></xsl:for-each></a>") == "XPDY0130"
     assert sheet("<xsl:for-each-group select=\"1 to 2\" group-by=\"f:g(.)\">a</xsl:for-each-group>") == "XPDY0130"
     // A pattern must not take this for `no match` and go on with the next node.
@@ -640,7 +640,7 @@ test "endless recursion is an error in every guise" {
     assert xpath(coerce) == "XPDY0130"
 }
 
-test "deep trees and arrays do not need a deep stack" {
+test "xpath: deep trees and arrays do not need a deep stack" {
     let up: str = ""
     let down: str = ""
     for _ in 0..30_000 {
@@ -659,7 +659,7 @@ test "deep trees and arrays do not need a deep stack" {
     assert xpath("serialize($arr, map { 'method' : 'json' })") == "XPDY0130"
 }
 
-test "too many operators in a row are refused" {
+test "xpath: too many operators in a row are refused" {
     let s: str = "1"
     for _ in 0..30_000 { s.push("+1") }
     assert xpath(s) == "XPDY0130"
@@ -668,41 +668,41 @@ test "too many operators in a row are refused" {
     assert one("<xsl:template match=\"$p\"/>", "<a/>") == "XPDY0130"
 }
 
-test "transform() with a stylesheet that is no element" {
+test "xpath: transform() with a stylesheet that is no element" {
     assert xpath("transform(map { 'stylesheet-node' : parse-xml-fragment('text')/node() })") == "FOXT0002"
     assert xpath("transform(map { 'package-node' : parse-xml-fragment('<!--c-->')/node() })") == "FOXT0002"
 }
 
-test "a stylesheet that transforms itself" {
+test "xslt: a stylesheet that transforms itself" {
     let s = "<xsl:param name=\"s\" select=\"unparsed-text('mem:/main.xsl')\"/><xsl:template name=\"xsl:initial-template\"><xsl:sequence select=\"transform(map { 'stylesheet-text' : $$s, 'stylesheet-params' : map { QName('', 's') : $$s } })\"/></xsl:template>"
     assert one(s, "") == "FOXT0003"
 }
 
-test "a number and where to start, both at their limits" {
+test "xslt: a number and where to start, both at their limits" {
     assert one("<xsl:template name=\"xsl:initial-template\"><xsl:number value=\"1e20\" start-at=\"-9223372036854775808\"/></xsl:template>", "") == "XTDE0030"
 }
 
-test "widths in pictures of dates are limited" {
+test "xpath: widths in pictures of dates are limited" {
     assert xpath("format-date(xs:date('2020-01-01'), '[Y,999999999-999999999]')") == "FOFD1340"
     assert xpath("format-date(xs:date('2020-01-01'), '[MNn,999999999-999999999]')") == "FOFD1340"
     assert xpath("format-date(xs:date('2020-01-01'), '[Y,6-6]')") == "\"002020\""
 }
 
-test "a range that is too long to write out" {
+test "xpath: a range that is too long to write out" {
     assert one("<xsl:template name=\"xsl:initial-template\"><r><xsl:sequence select=\"1 to 10000000000\"/></r></xsl:template>", "") == "XPDY0130"
     assert xpath("deep-equal(1 to 10000000000, 1 to 10000000000)") == "true()"
     assert xpath("deep-equal(1 to 10000000000, 2 to 10000000001)") == "false()"
     assert xpath("every $$x in 1 to 10000000000 satisfies $$x > 0") == "XPDY0130"
 }
 
-test "character maps that use one another twice" {
+test "output: character maps that use one another twice" {
     let s: str = "<xsl:output use-character-maps=\"m40\"/><xsl:character-map name=\"m0\"><xsl:output-character character=\"a\" string=\"b\"/></xsl:character-map>"
     for i in 1..=40 { s.push("<xsl:character-map name=\"m$i\" use-character-maps=\"m${i - 1} m${i - 1}\"/>") }
     assert one("$s<xsl:template name=\"xsl:initial-template\">a</xsl:template>", "") == "b"
     assert one("<xsl:character-map name=\"p\" use-character-maps=\"q\"/><xsl:character-map name=\"q\" use-character-maps=\"p\"/><xsl:template name=\"xsl:initial-template\">a</xsl:template>", "") == "XTSE1600"
 }
 
-test "parentheses in parentheses in a pattern" {
+test "xslt: parentheses in parentheses in a pattern" {
     let up: str = ""
     let down: str = ""
     for _ in 0..40 {
@@ -715,13 +715,13 @@ test "parentheses in parentheses in a pattern" {
     assert one("<xsl:template match=\"((b except c) except d)[2]\">!</xsl:template>", "<a><b>1</b><b>2</b></a>") == "1!"
 }
 
-test "text that grows in pieces" {
+test "xslt: text that grows in pieces" {
     let body = "<xsl:for-each select=\"1 to 3\"><xsl:variable name=\"t\" select=\"concat('a', .)\"/><xsl:if test=\"$$t = 'a2'\">-</xsl:if><xsl:text>x</xsl:text></xsl:for-each>"
     assert one("<xsl:template name=\"xsl:initial-template\"><r>$body<b/>$body</r></xsl:template>", "") == "<r>x-xx<b/>x-xx</r>"
     assert one("<xsl:template name=\"xsl:initial-template\"><xsl:variable name=\"v\">$body</xsl:variable><xsl:value-of select=\"string-length($$v)\"/></xsl:template>", "") == "4"
 }
 
-test "many attributes on one element" {
+test "xpath: many attributes on one element" {
     let s: str = ""
     for i in 0..100 { s.push(" a$i=\"$i\"") }
     assert one("<xsl:template match=\"/\"><xsl:value-of select=\"count(r/@*), r/@a99, deep-equal(r, copy-of(r))\"/></xsl:template>", "<r$s/>") == "100 99 true"
@@ -731,23 +731,23 @@ test "many attributes on one element" {
     assert one("<xsl:template name=\"xsl:initial-template\"><xsl:variable name=\"v\"><r>$b$b<xsl:attribute name=\"a7\" select=\"'x'\"/></r></xsl:variable><xsl:value-of select=\"count($$v/r/@*), $$v/r/@a7\"/></xsl:template>", "") == "100 x"
 }
 
-test "a duration with many zeros, and marks out of order" {
+test "xpath: a duration with many zeros, and marks out of order" {
     assert xpath("xs:dayTimeDuration('P' || string-join((1 to 90000) ! '0') || '1D') = xs:dayTimeDuration('P1D')") == "true()"
     assert xpath("string-to-codepoints(normalize-unicode(codepoints-to-string((97, 768, 790, 769, 791, 98)), 'NFD'))") == "97\n790\n791\n768\n769\n98"
 }
 
-test "what goes into the start of a document" {
+test "output: what goes into the start of a document" {
     assert one("<xsl:output doctype-system=\"a&apos;b&quot;c\"/><xsl:template name=\"xsl:initial-template\"><r/></xsl:template>", "") == "SEPM0016"
     let s = "<xsl:output method=\"xhtml\" html-version=\"4\" indent=\"no\" media-type=\"text/html&quot;>&lt;x a='\"/><xsl:template name=\"xsl:initial-template\"><html xmlns=\"http://www.w3.org/1999/xhtml\"><head/></html></xsl:template>"
     assert one(s, "").contains("content=\"text/html&#34;&gt;&lt;x a='; charset=UTF-8\"")
 }
 
-test "each variable is hidden from itself only" {
+test "xslt: each variable is hidden from itself only" {
     assert one("<xsl:variable name=\"a\" select=\"1\"/><xsl:variable name=\"b\" select=\"$$a + 1\"/><xsl:template name=\"xsl:initial-template\"><xsl:value-of select=\"$$a, $$b\"/></xsl:template>", "") == "1 2"
     assert one("<xsl:variable name=\"a\" select=\"$$a\"/><xsl:template name=\"xsl:initial-template\"/>", "") == "XPST0008"
 }
 
-test "expressions in expressions, as programs write them" {
+test "xpath: expressions in expressions, as programs write them" {
     let s: str = ""
     let a: str = ""
     let b: str = ""
@@ -760,7 +760,7 @@ test "expressions in expressions, as programs write them" {
     assert xpath("count(${a}1$b)") == "1"
 }
 
-test "a list goes no further than it has to" {
+test "xpath: a list goes no further than it has to" {
     assert xpath("(1, error())[1]") == "1"
     assert xpath("((), (2, 3), error())[2]") == "3"
     assert xpath("(1 to 3, error())[2]") == "2"
@@ -779,7 +779,7 @@ test "a list goes no further than it has to" {
 
 fn json(v: str) -> str { xpath("serialize($v, map { 'method': 'json', 'indent': true() })") }
 
-test "JSON is laid out as by Saxon" {
+test "output: JSON is laid out as by Saxon" {
     // One line when there is one thing in it, or when all is short.
     assert json("[1, 'a', true()]") == "\"[ 1, \"\"a\"\", true ]\""
     assert json("[[], map {}, map { 'k': () }]") == "\"[\n  [  ],\n  {  },\n  { \"\"k\"\":null }\n]\""
@@ -789,7 +789,7 @@ test "JSON is laid out as by Saxon" {
     assert json("codepoints-to-string(127)") == "\"\"\"\\u007f\"\"\""
 }
 
-test "a world is still good after an error in an expression" {
+test "library: a world is still good after an error in an expression" {
     provide { Outside.Nothing } {
         let w = small()
         for text in ["error()", "for $$i in 1 to 3 return (1, $$i ! xs:date('x'))", "let $$f := function($$g) { 1 + $$g($$g) } return $$f($$f)", "1 +"] {
@@ -803,7 +803,7 @@ test "a world is still good after an error in an expression" {
     }
 }
 
-test "calling a function item" {
+test "library: calling a function item" {
     provide { Outside.Nothing } {
         let w = small()
         let add = w.xpath("function($$a, $$b) { $$a || $$b }")?
@@ -828,13 +828,13 @@ struct Checked {
 @derive(Xslt)
 struct CheckedSheet { s: str = "<xsl:stylesheet version=\"3.0\" xmlns:xsl=\"http://www.w3.org/1999/XSL/Transform\"><xsl:variable name=\"v\" select=\"$$w\"/><xsl:variable name=\"w\" select=\"1\"/></xsl:stylesheet>" }
 
-test "texts that the compiler checks stay as they are" {
+test "library: texts that the compiler checks stay as they are" {
     assert Checked {}.a == "<a b=\"1\">&#x41;</a>"
     assert Checked {}.b == "<p>\n  $$5\n</p>"
     assert CheckedSheet {}.s.contains("\"$$w\"")
 }
 
-test "what is wrong with XML, and where" {
+test "library: what is wrong with XML, and where" {
     // Columns count characters, not bytes.
     let cases = [
         ("<a/>", ""),
@@ -850,7 +850,7 @@ test "what is wrong with XML, and where" {
     for c in cases { assert (xml_mistake(c.0) ?? "") == c.1 }
 }
 
-test "what is wrong with a stylesheet" {
+test "library: what is wrong with a stylesheet" {
     provide { Outside.Nothing } {
         assert mistakes("$HEAD</xsl:stylesheet>") == ""
         assert mistakes("$HEAD\n<xsl:template match=\"/\"><xsl:value-of select=\"$$no\"/>\n<xsl:nonsense/></xsl:template></xsl:stylesheet>").lines().len() == 2
@@ -859,7 +859,7 @@ test "what is wrong with a stylesheet" {
     }
 }
 
-test "packages and static parameters are set on the world" {
+test "library: packages and static parameters are set on the world" {
     let sheet = "<xsl:package version=\"3.0\" xmlns:xsl=\"http://www.w3.org/1999/XSL/Transform\" xmlns:p=\"urn:p\"><xsl:use-package name=\"urn:p\"/><xsl:param name=\"n\" static=\"yes\" select=\"1\"/><xsl:output method=\"text\"/><xsl:template name=\"xsl:initial-template\" visibility=\"public\"><xsl:value-of _select=\"{$$n} + p:two()\"/></xsl:template></xsl:package>"
     let used = "<xsl:package name=\"urn:p\" version=\"3.0\" xmlns:xsl=\"http://www.w3.org/1999/XSL/Transform\" xmlns:p=\"urn:p\"><xsl:function name=\"p:two\" visibility=\"public\"><xsl:sequence select=\"2\"/></xsl:function></xsl:package>"
     provide { Files([("mem:/p.xsl", used)]) } {
@@ -874,14 +874,14 @@ test "packages and static parameters are set on the world" {
     }
 }
 
-test "errors in one line" {
+test "library: errors in one line" {
     assert err("XTDE0001", "no").show() == "XTDE0001: no"
     assert err("", "no").show() == "no"
     assert Err { code: "a", msg: "no", ns: "urn:x", line: 3, module: "mem:/a.xsl" }.show() == "Q{urn:x}a: no at line 3 of mem:/a.xsl"
     assert Err { code: "FODC0002", msg: "no at line 3, column 1 of mem:/a.xml", line: 3, module: "mem:/a.xml" }.show() == "FODC0002: no at line 3, column 1 of mem:/a.xml"
 }
 
-test "values go in and come out" {
+test "library: values go in and come out" {
     provide { Outside.Nothing } {
         let w = small()
         let n: i64 = 5
@@ -901,7 +901,7 @@ test "values go in and come out" {
     }
 }
 
-test "parameters stay with their stylesheet" {
+test "library: parameters stay with their stylesheet" {
     // The one that fn:transform runs has a parameter of the same name.
     let inner = "<xsl:stylesheet version='3.0' xmlns:xsl='http://www.w3.org/1999/XSL/Transform'><xsl:param name='p' select='1'/><xsl:template name='xsl:initial-template'><xsl:sequence select='$$p'/></xsl:template></xsl:stylesheet>"
     let files: Vec<(str, str)> = [("mem:/in.xsl", inner), ("mem:/main.xsl", "$HEAD<xsl:output method=\"text\"/><xsl:param name=\"p\"/><xsl:template name=\"xsl:initial-template\"><xsl:value-of select=\"transform(map { 'stylesheet-location': 'mem:/in.xsl', 'delivery-format': 'raw' })?output, $$p\"/></xsl:template></xsl:stylesheet>")]
@@ -933,7 +933,7 @@ fn stored(body: str) -> str {
     }
 }
 
-test "results are stored" {
+test "library: results are stored" {
     assert stored("<a/>") == "mem:/out/index.xml"
     assert stored("<a/><xsl:result-document href=\"b/c.xml\"><c/></xsl:result-document>") == "mem:/out/index.xml mem:/out/b/c.xml"
     // An empty main result does not count next to others.
@@ -946,7 +946,7 @@ test "results are stored" {
     }
 }
 
-test "URIs" {
+test "library: URIs" {
     let u = SourceUri.of("app:/a/b.xml")
     assert u.text() == "app:/a/b.xml" && "$u" == "app:/a/b.xml"
     assert u.join("../c.xml?x=1")? == SourceUri.of("app:/c.xml?x=1") && u.join("http://x/y")? == SourceUri.of("http://x/y")
@@ -958,7 +958,7 @@ test "URIs" {
     assert (try DestinationUri.parse("C:/a.html")) is .Err(Err { code: "FODC0005", .. })
 }
 
-test "reading a text, and what has no place" {
+test "library: reading a text, and what has no place" {
     provide { Files([("mem:/a.txt", "caf\u{e9}\r\n")]) } {
         assert read_text(SourceUri.of("mem:/a.txt"))? == "caf\u{e9}\n"
         assert (try read_text(SourceUri.of("mem:/b.txt"))) is .Err(Err { code: "FODC0002", .. })
@@ -968,7 +968,7 @@ test "reading a text, and what has no place" {
     }
 }
 
-test "names of modes, templates and functions" {
+test "library: names of modes, templates and functions" {
     let t = Name.of("total", "urn:p")
     assert "$t" == "Q{urn:p}total" && Name.parse("Q{urn:p}total")? == t && Name.parse("total")? == Name.of("total")
     for bad in ["", "a b", "p:a", "1a", "Q{urn:p}", "#unnamed"] { assert (try Name.parse(bad)).is_err() }
@@ -988,7 +988,7 @@ test "names of modes, templates and functions" {
     }
 }
 
-test "one stylesheet, many runs" {
+test "library: one stylesheet, many runs" {
     let sheet = "$HEAD<xsl:output method=\"text\"/><xsl:param name=\"p\" select=\"0\"/><xsl:variable name=\"v\" select=\"count(//b)\"/><xsl:template match=\"/\"><xsl:value-of select=\"$$v, $$p\"/></xsl:template><xsl:template match=\"/\" mode=\"m\"><xsl:result-document href=\"r.txt\">r</xsl:result-document></xsl:template></xsl:stylesheet>"
     provide { Shelf([("mem:/s.xsl", sheet), ("mem:/1.xml", "<a><b/></a>"), ("mem:/2.xml", "<a><b/><b/></a>")]) } {
         let s = small().stylesheet(SourceUri.of("mem:/s.xsl"))?
@@ -1012,7 +1012,7 @@ struct Piece { name: str, price: Option<f64> }
 @derive(Value)
 struct Whole { n: i64, ok: bool, parts: Vec<Piece>, words: Vec<str> }
 
-test "structs become maps, as from JSON" {
+test "library: structs become maps, as from JSON" {
     let whole = Whole { n: 7, ok: true, parts: [Piece { name: "a", price: .Some(1.5) }, Piece { name: "b", price: .None }], words: ["x", "y"] }
     provide { Outside.Nothing } {
         let w = small()
@@ -1026,7 +1026,7 @@ test "structs become maps, as from JSON" {
     }
 }
 
-test "parameters of a stylesheet" {
+test "library: parameters of a stylesheet" {
     let sheet = "$HEAD<xsl:output method=\"text\"/><xsl:param name=\"d\" as=\"xs:date\"/><xsl:param name=\"n\" as=\"xs:integer\" select=\"1\"/><xsl:param name=\"l\" as=\"xs:string*\"/><xsl:param name=\"u\" select=\"'-'\"/><xsl:template name=\"xsl:initial-template\"><xsl:value-of select=\"year-from-date($$d), $$n, count($$l), $$u\"/></xsl:template></xsl:stylesheet>"
     provide { Outside.Nothing } {
         let words: Vec<str> = ["a", "b"]
@@ -1041,7 +1041,7 @@ test "parameters of a stylesheet" {
     }
 }
 
-test "calling functions" {
+test "library: calling functions" {
     let sheet = "<xsl:stylesheet version=\"3.0\" xmlns:xsl=\"http://www.w3.org/1999/XSL/Transform\" xmlns:xs=\"http://www.w3.org/2001/XMLSchema\" xmlns:f=\"urn:f\"><xsl:function name=\"f:none\" visibility=\"public\" select=\"()\"/><xsl:function name=\"f:next\" visibility=\"public\"><xsl:param name=\"d\" as=\"xs:date\"/><xsl:sequence select=\"day-from-date($$d + xs:dayTimeDuration('P1D'))\"/></xsl:function><xsl:function name=\"f:pair\" visibility=\"public\"><xsl:param name=\"p\" as=\"map(*)\"/><xsl:param name=\"n\" as=\"xs:integer\"/><xsl:sequence select=\"map { 'name': upper-case($$p?name), 'price': $$n * 1.5 }\"/></xsl:function></xsl:stylesheet>"
     provide { Outside.Nothing } {
         let s = Stylesheet.parse(sheet.replace(" select=\"()\"/>", "/>"))?
@@ -1054,7 +1054,7 @@ test "calling functions" {
     }
 }
 
-test "XPath without a stylesheet" {
+test "library: XPath without a stylesheet" {
     provide { Files([("mem:/b.xml", "<b xmlns:m=\"urn:m\"><p y=\"2\">1.5</p><p y=\"1\">2</p><m:q/></b>"), ("mem:/x.xml", "<a xmlns:xi=\"http://www.w3.org/2001/XInclude\"><xi:include href=\"b.xml\"/></a>")]) } {
         let x = XPath.load(SourceUri.of("mem:/b.xml"))?
         assert x.number("sum(//p)")? == 3.5 && x.text("//p[2]")? == "2" && x.integer("count(//p)")? == .Some(2)
@@ -1080,7 +1080,7 @@ test "XPath without a stylesheet" {
     }
 }
 
-test "how things are loaded" {
+test "library: how things are loaded" {
     let used = "<xsl:package name=\"urn:p\" version=\"3.0\" xmlns:xsl=\"http://www.w3.org/1999/XSL/Transform\" xmlns:p=\"urn:p\"><xsl:function name=\"p:two\" visibility=\"public\"><xsl:sequence select=\"2\"/></xsl:function></xsl:package>"
     let sheet = "<xsl:package version=\"3.0\" xmlns:xsl=\"http://www.w3.org/1999/XSL/Transform\" xmlns:p=\"urn:p\"><xsl:use-package name=\"urn:p\"/><xsl:param name=\"n\" static=\"yes\" select=\"1\"/><xsl:output method=\"text\"/><xsl:template name=\"xsl:initial-template\" visibility=\"public\"><xsl:assert test=\"false()\"/><xsl:value-of _select=\"{$$n} + p:two(), default-language(), implicit-timezone()\"/></xsl:template></xsl:package>"
     provide { Files([("mem:/p.xsl", used)]) } {
@@ -1090,7 +1090,7 @@ test "how things are loaded" {
     }
 }
 
-test "parameters of all kinds, before it is compiled" {
+test "library: parameters of all kinds, before it is compiled" {
     let sheet = "$HEAD<xsl:output method=\"text\"/><xsl:strip-space elements=\"*\"/><xsl:param name=\"d\"/><xsl:param name=\"n\" static=\"yes\"/><xsl:param name=\"t\" as=\"xs:integer\"/><xsl:template match=\"/\"><xsl:value-of select=\"string-length($$d), string-length(.), $$t + 1\"/><xsl:value-of _select=\"{$$n}\"/></xsl:template></xsl:stylesheet>"
     provide { Files([("mem:/s.xsl", sheet), ("mem:/a/d.xml", "<d> <e/> </d>")]) } {
         let (d, s) = (SourceUri.of("mem:/a/d.xml"), SourceUri.of("mem:/s.xsl"))
@@ -1104,14 +1104,14 @@ test "parameters of all kinds, before it is compiled" {
     }
 }
 
-test "everything that is wrong" {
+test "library: everything that is wrong" {
     provide { Files([("mem:/s.xsl", "$HEAD<xsl:template match=\"/\"><xsl:foo/><xsl:value-of select=\"1 +\"/></xsl:template></xsl:stylesheet>"), ("mem:/x.xsl", "<a")]) } {
         assert std.text.join([e.code.clone() for e in Stylesheet.check(SourceUri.of("mem:/s.xsl"))], " ") == "XTSE0010 XPST0003"
         assert Stylesheet.check(SourceUri.of("mem:/x.xsl")).len() == 1 && Stylesheet.check(SourceUri.of("mem:/none.xsl")).len() == 1
     }
 }
 
-test "settings for the result, and all results at once" {
+test "library: settings for the result, and all results at once" {
     let sheet = "$HEAD<xsl:template match=\"/\"><xsl:sequence select=\"1, 'b'\"/></xsl:template><xsl:template name=\"m\"><xsl:sequence select=\"map { 'a': 1 }\"/></xsl:template><xsl:template name=\"r\"><xsl:result-document href=\"x/r.xml\"><c/></xsl:result-document></xsl:template></xsl:stylesheet>"
     provide { Outside.Nothing } {
         let s = Stylesheet.parse(sheet)?
@@ -1130,13 +1130,13 @@ test "settings for the result, and all results at once" {
     }
 }
 
-test "many patterns are no long one" {
+test "xslt: many patterns are no long one" {
     let body: str = ""
     for i in 0..400 { body.push("<xsl:template match=\"a$i|b$i|c$i\"/>") }
     assert one("$body<xsl:template match=\"/\"><x/></xsl:template>", "<a/>") == "<x/>"
 }
 
-test "an XPath stays good, and knows what is its own" {
+test "library: an XPath stays good, and knows what is its own" {
     provide { Outside.Nothing } {
         let a = XPath.parse("<a><x/><y/><z/></a>")?
         let b = XPath.parse("<b/>")?
@@ -1158,7 +1158,7 @@ test "an XPath stays good, and knows what is its own" {
     }
 }
 
-test "questions have the place of the document, and a time of their own" {
+test "library: questions have the place of the document, and a time of their own" {
     provide { Files([("mem:/d/a.xml", "<a/>"), ("mem:/d/b.xml", "<b>there</b>")]) } {
         let x = XPath.load(SourceUri.of("mem:/d/a.xml"))?
         assert x.text("static-base-uri()")? == "mem:/d/a.xml" && x.text("doc('b.xml')")? == "there"
@@ -1167,7 +1167,7 @@ test "questions have the place of the document, and a time of their own" {
     }
 }
 
-test "optional texts and maps as parameters" {
+test "library: optional texts and maps as parameters" {
     let sheet = "$HEAD<xsl:output method=\"text\"/><xsl:param name=\"d\" as=\"xs:date?\"/><xsl:param name=\"m\" select=\"()\"/><xsl:template name=\"xsl:initial-template\"><xsl:value-of select=\"$$d, $$m?k\"/></xsl:template></xsl:stylesheet>"
     provide { Outside.Nothing } {
         let s = Stylesheet.parse(sheet)?
@@ -1182,7 +1182,7 @@ test "optional texts and maps as parameters" {
     }
 }
 
-test "nothing is stored when one result is wrong" {
+test "library: nothing is stored when one result is wrong" {
     let bad = "<a/><xsl:result-document href=\"b.xml\"><b/></xsl:result-document><xsl:result-document href=\"c.json\" method=\"json\"><xsl:sequence select=\"xs:double('NaN')\"/></xsl:result-document>"
     assert stored(bad) == "SERE0020"
     // The layer refuses this one, but it is not even asked, as the other one cannot be written.
@@ -1190,7 +1190,7 @@ test "nothing is stored when one result is wrong" {
     assert stored("<a/><xsl:result-document href=\"C:/x.xml\"><b/></xsl:result-document>") == "XTDE1460"
 }
 
-test "more stack from the beginning" {
+test "library: more stack from the beginning" {
     // Too much for the usual limit, in one expression and in elements.
     let deep: str = "1"
     for _ in 0..200 { deep = "($deep)" }
