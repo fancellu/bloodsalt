@@ -2,8 +2,8 @@ import java.io.File;
 import java.math.BigDecimal;
 import net.sf.saxon.s9api.*;
 
-/** A query in a text, and its answers as values. The same as query.blood. */
-class Query {
+/** An XQuery in a text, and its answers as values. The same as xquery.blood. */
+class Xquery {
     static final String SHELVES = """
         declare variable $max as xs:decimal external := 1000;
         for $b in //book

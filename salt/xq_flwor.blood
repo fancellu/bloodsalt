@@ -318,9 +318,9 @@ fn World.edge_var(mut w: World, mut c: Comp, mut names: Vec<u32>) -> u32 fails {
 
 // ---- Running --------------------------------------------------------------------------------------------------------
 
-/// The instructions that only a query has. None of them runs while a tree is being built, apart from `Enclosed` and `TextOf`.
+/// The instructions that only an XQuery has. None of them runs while a tree is being built, apart from `Enclosed` and `TextOf`.
 @inline(never)
-fn World.eval_query(mut w: World, k: I, at: u32, x: u32) needs { Outside } fails { Err } {
+fn World.eval_xquery(mut w: World, k: I, at: u32, x: u32) needs { Outside } fails { Err } {
     match k {
         .Enclosed => w.put_enclosed(w.kids[at], x == 1)?,
         .TextOf => {

@@ -11,7 +11,7 @@ build/suite xslt -t 'match-26*'      # some tests, with the reason when they fai
 build/suite xslt --fails             # everything that fails
 build/suite qt3 --save               # keep the results as the new floor
 build/suite xpath '1 + 1'            # evaluate an expression as the XPath suite does
-build/suite query '<a>{1}</a>'       # the same for a query
+build/suite xq '<a>{1}</a>'       # the same for an XQuery
 ```
 
 `build/suite` alone lists the options. Start it in the root of the repository. The suites have to be next to it:
@@ -37,7 +37,7 @@ In `salt` and `cli`, each name begins with what the test is about:
 | `xml:` | reading XML: the parser, DTDs, XInclude |
 | `output:` | writing results |
 | `regex:`, `numbers:`, `characters:` | what is under all of them |
-| `library:` | what programs use: `Stylesheet`, `Query`, `XPath`, parameters, errors |
+| `library:` | what programs use: `Stylesheet`, `XQuery`, `XPath`, parameters, errors |
 | `cli:` | the command line |
 
 Elsewhere the package says it: `examples.`, `files.`, `suite.`, `torture.`. That works with `-k` too.
@@ -63,8 +63,8 @@ status is 1. `--save` adds what is new, and refuses when something is lost, unle
 * `assert-serialization` compares the exact text, apart from whitespace at either end.
 * `assert-xml` parses both sides and compares the trees with a comparison of its own (`check`), so that a mistake in
   `deep-equal` cannot hide itself. As in Saxon's driver, text that is only whitespace does not count in the XSLT suite. It
-  compares names, but not which prefixes are in scope. We tried: with that, 9 queries of 30,116 differ, all in a prefix that we make up.
-* What an assertion says is XPath, also about a query, and knows nothing of what the query declares.
+  compares names, but not which prefixes are in scope. We tried: with that, 9 XQueries of 30,116 differ, all in a prefix that we make up.
+* What an assertion says is XPath, also about an XQuery, and knows nothing of what the XQuery declares.
 * Other assertions are evaluated with our own XPath. That is one reason to compare with Saxon directly too: see
   [`differential.py`](TOOLS.md).
 * Tests say which features they depend on, such as XML Schema 1.1 or assertions, and the driver sets them for each test.

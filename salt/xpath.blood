@@ -56,7 +56,7 @@ struct Comp {
 }
 
 fn Comp.bad(c: Comp, msg: str) -> Err {
-    // A query is long, so its errors have a line, and show what is there.
+    // An XQuery is long, so its errors have a line, and show what is there.
     let s = if c.q.on { if c.i < c.s.len() { "$msg before ${show_short(c.s[c.i..])}" } else { "$msg at the end" } } else { "$msg in ${show_short(c.s)}" }
     err("XPST0003", s)
 }
@@ -398,7 +398,7 @@ fn World.binding(mut w: World, mut c: Comp, what: u32) -> u32 fails { Err } {
     if what == 1 {
         if !c.eat(":=")? { fail c.bad(":= is missing") }
     } else {
-        // Only `some` and `every` come here from a query.
+        // Only `some` and `every` come here from an XQuery.
         if c.q.on && c.word("as")? { ty = w.seq_type(mut c)? }
         if !c.word("in")? { fail c.bad("in is missing") }
     }
@@ -1199,7 +1199,11 @@ fn World.primary(mut w: World, mut c: Comp) -> u32 fails { Err } {
         let (at, n) = w.list(list)
         return w.op(.Square { at, n })
     }
-    let raw = c.raw_name()? ?? { fail c.bad(if ch == 0 { "something is missing at the end" } else { "unexpected ${show_short(c.s[c.i..])}" }) }
+    let raw = c.raw_name()? ?? {
+        // `bad` adds the place in an XQuery, which these already have.
+        let what = if ch == 0 { "something is missing at the end" } else { "unexpected ${show_short(c.s[c.i..])}" }
+        fail if c.q.on { err("XPST0003", what) } else { c.bad(what) }
+    }
     c.ws()?
     let next = c.at(0)
     let plain = raw.uri is .None && raw.pfx.is_empty()
@@ -1332,7 +1336,7 @@ fn World.inline_fn(mut w: World, mut c: Comp) -> u32 fails { Err } {
     c.cur_slot = cur
     let f = c.pop_frame()
     let (at, n) = w.list(types)
-    // In a query, calls that are not known yet can be in it: `World.finish_fns` does this at the end.
+    // In an XQuery, calls that are not known yet can be in it: `World.finish_fns` does this at the end.
     if !c.q.on { w.mark_tail(body) }
     w.fns.push(Func { body, arity: n, slots: f.slots, params: at, ret, caps: f.caps.clone() })
     let idx = (w.fns.len() - 1).to_u32()
@@ -1384,13 +1388,13 @@ fn World.fn_item(mut w: World, mut c: Comp, name: u32, n: u32) -> Option<u32> fa
     if c.orig_fn != NONE && w.is_name(name, NS_XSL, "original") && w.fns[c.orig_fn].arity == n {
         let g = w.fns[c.orig_fn]
         let v = FunVal { kind: .User { f: c.orig_fn, at: 0 }, arity: n, name, params: g.params, ret: g.ret }
-        w.funs.push(v)
+        w.add_fun(v)
         return .Some((w.funs.len() - 1).to_u32())
     }
     if w.pr.pkgs[c.sc.pkg].fn_ix.get_cloned(FnKey { name, n }) is .Some(f) && w.fn_seen(c, name, n) {
         let g = w.fns[f]
         let v = FunVal { kind: .User { f, at: 0 }, arity: n, name, params: g.params, ret: g.ret }
-        w.funs.push(v)
+        w.add_fun(v)
         return .Some((w.funs.len() - 1).to_u32())
     }
     if w.builtin_ix.get_cloned(FnKey { name, n }) is .Some(b) {
@@ -1398,7 +1402,7 @@ fn World.fn_item(mut w: World, mut c: Comp, name: u32, n: u32) -> Option<u32> fa
         if is_xslt_fn(x.f) && !w.may_use(c, x.f) { return .None }
         let sc = w.sc_of(c.sc)
         if x.focus { c.saw_pos = true }
-        w.funs.push(FunVal { kind: .Builtin { f: b, sc }, arity: n, name, params: x.params, ret: x.ret })
+        w.add_fun(FunVal { kind: .Builtin { f: b, sc }, arity: n, name, params: x.params, ret: x.ret })
         return .Some((w.funs.len() - 1).to_u32())
     }
     if w.uri(name) == NS_FN && w.local(name) == "concat" && n >= 2 {
@@ -1407,7 +1411,7 @@ fn World.fn_item(mut w: World, mut c: Comp, name: u32, n: u32) -> Option<u32> fa
         let ps: Vec<u32> = [any for _ in 0..n]
         let (at, _) = w.list(ps)
         let ret = w.sty(.Atom(.Str), .One)
-        w.funs.push(FunVal { kind: .Builtin { f: NONE, sc }, arity: n, name, params: at, ret })
+        w.add_fun(FunVal { kind: .Builtin { f: NONE, sc }, arity: n, name, params: at, ret })
         return .Some((w.funs.len() - 1).to_u32())
     }
     if w.uri(name) == NS_XS && n == 1 {
@@ -1422,7 +1426,7 @@ fn World.fn_item(mut w: World, mut c: Comp, name: u32, n: u32) -> Option<u32> fa
             .Entities => w.sty(.Atom(.Entity), .Star),
             _ => w.sty(.Atom(t), .Opt),
         }
-        w.funs.push(FunVal { kind: .Cons { t, sc }, arity: 1, name, params: at, ret })
+        w.add_fun(FunVal { kind: .Cons { t, sc }, arity: 1, name, params: at, ret })
         return .Some((w.funs.len() - 1).to_u32())
     }
     .None

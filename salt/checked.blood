@@ -17,14 +17,14 @@ pub trait Xml { fn is_xml() -> bool }
 @deriver(salt.derive_xslt)
 pub trait Xslt { fn is_xslt() -> bool }
 
-/// `@derive(salt.Xquery)`: the same for queries. They stand alone, so they cannot import modules.
+/// `@derive(salt.XQueries)`: the same for XQueries. They stand alone, so they cannot import modules.
 @deriver(salt.derive_xquery)
-pub trait Xquery { fn is_xquery() -> bool }
+pub trait XQueries { fn is_xquery() -> bool }
 
 @budget(max_steps: 500000000)
 pub fn derive_xquery(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Refused } {
     for f in texts(s)? {
-        let m = provide { Outside.Nothing } { query_mistake(f.1) }
+        let m = provide { Outside.Nothing } { xquery_mistake(f.1) }
         if !m.is_empty() { fail std.meta.Refused { field: f.0.clone(), reason: m } }
     }
     nothing(s, "is_xquery")

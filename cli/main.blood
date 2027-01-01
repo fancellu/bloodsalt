@@ -3,11 +3,11 @@ namespace bloodsalt
 
 const USAGE: str = """
 Usage: bloodsalt -xsl:STYLESHEET [-s:SOURCE] [options] [parameters]
-       bloodsalt -q:QUERY [-s:SOURCE] [options] [parameters]
+       bloodsalt -q:XQUERY [-s:SOURCE] [options] [parameters]
 
   -xsl:FILE         the stylesheet or package
-  -q:FILE           a query, in XQuery
-  -qs:QUERY         the same, written here: in single quotes, see -xpath
+  -q:FILE           an XQuery
+  -qs:XQUERY        the same, written here: in single quotes, see -xpath
   -s:FILE           the source document (- for standard input)
   -o:FILE           where the principal result goes; standard output without it
   -it[:NAME]        start with a named template; xsl:initial-template without a name
@@ -24,7 +24,7 @@ Usage: bloodsalt -xsl:STYLESHEET [-s:SOURCE] [options] [parameters]
                     (cmd.exe is the exception: there it has to be double quotes)
   -version          show the version
 
-Parameters, which are external variables for a query
+Parameters, which are external variables for an XQuery
   name=value        a string, or whatever is declared
   ?name=EXPR        the value of an XPath expression
   +name=FILE        a document
@@ -42,8 +42,8 @@ struct Options {
     mode: Option<str> = .None
     libs: Vec<str> = []
     xpath: Option<str> = .None
-    query: str = ""
-    query_text: Option<str> = .None
+    xquery: str = ""
+    xquery_text: Option<str> = .None
     timing: bool = false
     external: bool = true
     xinclude: bool = false
@@ -130,8 +130,8 @@ fn read_options(args: Vec<str>) -> Options fails { salt.Err } {
             "lib" => o.libs.push(value),
             "baseout" => { o.baseout = value },
             "xpath" => { o.xpath = .Some(value) },
-            "q" => { o.query = value },
-            "qs" => { o.query_text = .Some(value) },
+            "q" => { o.xquery = value },
+            "qs" => { o.xquery_text = .Some(value) },
             "t" => { o.timing = true },
             "external" | "xi" | "ea" | "net" => {
                 if value != "on" && value != "off" { fail salt.err("", "-$name is on or off") }
@@ -142,7 +142,7 @@ fn read_options(args: Vec<str>) -> Options fails { salt.Err } {
         }
     }
     let many: u32 = 0
-    for b in [!o.xsl.is_empty(), !o.query.is_empty(), o.query_text is .Some(_), o.xpath is .Some(_)] { if b { many += 1 } }
+    for b in [!o.xsl.is_empty(), !o.xquery.is_empty(), o.xquery_text is .Some(_), o.xpath is .Some(_)] { if b { many += 1 } }
     if many == 0 { fail salt.err("", "-xsl: or -q: is missing") }
     if many > 1 { fail salt.err("", "only one of -xsl:, -q:, -qs: and -xpath: at a time") }
     o
@@ -168,7 +168,7 @@ test "cli: parameters" {
 
 /// Does the user name something on another computer? Then other files there are fine too.
 fn on_share(o: Options) -> bool needs { std.sys.FsSys } {
-    for p in [o.xsl.clone(), o.query.clone(), o.source.clone(), o.out.clone(), o.baseout.clone()] { if !p.is_empty() && files.is_remote(source(p)) { return true } }
+    for p in [o.xsl.clone(), o.xquery.clone(), o.source.clone(), o.out.clone(), o.baseout.clone()] { if !p.is_empty() && files.is_remote(source(p)) { return true } }
     for p in o.libs { if files.is_remote(source(p)) { return true } }
     for p in o.params { if p.0 == '+' && files.is_remote(source(p.2)) { return true } }
     files.is_remote(source("x"))
@@ -256,8 +256,8 @@ fn run(o: Options, stack: u64) needs { salt.Outside, std.sys.FsSys, std.sys.Stdi
             _ => how.params.push((p.1.clone(), .Text(p.2.clone()))),
         }
     }
-    if !o.query.is_empty() || o.query_text is .Some(_) {
-        let q = if o.query_text is .Some(t) { salt.Query.parse(t, source("x"), how) catch { e => { fail with_hint(e, [t.clone()]) } } } else { salt.Query.load(source(o.query), how)? }
+    if !o.xquery.is_empty() || o.xquery_text is .Some(_) {
+        let q = if o.xquery_text is .Some(t) { salt.XQuery.parse(t, salt.SourceUri.NONE, how) catch { e => { fail with_hint(e, [t.clone()]) } } } else { salt.XQuery.load(source(o.xquery), how)? }
         let bytes = q.bytes(at, salt.Ask { output, text: if piped_in { .Some(piped()?) } else { .None } })?
         return if o.out.is_empty() { print(bytes)? } else { salt.Outside.store(destination(o.out), bytes)? }
     }

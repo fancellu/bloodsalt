@@ -79,13 +79,17 @@ pub fn filled(page: str) -> str needs { std.sys.Fs, std.sys.Stdio, std.sys.Threa
     out
 }
 
-pub fn main() needs { std.sys.Threads } fails { salt.Err, std.sys.IoError } {
-    provide { std.sys.Host } {
-        for p in PAGES {
-            std.sys.write_text(examples.at(p), filled(read(p)?)?)?
-            std.sys.Stdio.write_out("$p is up to date\n")?
-        }
+fn run() -> str needs { std.sys.Fs, std.sys.Stdio, std.sys.Threads } fails { salt.Err, std.sys.IoError } {
+    let out: str = ""
+    for p in PAGES {
+        std.sys.write_text(examples.at(p), filled(read(p)?)?)?
+        out.push("$p is up to date\n")
     }
+    out
+}
+
+pub fn main() -> u8 needs { std.sys.Threads } fails { std.sys.IoError } {
+    provide { std.sys.Host } { examples.show(try { run() catch { std.sys.IoError { .. } => { fail salt.err("", "cannot write the pages") }, _ => ? } })? }
 }
 
 test "the page shows what the examples do" {

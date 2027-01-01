@@ -225,7 +225,7 @@ fn World.random_map(mut w: World, seed: u64) {
         let params = w.std_items
         let (ps, _) = w.list([params])
         let ret = if what == 0 { w.sty(.Map { k: w.ity(.Atom(.Str)), v: w.std_items }, .One) } else { w.std_items }
-        w.funs.push(FunVal { kind: .Random { at, permute: what == 1 }, arity: what, params: ps, ret })
+        w.add_fun(FunVal { kind: .Random { at, permute: what == 1 }, arity: what, params: ps, ret })
         let v = w.keep_one(.Fun((w.funs.len() - 1).to_u32()))
         let _ = w.map_set(m, k, v, fresh)
     }

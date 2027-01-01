@@ -1,12 +1,12 @@
 # cli: the command line program
 
 `cli/` is the program `bloodsalt`. The options are those of Saxon's `Transform` and `Query`, as far as they are there. It gives the
-[engine](SALT.md) its files with the help of [files](FILES.md), and writes the results. It uses `salt.Stylesheet`, `salt.Query` and `salt.XPath` like any other program: `run` in
+[engine](SALT.md) its files with the help of [files](FILES.md), and writes the results. It uses `salt.Stylesheet`, `salt.XQuery` and `salt.XPath` like any other program: `run` in
 [main.blood](../cli/main.blood) is a longer example of all three.
 
 ```
 bloodsalt -xsl:STYLESHEET [-s:SOURCE] [options] [parameters]
-bloodsalt -q:QUERY [-s:SOURCE] [options] [parameters]
+bloodsalt -q:XQUERY [-s:SOURCE] [options] [parameters]
 ```
 
 `sh tools/build.sh` builds it, and `bloodsalt -?` lists the options.
@@ -16,8 +16,8 @@ bloodsalt -q:QUERY [-s:SOURCE] [options] [parameters]
 | Option | Meaning |
 | --- | --- |
 | `-xsl:FILE` | the stylesheet or package |
-| `-q:FILE` | a query, in XQuery: see [below](#queries) |
-| `-qs:QUERY` | the same, written on the command line |
+| `-q:FILE` | an XQuery: see [below](#xquery) |
+| `-qs:XQUERY` | the same, written on the command line |
 | `-s:FILE` | the source document, `-` for standard input |
 | `-o:FILE` | where the principal result goes; without it, standard output |
 | `-it`, `-it:NAME` | start with `xsl:initial-template` or another named template |
@@ -59,15 +59,15 @@ A name in a namespace is `Q{uri}local`. Static parameters are given in the same 
 bloodsalt -xsl:books.xsl -s:books.xml -o:books.html title="My books" '?years=2020 to 2026' '!indent=no'
 ```
 
-## Queries
+## XQuery
 
 ```sh
 bloodsalt -q:report.xq -s:books.xml -o:report.html max=30
 bloodsalt -s:books.xml '-qs:for $b in //book order by $b/year return <b>{$b/title, $b/year}</b>'
 ```
 
-`-s`, `-o`, `-external`, `-net`, `-xi` and `-t` are as above, and the source is the context item. Parameters are the external variables of the query: `declare variable $max as xs:decimal external;`. What the
-result looks like is for the query to say, `declare option output:method "html";`, or for you, `!method=html`. Otherwise it is XML, with an XML declaration: `-omit` leaves that out. To look at results, `-pretty` is the best:
+`-s`, `-o`, `-external`, `-net`, `-xi` and `-t` are as above, and the source is the context item. Parameters are the external variables of the XQuery: `declare variable $max as xs:decimal external;`. What the
+result looks like is for the XQuery to say, `declare option output:method "html";`, or for you, `!method=html`. Otherwise it is XML, with an XML declaration: `-omit` leaves that out. To look at results, `-pretty` is the best:
 
 ```
 $ bloodsalt '-qs:for $i in 1 to 3 let $x := $i * 2 where $x gt 2 order by -$x return <n>{$x}</n>' -pretty
@@ -75,7 +75,7 @@ $ bloodsalt '-qs:for $i in 1 to 3 let $x := $i * 2 where $x gt 2 order by -$x re
 <n>4</n>
 ```
 
-`import module namespace m = "urn:m" at "m.xqm";` reads the module from where the query is. [XQUERY.md](XQUERY.md) has the rest. [Quotes](#quotes) are as with XPath.
+`import module namespace m = "urn:m" at "m.xqm";` reads the module from where the XQuery is. [XQUERY.md](XQUERY.md) has the rest. [Quotes](#quotes) are as with XPath.
 
 ## XPath on its own
 
@@ -113,7 +113,7 @@ expression looks as if that has happened, the error says so.
 
 ## Stylesheets are programs
 
-Queries are too, though they write only their result. One that you do not trust can read any file that you can, read environment variables, and write files with
+XQueries are too, though they write only their result. One that you do not trust can read any file that you can, read environment variables, and write files with
 `xsl:result-document`. A source document can name external entities, which are read, as with Saxon; `-external:off` turns
 that off. Reading from the web is off until `-net:on`.
 

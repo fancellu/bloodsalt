@@ -420,7 +420,7 @@ fn World.eval_do(mut w: World, k: I, at: u32, n: u32, x: u32) needs { Outside } 
             let (p, m) = w.str_op(e)?
             // Keep what the DTD said about it.
             let flags = if w.names[s.name].ns == 2 && w.local(s.name) == "id" { IS_ID } else { 0 }
-            // No XML parser has seen a query, which would have done this.
+            // No XML parser has seen an XQuery, which would have done this.
             let (p, m) = if flags == IS_ID && w.pr.xq { w.id_text(p, m) } else { (p, m) }
             if w.pr.xq && !is_ncname(w.view(p, m)) { flags = 0 }
             if w.tree { w.put_attr(s.name, s.pfx, p, m, flags)? } else { w.lone(.Attr, s.name, s.pfx, p, m, flags) }
@@ -655,7 +655,7 @@ fn World.eval_do_more(mut w: World, k: I, at: u32, n: u32, x: u32) needs { Outsi
             w.emit(b)?
         },
         .Evaluate => w.evaluate_op(at, x)?,
-        .Enclosed | .TextOf | .Case | .ForX | .Count | .Save | .Rows | .Window | .HashJoin | .Indexed => w.eval_query(k, at, x)?,
+        .Enclosed | .TextOf | .Case | .ForX | .Count | .Save | .Rows | .Window | .HashJoin | .Indexed => w.eval_xquery(k, at, x)?,
         .WherePopulated => {
             let b = w.st.len()
             let e = w.kids[at]

@@ -1,0 +1,91 @@
+namespace salt
+
+/// An XQuery in XQuery 3.1 that is compiled, with all modules that it imports. As with a [[Stylesheet]], it is for as many runs as you like.
+///
+///     let cheap = salt.XQuery.load(CHEAP)?
+///     let html = cheap.param("max", 30i64).run(BOOKS)?
+pub struct XQuery { priv ready: World }
+
+/// What can be said about one run, by name: `cheap.run(BOOKS, output: [("indent", "yes")])`.
+pub struct Ask {
+    /// The document as a text, when it is at no URI.
+    pub text: Option<str> = .None
+    /// Settings for the result that come before those of `declare option output:...`.
+    pub output: Vec<(str, str)> = []
+}
+
+/// Reads and compiles an XQuery. `import module ... at "x.xqm"` starts from where the XQuery is.
+pub fn XQuery.load(uri: SourceUri, how: Setup = Setup {}) -> XQuery needs { Outside } fails { Err } {
+    XQuery.parse(xquery_text(uri.text)?, uri, how)?
+}
+
+/// The same for one in a text. `uri` is what relative URIs in it start from.
+pub fn XQuery.parse(text: str, uri: SourceUri = SourceUri.NONE, how: Setup = Setup {}) -> XQuery needs { Outside } fails { Err } {
+    let w = World.with(how)?
+    w.modules = how.modules.clone()
+    let c = Comp {}
+    // `base` is for an XQuery that has no place of its own.
+    c.sc.base = w.sym(if uri.text.is_empty() { how.base.text } else { uri.text })
+    w.compile_xquery(c, text, uri)?
+    XQuery { ready: w }
+}
+
+/// The XQuery with one of its external variables set: `declare variable $$max external;`. The value is converted as an argument of a function is, as for [[Stylesheet.param]]: a text becomes what
+/// the XQuery declares, an integer a double, and a `Vec` a sequence where that is asked for. A name that the XQuery does not have is an error when it runs. In a namespace it is
+/// `Q{uri}local`.
+pub fn XQuery.param<T: Value>(q: XQuery, name: str, x: T) -> XQuery {
+    let q = q.clone()
+    q.ready.param(name, x)
+    let n = Name.read(name)
+    q.ready.told.push(q.ready.name_in(n.ns, n.local))
+    q
+}
+
+/// The XQuery with something else than a document as its context item, by the rules of [[Value]]: `q.item(order).run()?` for a struct, which is a map for the XQuery.
+pub fn XQuery.item<T: Value>(q: XQuery, x: T) -> XQuery {
+    let q = q.clone()
+    q.ready.item = T.val(x, mut q.ready)
+    q
+}
+
+/// Runs it, with a document as its context item if there is one. The result is a text, written as the XQuery says: as XML when it says nothing.
+pub fn XQuery.run(q: XQuery, source: SourceUri = SourceUri.NONE, ask: Ask = Ask {}) -> str needs { Outside } fails { Err } {
+    let (w, v) = q.answer_in(source, ask)?
+    let w = w
+    w.write_result(v)?
+}
+
+/// The same for a document in a text.
+pub fn XQuery.run_text(q: XQuery, source: str, ask: Ask = Ask {}) -> str needs { Outside } fails { Err } { q.run(SourceUri.NONE, Ask { text: .Some(source.clone()), ..ask.clone() })? }
+
+/// The same as bytes, in the encoding that the XQuery asks for: for files.
+pub fn XQuery.bytes(q: XQuery, source: SourceUri = SourceUri.NONE, ask: Ask = Ask {}) -> Vec<u8> needs { Outside } fails { Err } {
+    let (w, v) = q.answer_in(source, ask)?
+    let w = w
+    w.write_bytes(v, w.main_props())?
+}
+
+/// The same as something of Blood: `count.answer(BOOKS)?.to_integer()?`.
+pub fn XQuery.answer(q: XQuery, source: SourceUri = SourceUri.NONE, ask: Ask = Ask {}) -> Answer needs { Outside } fails { Err } {
+    let (w, v) = q.answer_in(source, ask)?
+    Answer { w, v }
+}
+
+/// Runs it in a world of its own. The time is that of the run.
+fn XQuery.answer_in(q: XQuery, source: SourceUri, ask: Ask) -> (World, Val) needs { Outside } fails { Err } {
+    let w = q.ready.clone()
+    w.set_clock()
+    let on = w.item
+    if on.n > 0 && (ask.text is .Some(_) || !source.text.is_empty()) { fail err("", "there are two context items: that of item(), and a document") }
+    if ask.text is .Some(t) {
+        if !source.text.is_empty() { fail err("", "there are two documents: $source, and a text") }
+        on = w.parse_doc(t)?
+    } else if !source.text.is_empty() { on = w.load_doc(source)? }
+    let v = w.run_xquery(on, ask.output)?
+    (w, v)
+}
+
+/// What is wrong with an XQuery, or nothing: for tests, as [[mistakes]] is for stylesheets. It is only the first mistake.
+pub fn xquery_mistake(text: str, uri: SourceUri = SourceUri.NONE, how: Setup = Setup {}) -> str needs { Outside } {
+    match try { let _ = XQuery.parse(text, uri, how)? } { .Ok(_) => "", .Err(e) => e.show() }
+}

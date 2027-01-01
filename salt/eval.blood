@@ -28,10 +28,11 @@ fn World.deeper(mut w: World) fails { Err } {
 
 /// What to put back when an error is caught.
 @derive(Copy)
-struct Mark { rows: u64, joins: u64, st: u64, vs: u64, loc: u64, args: u64, fp: u64, cx: Focus, xc: XCx, depth: u32, bs: u64, tree: bool, copy_base: u32, anchor: u32 }
+struct Mark { prog: u32, rows: u64, joins: u64, st: u64, vs: u64, loc: u64, args: u64, fp: u64, cx: Focus, xc: XCx, depth: u32, bs: u64, tree: bool, copy_base: u32, anchor: u32 }
 
 fn World.save(w: World) -> Mark {
     Mark {
+        prog: w.prog
         rows: w.rows.len()
         joins: w.joins.len()
         st: w.st.len()
@@ -50,6 +51,7 @@ fn World.save(w: World) -> Mark {
 }
 
 fn World.restore(mut w: World, m: Mark) {
+    w.switch_prog(m.prog)
     w.rows.truncate(m.rows)
     w.joins.truncate(m.joins)
     w.st.truncate(m.st)
@@ -321,7 +323,7 @@ fn World.eval(mut w: World, e: u32) needs { Outside } fails { Err } {
     }
 }
 
-/// In a query every expression has a line. The innermost one is to blame.
+/// In an XQuery every expression has a line. The innermost one is to blame.
 @inline(never)
 fn World.blame(w: World, e: Err, op: u32) -> Err {
     if e.line != 0 || !w.pr.xq { return e.clone() }
@@ -672,7 +674,7 @@ fn World.eval_more(mut w: World, op: Op) needs { Outside } fails { Err } {
             if v.kind is .Builtin { f: b, .. } && b != NONE && w.builtins[b].focus {
                 // It keeps the focus, but no current group and the like.
                 w.bound.push(Bound { cx: w.cx, xc: XCx { out: w.xc.out, temp: w.xc.temp } })
-                w.funs.push(FunVal { kind: .InFocus { f: b, sc, at: (w.bound.len() - 1).to_u32() }, ..v })
+                w.add_fun(FunVal { kind: .InFocus { f: b, sc, at: (w.bound.len() - 1).to_u32() }, ..v })
                 let h = (w.funs.len() - 1).to_u32()
                 w.st.push(.Fun(h))
             } else {
@@ -695,7 +697,7 @@ fn World.eval_more(mut w: World, op: Op) needs { Outside } fails { Err } {
                 w.bound.push(Bound { val: kept })
             }
             let g = FunVal { kind: .User { f: i, at }, arity: w.fns[i].arity, params: w.fns[i].params, ret: w.fns[i].ret }
-            w.funs.push(g)
+            w.add_fun(g)
             w.st.push(.Fun((w.funs.len() - 1).to_u32()))
         },
         .MapOf { at, n } => {
@@ -1055,10 +1057,14 @@ fn World.operand_v(mut w: World, e: u32, v1: bool) -> Option<Item> needs { Outsi
     .Some(x)
 }
 
-fn World.eval_path(mut w: World, a: u32, b: u32) needs { Outside } fails { Err } {
+/// `a/b`. `more` says that another step follows in an XQuery: numbers among the nodes that it is taken from are to blame on that step, as with Saxon.
+fn World.eval_path(mut w: World, a: u32, b: u32, more: bool = false) needs { Outside } fails { Err } {
     let base = w.st.len()
-    // Numbers among the nodes that another step is taken from are to blame on that step, as with Saxon.
-    w.eval(a) catch { e => { fail if w.pr.xq && e.code == "XPTY0018" { Err { code: "XPTY0019", ..e } } else { e } } }
+    if w.pr.xq && w.ops[a] is .Path { a: x, b: y } {
+        w.deeper()?
+        w.eval_path(x, y, true)?
+        w.depth -= 1
+    } else { w.eval(a)? }
     let end = w.st.len()
     let n = end - base
     if n == 0 { return }
@@ -1079,7 +1085,7 @@ fn World.eval_path(mut w: World, a: u32, b: u32) needs { Outside } fails { Err }
     if nodes == total {
         w.sort_nodes(base)
     } else if nodes > 0 {
-        fail err("XPTY0018", "a path gives both nodes and other items")
+        fail err(if more { "XPTY0019" } else { "XPTY0018" }, "a path gives both nodes and other items")
     } else {
         w.expand(base)?
     }
@@ -1624,7 +1630,7 @@ fn World.convert(mut w: World, base: u64, ty: u32, role: u32) fails { Err } {
                 match x {
                     .Fun(f) => {
                         if w.funs[f].arity != n { fail w.misfit(x, ty, role) }
-                        w.funs.push(FunVal { kind: .Coerced(f), arity: n, name: w.funs[f].name, params: at, ret })
+                        w.add_fun(FunVal { kind: .Coerced(f), arity: n, name: w.funs[f].name, params: at, ret })
                         w.st[i] = .Fun((w.funs.len() - 1).to_u32())
                     },
                     .Map(_) | .Arr(_) => {
@@ -1632,7 +1638,7 @@ fn World.convert(mut w: World, base: u64, ty: u32, role: u32) fails { Err } {
                         if !w.item_is(x, s.it) {
                             // Checked entry by entry when it is called.
                             w.bound.push(Bound { val: w.keep_one(x) })
-                            w.funs.push(FunVal { kind: .Partial { f: NONE, at: (w.bound.len() - 1).to_u32(), n: 0 }, arity: 1, params: at, ret })
+                            w.add_fun(FunVal { kind: .Partial { f: NONE, at: (w.bound.len() - 1).to_u32(), n: 0 }, arity: 1, params: at, ret })
                             w.st[i] = .Fun((w.funs.len() - 1).to_u32())
                         }
                     },
@@ -1904,7 +1910,7 @@ fn World.eval_dyn(mut w: World, f: u32, at: u32, n: u32, tail: bool) needs { Out
         vals.push(w.to_vars(b))
     }
     // A plain function in tail position does not need another frame. One that remembers its results has to come back.
-    if tail && g is .Fun(h) && w.funs[h].kind is .User { f: u, at: bound } && w.funs[h].arity == n && !w.fns[u].cache {
+    if tail && g is .Fun(h) && w.funs[h].kind is .User { f: u, at: bound } && w.funs[h].prog == w.prog && w.funs[h].arity == n && !w.fns[u].cache {
         let counts: Vec<u32> = []
         let params = w.funs[h].params
         for i in 0..vals.len() {
@@ -1962,11 +1968,11 @@ fn World.partial(mut w: World, g: Item, at: u32, n: u32) -> Item needs { Outside
         _ => {
             // A map or array: wrap it so that it can be called later.
             w.bound.push(Bound { val: w.keep_one(g) })
-            w.funs.push(FunVal { kind: .Partial { f: NONE, at: (w.bound.len() - 1).to_u32(), n: 0 }, arity: 1 })
+            w.add_fun(FunVal { kind: .Partial { f: NONE, at: (w.bound.len() - 1).to_u32(), n: 0 }, arity: 1 })
             ((w.funs.len() - 1).to_u32(), NONE)
         },
     }
-    w.funs.push(FunVal { kind: .Partial { f, at: b, n }, arity: m, params: ps, ret })
+    w.add_fun(FunVal { kind: .Partial { f, at: b, n }, arity: m, params: ps, ret })
     .Fun((w.funs.len() - 1).to_u32())
 }
 
@@ -1997,6 +2003,14 @@ fn World.call_it(mut w: World, g: Item, vals: Vec<Val>) needs { Outside } fails 
         .Fun(h) => {
             let v = w.funs[h]
             if v.arity != n { fail err("XPTY0004", "a function with ${v.arity} parameters gets $n arguments") }
+            if v.prog != w.prog {
+                // An error leaves this to [[World.restore]].
+                let here = w.prog
+                w.switch_prog(v.prog)
+                w.call_it(g, vals)?
+                w.switch_prog(here)
+                return
+            }
             match v.kind {
                 .User { f, at } => {
                     let vs0 = w.vs.len()

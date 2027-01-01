@@ -1,9 +1,9 @@
-"""Runs the same transformations and queries with Bloodsalt and with Saxon-HE, and compares what they write.
+"""Runs the same transformations and XQueries with Bloodsalt and with Saxon-HE, and compares what they write.
 
     python tools/differential.py [-v] [TEXT]
 
 The stylesheets are the samples of SaxonC (../saxonc-resources) and Saxon's own, with every XML document next to them,
-our own examples, and DocBook from the W3C suite. The queries are in tools/queries.txt, one in a line, and Saxon's samples. The command lines are the same, because the options are. TEXT limits it to cases with
+our own examples, and DocBook from the W3C suite. The XQueries are in tools/xqueries.txt, one in a line, and Saxon's samples. The command lines are the same, because the options are. TEXT limits it to cases with
 that text in the name, and -v shows the differences. Results count as equal when the text is, apart from the numbers in
 generated IDs; so do two failures with the same error code. Two failures with different codes are listed, but only a
 different result, or one where the other fails, makes this script fail.
@@ -41,9 +41,9 @@ def cases():
     for name, options in [("books", ["-s:data/books.xml", "title=Old & red", "?genres='horror', 'science'"]), ("sales", ["-it"]), ("orders", ["-it"]),
                           ("site", ["-s:data/books.xml"]), ("swap", ["-s:data/swap.xml"]), ("swap", ["-s:data/swap.xml", "-im:csv"]), ("../docbook/html/docbook", ["-s:data/article.xml", "section.autolabel=1"])]:
         yield f"examples/{name}.xsl {options[-1]}", [f"-xsl:{ours / 'sheets' / name}.xsl"] + [o.replace("-s:", f"-s:{ours}/") for o in options]
-    for q in (HERE / "tools" / "queries.txt").read_text(encoding="utf-8").splitlines():
+    for q in (HERE / "tools" / "xqueries.txt").read_text(encoding="utf-8").splitlines():
         if q and not q.startswith("# "):
-            yield f"query {q}", ["!method=adaptive", "!item-separator= ", f"-qs:{q}"]
+            yield f"xquery {q}", ["!method=adaptive", "!item-separator= ", f"-qs:{q}"]
     samples = BESIDE / "saxon-he" / "work" / "res" / "samples"
     for q in ["books.xq", "books-to-html.xq", "tour.xq"]:
         yield f"samples/{q}", [f"-q:{samples / 'query' / q}", f"-s:{samples / 'data' / 'books.xml'}"]
@@ -65,7 +65,7 @@ def tidy(text):
     """Takes out what may differ: generated IDs, times, the product's version, and the order of namespace declarations."""
     text = re.sub(r"\bd\d+e\d+\b", "dNeN", text)
     text = re.sub(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?", "TIME", text)
-    for name in ("SAXON HE 13.1", "HE 13.1", "Bloodsalt 0.12.0", "0.12.0"):
+    for name in ("SAXON HE 13.1", "HE 13.1", "Bloodsalt 0.12.1", "0.12.1"):
         text = text.replace(name, "VERSION")
     text = text.replace("file:///", "file:/")
     # Saxon writes one before each of several results.

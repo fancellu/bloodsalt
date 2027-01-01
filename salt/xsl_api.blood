@@ -153,7 +153,7 @@ fn World.run_sheet(mut w: World, r: Start = Start {}) -> Val needs { Outside } f
     if !r.function.is_none() {
         let f = w.start_at(CKey { kind: .Function, name: w.number_of(r.function), n: r.args.len().to_u32() }, "XTDE0041", "function")?
         let g = w.fns[f]
-        w.funs.push(FunVal { kind: .User { f, at: 0 }, arity: g.arity, name: g.name, params: g.params, ret: g.ret })
+        w.add_fun(FunVal { kind: .User { f, at: 0 }, arity: g.arity, name: g.name, params: g.params, ret: g.ret })
         w.call_item(.Fun((w.funs.len() - 1).to_u32()), r.args)?
         w.expand(b)?
         return w.finish_run(b, props, plain)?
@@ -330,6 +330,22 @@ fn World.opt_params(mut w: World, m: u32, name: str) -> Vec<(u32, Val)> fails { 
 const MAX_TRANSFORMS: u32 = 50
 
 @inline(never)
+/// Is there a function in this value, or in a map or an array in it?
+fn World.has_function(w: World, v: Val) -> bool {
+    let todo: Vec<Val> = [v]
+    while (try todo.pop()).ok() is .Some(x) {
+        for i in 0..x.n {
+            match w.val_at(x, i) {
+                .Fun(_) => { return true },
+                .Arr(a) => { for y in w.arr_members(a) { todo.push(y) } },
+                .Map(m) => { for e in w.map_entries(m) { todo.push(w.entries[e].val) } },
+                _ => {},
+            }
+        }
+    }
+    false
+}
+
 fn World.fn_transform(mut w: World, sc: u32, a: Args) needs { Outside } fails { Err } {
     let m = w.arg_map(a, 0)
     let base = own(w.symv(w.scs[sc].base))
@@ -355,12 +371,11 @@ fn World.fn_transform(mut w: World, sc: u32, a: Args) needs { Outside } fails { 
     if w.transforms >= MAX_TRANSFORMS { fail err("FOXT0003", "transform() is called from itself without end") }
     w.transforms += 1
     // Everything that belongs to the running stylesheet is put aside.
-    let old_pr = std.mem.replace(mut w.pr, Prog {})
     let mark = w.save()
-    let gcx = w.gcx
-    let xslt = w.is_xslt
+    let id = w.idle.len().to_u32()
+    w.idle.push(Idle {})
+    w.switch_prog(id)
     let loaded = std.mem.replace(mut w.loaded, Map.new())
-    let formats = std.mem.replace(mut w.formats, [])
     let reported = std.mem.replace(mut w.reported, [])
     let params = std.mem.replace(mut w.params, Map.new())
     // Each transformation has its own time.
@@ -370,16 +385,14 @@ fn World.fn_transform(mut w: World, sc: u32, a: Args) needs { Outside } fails { 
     w.tree = false
     let r: Result<Vec<(str, Val)>, Err> = try { w.transform_with(m, base)? }
     w.transforms -= 1
-    w.pr = old_pr
     w.restore(mark)
-    w.gcx = gcx
-    w.is_xslt = xslt
     w.loaded = loaded
-    w.formats = formats
     w.reported = reported
     w.params = params
     w.now = clock
     let list: Vec<(str, Val)> = match r { .Ok(l) => l, .Err(e) => { fail e } }
+    // Only a function can still ask for it.
+    if !(list.any { z => w.has_function(z.1) }) { w.idle[id] = Idle {} }
     // The function that looks at each result belongs to the stylesheet that called, so it runs when that is back.
     let post: Option<Item> = .None
     if w.option(m, "post-process") is .Some(z) && z.n == 1 { post = .Some(w.val_at(z, 0)) }

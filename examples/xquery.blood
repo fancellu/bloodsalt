@@ -1,14 +1,14 @@
-/// A query in a text, and answers as values of Blood: XQuery for what would be a loop otherwise.
-namespace examples.query
+/// An XQuery in a text, and answers as values of Blood: XQuery for what would be a loop otherwise.
+namespace examples.xquery
 
 const BOOKS: salt.SourceUri = salt.SourceUri.of("app:/data/books.xml")
 
 /// The compiler reads this one too. Leave out a `return`, and `blood check` refuses this program.
-@derive(salt.Xquery)
-struct Queries {
+@derive(salt.XQueries)
+struct Texts {
     shelves: str = """
     declare option output:method "json";
-    declare variable $$max as xs:decimal external := 1000;
+    declare variable $$max as xs:double external := 1000;
     array {
         for $$b in //book
         where $$b/price <= $$max
@@ -24,9 +24,8 @@ struct Shelf { genre: str, books: i64, total: f64 }
 
 fn shelves(max: f64) -> Vec<Shelf> needs { std.sys.Fs, std.sys.Stdio } fails { salt.Err } {
     provide { examples.Folder("examples") } {
-        // As a text it becomes what the query declares: a decimal.
-        let json = salt.Query.parse(Queries {}.shelves)?.param("max", "$max").run(BOOKS)?
-        std.json.decode<Vec<Shelf>>(json) catch { _ => { fail salt.err("", "the query gives something else than shelves: $json") } }
+        let json = salt.XQuery.parse(Texts {}.shelves)?.param("max", max).run(BOOKS)?
+        std.json.decode<Vec<Shelf>>(json) catch { _ => { fail salt.err("", "the XQuery gives something else than shelves: $json") } }
     }
 }
 

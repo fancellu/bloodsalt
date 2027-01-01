@@ -48,8 +48,8 @@ struct Case {
     want: str
     /// It gets the deep document.
     tree: bool = false
-    /// `sheet` is a query.
-    query: bool = false
+    /// `sheet` is an XQuery.
+    xquery: bool = false
 }
 
 /// What is to be done.
@@ -121,7 +121,7 @@ pub fn main() -> u8 {
                 if said[i].is_empty() { continue }
                 bad += 1
                 if said[i].starts_with("HANG") { hung += 1 }
-                std.sys.Stdio.write_out("${cases[i].name}\n    ${said[i]}\n    build/torture/$i.${if cases[i].query { "xq" } else { "xsl" }}\n")?
+                std.sys.Stdio.write_out("${cases[i].name}\n    ${said[i]}\n    build/torture/$i.${if cases[i].xquery { "xq" } else { "xsl" }}\n")?
             }
             let seconds = (std.sys.Clock.wall().ns - from) / 1_000_000_000
             if other.len() > 0 {
@@ -142,15 +142,15 @@ pub fn main() -> u8 {
 
 /// Runs one case, with Bloodsalt or with `other`. The answer is what is wrong with it, or nothing.
 fn attempt(c: Case, i: u64, other: Vec<str>) -> str needs { std.sys.Fs, std.sys.Process } {
-    let file = "build/torture/$i.${if c.query { "xq" } else { "xsl" }}"
+    let file = "build/torture/$i.${if c.xquery { "xq" } else { "xsl" }}"
     let ours: str = if std.os.target() is .Windows { "build/bloodsalt.exe" } else { "build/bloodsalt" }
     let r: Result<std.sys.Output, std.sys.IoError> = try {
         std.sys.write_text(file, c.sheet)?
         let cmd = std.sys.command(if other.len() > 0 { other[0].clone() } else { ours })
         for k in 1..other.len() { std.sys.arg(mut cmd, other[k].clone()) }
-        if other.len() > 0 { std.sys.arg(mut cmd, if c.query { "net.sf.saxon.Query" } else { "net.sf.saxon.Transform" }) }
-        std.sys.arg(mut cmd, if c.query { "-q:$file" } else { "-xsl:$file" })
-        if c.tree { std.sys.arg(mut cmd, "-s:build/torture/deep.xml") } else if !c.query { std.sys.arg(mut cmd, "-it") }
+        if other.len() > 0 { std.sys.arg(mut cmd, if c.xquery { "net.sf.saxon.Query" } else { "net.sf.saxon.Transform" }) }
+        std.sys.arg(mut cmd, if c.xquery { "-q:$file" } else { "-xsl:$file" })
+        if c.tree { std.sys.arg(mut cmd, "-s:build/torture/deep.xml") } else if !c.xquery { std.sys.arg(mut cmd, "-it") }
         std.sys.arg(mut cmd, "-o:build/torture/$i.out")
         std.sys.timeout(mut cmd, LIMIT * SECOND)
         std.sys.Process.run(cmd) catch {
@@ -228,22 +228,22 @@ fn read(text: str) -> Vec<Case> {
     let part: str = ""
     for line in text.lines() {
         if line.is_empty() || line.starts_with("#") { continue }
-        if std.text.join(["[call]", "[do]", "[call in 90]", "[do in 90]", "[nest]", "[repeat]", "[value]", "[deep tree]", "[quick]", "[query call]", "[query nest]", "[query repeat]", "[query]", "[query deep tree]"], "\n").lines().contains(line) {
+        if std.text.join(["[call]", "[do]", "[call in 90]", "[do in 90]", "[nest]", "[repeat]", "[value]", "[deep tree]", "[quick]", "[xquery call]", "[xquery nest]", "[xquery repeat]", "[xquery]", "[xquery deep tree]"], "\n").lines().contains(line) {
             part = own(line)
             continue
         }
         let name = "$part $line"
-        if part.starts_with("[query") {
-            let (want, s) = wanted(line, if part == "[query call]" { ENDLESS } else { "ok" })
-            if part == "[query call]" { s = "declare variable $$gl := local:g(1); declare function local:g($$n) { $s }; local:g(1)" }
-            if !(part == "[query nest]" || part == "[query repeat]") {
-                out.push(Case { name, sheet: s, want, query: true, tree: part == "[query deep tree]" })
+        if part.starts_with("[xquery") {
+            let (want, s) = wanted(line, if part == "[xquery call]" { ENDLESS } else { "ok" })
+            if part == "[xquery call]" { s = "declare variable $$gl := local:g(1); declare function local:g($$n) { $s }; local:g(1)" }
+            if !(part == "[xquery nest]" || part == "[xquery repeat]") {
+                out.push(Case { name, sheet: s, want, xquery: true, tree: part == "[xquery deep tree]" })
                 continue
             }
             let k = s.split("~")
             for n in [FEW, MANY] {
-                let e = if part == "[query nest]" { "${times(k[0], n)}1${times(k[1], n)}" } else { "${k[0]}${times(k[1], n)}${k[2]}" }
-                out.push(Case { name: "$name ($n)", sheet: e, want: if n == FEW { want.clone() } else { ANYTHING }, query: true })
+                let e = if part == "[xquery nest]" { "${times(k[0], n)}1${times(k[1], n)}" } else { "${k[0]}${times(k[1], n)}${k[2]}" }
+                out.push(Case { name: "$name ($n)", sheet: e, want: if n == FEW { want.clone() } else { ANYTHING }, xquery: true })
             }
             continue
         }

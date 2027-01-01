@@ -1,4 +1,4 @@
-"""Times Bloodsalt and Saxon-HE on the stylesheets and queries in tools/benchmark: `python tools/benchmark.py [NAME]...`.
+"""Times Bloodsalt and Saxon-HE on the stylesheets and XQueries in tools/benchmark: `python tools/benchmark.py [NAME]...`.
 
 All but `tiny` run on a document of 60,000 orders (8 MB) that is made here. A time is for the whole job, from reading the
 files to writing the result: with Bloodsalt, with Saxon as a command, and with Saxon in a JVM that has done the same many
@@ -88,18 +88,18 @@ def main():
         (folder / "tiny.xml").write_text("<blood/>")
         for name in names:
             sheet = SHEETS / f"{name}.xsl"
-            query = not sheet.exists()
-            if query:
+            xquery = not sheet.exists()
+            if xquery:
                 sheet = SHEETS / f"{name}.xq"
             source = folder / ("tiny.xml" if name == "tiny" else "orders.xml")
-            files = [f"-q:{sheet}" if query else f"-xsl:{sheet}", f"-s:{source}"]
+            files = [f"-q:{sheet}" if xquery else f"-xsl:{sheet}", f"-s:{source}"]
             ours, theirs = folder / "ours", folder / "theirs"
             a, b = [], []
             # In turns, so that a busy moment does not hit only one of them.
             for i in range(5):
                 a.append(run(differential.OURS + files + [f"-o:{ours}"]))
                 if i % 2 == 0:
-                    b.append(run(saxon + ["net.sf.saxon.Query" if query else "net.sf.saxon.Transform"] + files + [f"-o:{theirs}"]))
+                    b.append(run(saxon + ["net.sf.saxon.Query" if xquery else "net.sf.saxon.Transform"] + files + [f"-o:{theirs}"]))
             warm = float(subprocess.run(saxon + [str(SHEETS / "Warm.java"), str(WARM_SECONDS), str(sheet), str(source)],
                                         capture_output=True, text=True, check=True).stdout)
             texts = [differential.tidy(p.read_text(encoding="utf-8")) for p in (ours, theirs)]

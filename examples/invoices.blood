@@ -1,11 +1,11 @@
-/// A query in a file, with a module: orders in JSON and books in XML become one page of HTML.
+/// An XQuery in a file, with a module: orders in JSON and books in XML become one page of HTML.
 namespace examples.invoices
 
-const INVOICES: salt.SourceUri = salt.SourceUri.of("app:/queries/invoices.xq")
+const INVOICES: salt.SourceUri = salt.SourceUri.of("app:/xqueries/invoices.xq")
 const BOOKS: salt.SourceUri = salt.SourceUri.of("app:/data/books.xml")
 
 fn run() -> str needs { std.sys.Fs, std.sys.Stdio } fails { salt.Err } {
-    provide { examples.Folder("examples") } { salt.Query.load(INVOICES)?.param("free-from", "80").run(BOOKS)? }
+    provide { examples.Folder("examples") } { salt.XQuery.load(INVOICES)?.param("free-from", "80").run(BOOKS)? }
 }
 
 pub fn main() -> u8 fails { std.sys.IoError } { provide { std.sys.Host } { examples.show(try run())? } }

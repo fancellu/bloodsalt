@@ -247,8 +247,8 @@ ok: xs:dayTimeDuration('P' || string-join((1 to 1000000) ! '0') || '1D')
 ok: string-length(normalize-unicode(string-join(((1 to 100000) ! codepoints-to-string(768), (1 to 100000) ! codepoints-to-string(790))), 'NFD'))
 FOCH0004: contains(string-join((1 to 100000) ! '0'), '1', 'http://www.w3.org/2013/collation/UCA?numeric=yes')
 
-# The same for queries: the body of a function local:g($n), which calls it.
-[query call]
+# The same for XQueries: the body of a function local:g($n), which calls it.
+[xquery call]
 <a>{local:g(1)}</a>
 <a b="{local:g(1)}"/>
 element {local:g(1)} {}
@@ -284,7 +284,7 @@ for $a in 1 to 20 for $b in 1 to 20 where $b = local:g($a) return 1
 (1, local:g(1)) = 2
 XQDY0054: $gl
 
-[query nest]
+[xquery nest]
 <a>~</a>
 <a>{~}</a>
 <a b="{~}"/>
@@ -301,7 +301,7 @@ unordered {~}
 ``[`{~}`]``
 count(function() {~})
 
-[query repeat]
+[xquery repeat]
 <a>~<b/>~</a>
 <a>~{1}~</a>
 <a ~ ~/>
@@ -315,13 +315,15 @@ for $a in 1 ~group by $a ~return 1
 "~&lt;~"
 <a b="~{1}~"/>
 switch (1) ~case 2 return 1 ~default return 1
+switch (1) ~case 2 ~return 1 default return 1
+typeswitch (1) case xs:string ~| xs:string ~return 1 default return 1
 typeswitch (1) ~case xs:string return 1 ~default return 1
 try {error()} ~catch a {1} ~catch * {1}
 ``[~`{1}`~]``
 ~(# xs:a #)~{1}
 
 # These have to be quick.
-[query]
+[xquery]
 count(for $i in 1 to 300000 order by -$i return $i)
 count(for $i in 1 to 300000 group by $k := $i mod 1000 return count($i))
 count(<r>{for $i in 1 to 300000 return <a n="{$i}">{$i}</a>}</r>/a)
@@ -331,7 +333,7 @@ exists(for $i in 1 to 1000000000 where $i mod 2 = 0 return $i)
 count(for tumbling window $w in 1 to 300000 start at $s when true() end at $e when $e - $s = 9 return sum($w))
 string-length(string-join(for $i in 1 to 100000 count $c return $c || ""))
 
-[query deep tree]
+[xquery deep tree]
 <r>{.}</r>
 declare copy-namespaces no-preserve, no-inherit; <r>{.}</r>
 count(for $a in //a order by count($a/@*) return $a)

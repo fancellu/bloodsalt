@@ -1,16 +1,16 @@
 namespace salt
 
-// Queries, for what the W3C suite does not look at: the library, lines of errors, what is not worked out, joins, and mistakes that were made once.
+// XQueries, for what the W3C suite does not look at: the library, lines of errors, what is not worked out, joins, and mistakes that were made once.
 
 const LIB: str = "mem:/lib.xqm"
 const LIBRARY: str = "module namespace l = 'urn:l'; declare variable $$l:two := 2; declare %private function l:hidden() { 1 }; declare function l:twice($$x as xs:integer) as xs:integer { $$x * $$l:two + l:hidden() - 1 };"
 const BOOKS: str = "<books><book year='2001'><price>9</price><title>A</title></book><book year='1999'><price>40</price><title>B</title></book><book year='2001'><price>12</price><title>C</title></book></books>"
 
-/// What a query gives, or the code of its error. Files are `mem:/name`.
+/// What an XQuery gives, or the code of its error. Files are `mem:/name`.
 fn asked(text: str, files: Vec<(str, str)> = []) -> str {
     let all = files.clone()
     provide { Files(move all) } {
-        match try { Query.parse(text, SourceUri.of("mem:/main.xq"), Setup { stack: 3_000_000 })?.run(SourceUri.NONE, PLAIN)? } { .Ok(s) => s, .Err(e) => e.code }
+        match try { XQuery.parse(text, SourceUri.of("mem:/main.xq"), Setup { stack: 3_000_000 })?.run(SourceUri.NONE, PLAIN)? } { .Ok(s) => s, .Err(e) => e.code }
     }
 }
 
@@ -18,7 +18,7 @@ const PLAIN: Ask = Ask { output: [("omit-xml-declaration", "yes")] }
 
 test "xquery: one with everything in it" {
     provide { Files([("mem:/books.xml", BOOKS), (LIB, LIBRARY), ("mem:/main.xq", "import module namespace l = 'urn:l' at 'lib.xqm'; declare variable $$max as xs:decimal external := 30; <r>{for $$b in //book where $$b/price < $$max group by $$y := $$b/@year order by $$y return <y n='{$$y}' k='{l:twice(count($$b))}'>{$$b/title}</y>}</r>")]) } {
-        let q = Query.load(SourceUri.of("mem:/main.xq"))?
+        let q = XQuery.load(SourceUri.of("mem:/main.xq"))?
         let books = SourceUri.of("mem:/books.xml")
         assert q.run(books, PLAIN)? == "<r><y n=\"2001\" k=\"4\"><title>A</title><title>C</title></y></r>"
         // Each run is a new one, and a parameter is only in its copy.
@@ -33,28 +33,36 @@ struct Box2 { a: i64 }
 
 test "xquery: answers as something of Blood" {
     provide { Files([]) } {
-        assert Query.parse("sum(1 to 10)")?.answer()?.to_integer()? == .Some(55)
-        assert Query.parse("declare variable $$x external; $$x?a + 1")?.param("x", Box2 { a: 2 }).answer()?.to_number()? == 3.0
-        assert Query.parse("map { 'a': (1, 2)[1] }")?.answer()?.to_json()? == "{\"a\":1}"
-        assert query_mistake("declare option nowhere:method 'json'; 1").starts_with("XPST0081")
-        assert Query.parse("declare option output:method 'json'; [1, true()]")?.run()? == "[1,true]"
+        assert XQuery.parse("sum(1 to 10)")?.answer()?.to_integer()? == .Some(55)
+        assert XQuery.parse("declare variable $$x external; $$x?a + 1")?.param("x", Box2 { a: 2 }).answer()?.to_number()? == 3.0
+        assert XQuery.parse("map { 'a': (1, 2)[1] }")?.answer()?.to_json()? == "{\"a\":1}"
+        assert xquery_mistake("declare option nowhere:method 'json'; 1").starts_with("XPST0081")
+        assert XQuery.parse("declare option output:method 'json'; [1, true()]")?.run()? == "[1,true]"
     }
 }
 
 test "xquery: a context item that is no document" {
     provide { Files([]) } {
-        let q = Query.parse("declare context item as map(*) external; ?a * 2")?
+        let q = XQuery.parse("declare context item as map(*) external; ?a * 2")?
         assert q.item(Box2 { a: 21 }).answer()?.to_integer()? == .Some(42)
         assert try { q.item("x").run()? } is .Err(e) && e.code == "XPTY0004"
+        // There is one, and an XQuery that has its own does not take another.
+        assert try { q.item(Box2 { a: 21 }).run_text("<a/>")? } is .Err(_)
+        assert try { XQuery.parse("declare context item := 42; .")?.run_text("<a/>")? } is .Err(_)
+        assert XQuery.parse("declare context item := 42; .")?.answer()?.to_integer()? == .Some(42)
     }
 }
 
 test "xquery: parameters have to fit" {
     provide { Files([]) } {
-        let q = Query.parse("declare variable $$n as xs:integer external; $$n + 1")?
+        let q = XQuery.parse("declare variable $$n as xs:integer external; $$n + 1")?
         // A text becomes what is declared, and anything else has to be that already.
         assert q.param("n", "41").answer()?.to_integer()? == .Some(42)
         assert try { q.param("n", true).run()? } is .Err(e) && e.code == "XPTY0004"
+        assert try { q.param("n", 1i64).param("m:x", 1i64).run()? } is .Err(h) && h.code == "XPST0008"
+        // As for an argument of a function.
+        let names: Vec<str> = ["a", "b"]
+        assert XQuery.parse("declare variable $$s as xs:string* external; declare variable $$d as xs:double external; count($$s) * $$d")?.param("s", names).param("d", 30i64).answer()?.to_number()? == 60.0
         assert try { q.param("n", "x").run()? } is .Err(f) && f.code == "FORG0001"
         assert try { q.run()? } is .Err(g) && g.code == "XPDY0002"
     }
@@ -63,15 +71,16 @@ test "xquery: parameters have to fit" {
 test "xquery: errors say where they are" {
     provide { Files([(LIB, "module namespace l = 'urn:l';\n\ndeclare function l:f() {\n  1 +\n  'a'\n};")]) } {
         let main = SourceUri.of("mem:/main.xq")
-        assert query_mistake("let $$x := 1\nreturn\n  $$y", main).contains("XPST0008: the variable $$y is not declared at line 3 of mem:/main.xq")
-        assert query_mistake("<a>\n  <b>\n</a>", main).contains("at line 3")
-        assert query_mistake("1 +\n\n", main).contains("XPST0003")
-        let far = try { Query.parse("import module namespace l = 'urn:l' at 'lib.xqm';\nl:f()", main)?.run()? }
+        assert xquery_mistake("let $$x := 1\nreturn\n  $$y", main).contains("XPST0008: the variable $$y is not declared at line 3 of mem:/main.xq")
+        assert xquery_mistake("<a>\n  <b>\n</a>", main).contains("at line 3")
+        assert xquery_mistake("1 +\n\n", main).contains("XPST0003: something is missing at the end at line")
+        assert xquery_mistake("1 + )", main).contains("XPST0003: unexpected \")\" at line 1")
+        let far = try { XQuery.parse("import module namespace l = 'urn:l' at 'lib.xqm';\nl:f()", main)?.run()? }
         assert far is .Err(e) && e.line >= 3 && e.module == LIB && e.code == "XPTY0004"
         // The line is where the expression begins, and not where the one before ends.
-        assert try { Query.parse("let $$x := 1\nreturn\n\n\n1 div 0")?.run()? } is .Err(g) && g.line == 5
+        assert try { XQuery.parse("let $$x := 1\nreturn\n\n\n1 div 0")?.run()? } is .Err(g) && g.line == 5
         // A name that is only missing once everything has been read.
-        assert query_mistake("declare function local:a() {\n  local:b()\n};\nlocal:a()", main).contains("local:b") || query_mistake("declare function local:a() {\n  local:b()\n};\nlocal:a()", main).contains("line 2")
+        assert xquery_mistake("declare function local:a() {\n  local:b()\n};\nlocal:a()", main).contains("local:b") || xquery_mistake("declare function local:a() {\n  local:b()\n};\nlocal:a()", main).contains("line 2")
     }
 }
 
@@ -87,12 +96,12 @@ test "xquery: modules" {
     assert asked("import module namespace l = 'urn:other' at 'lib.xqm'; 1", [(LIB, LIBRARY)]) == "XQST0059"
     assert asked("import module namespace l = 'urn:l' at 'nowhere.xqm'; 1") == "XQST0059"
     provide { Files([(LIB, LIBRARY)]) } {
-        // From where the query is, or from what it says itself, also after the import.
+        // From where the XQuery is, or from what it says itself, also after the import.
         let home = SourceUri.of("mem:/main.xq")
-        assert Query.parse("import module namespace l = 'urn:l' at 'lib.xqm'; l:twice(4)", home, base: SourceUri.of("mem:/elsewhere/x"))?.answer()?.to_integer()? == .Some(8)
-        assert Query.parse("import module namespace l = 'urn:l' at '../lib.xqm'; declare base-uri 'a/b'; l:twice(4)", home)?.answer()?.to_integer()? == .Some(8)
+        assert XQuery.parse("import module namespace l = 'urn:l' at 'lib.xqm'; l:twice(4)", home, base: SourceUri.of("mem:/elsewhere/x"))?.answer()?.to_integer()? == .Some(8)
+        assert XQuery.parse("import module namespace l = 'urn:l' at '../lib.xqm'; declare base-uri 'a/b'; l:twice(4)", home)?.answer()?.to_integer()? == .Some(8)
         // A program can say where a module is.
-        let q = Query.parse("import module namespace l = 'urn:l'; l:twice(4)", SourceUri.NONE, modules: [("urn:l", SourceUri.of(LIB))])?
+        let q = XQuery.parse("import module namespace l = 'urn:l'; l:twice(4)", SourceUri.NONE, modules: [("urn:l", SourceUri.of(LIB))])?
         assert q.answer()?.to_integer()? == .Some(8)
     }
 }
@@ -111,6 +120,7 @@ test "xquery: what nobody needs is not worked out" {
     assert asked("let $$x := error() for $$a in (2, 1) order by $$a return $$a") == "1 2"
     // With a type it has to be looked at, whether somebody uses it or not.
     assert asked("let $$x as xs:integer := 'bad' return 5") == "XPTY0004"
+    assert asked("let $$x as xs:integer := 'bad' return if (true()) then 1 else 2") == "XPTY0004"
     assert asked("some $$x in (1, error()) satisfies $$x = 1") == "true"
     assert asked("every $$x in (2, error()) satisfies $$x = 1") == "false"
     assert asked("(for $$i in 1 to 3 return if ($$i = 2) then error() else $$i)[1]") == "1"
@@ -189,20 +199,36 @@ test "xquery: a code of XSLT is no code of ours" {
     assert asked("try { error(QName('http://www.w3.org/2005/xqt-errors', 'err:XTDE0410')) } catch * { local-name-from-QName($$err:code) }") == "XTDE0410"
 }
 
-test "xquery: a stylesheet inside a query, which has its own rules" {
+test "xquery: a stylesheet inside an XQuery, which has its own rules" {
     let sheet = "<xsl:stylesheet version=\"3.0\" xmlns:xsl=\"http://www.w3.org/1999/XSL/Transform\"><xsl:template match=\"/\"><a x=\"1\"><xsl:attribute name=\"x\">2</xsl:attribute></a></xsl:template></xsl:stylesheet>"
     // Twice the same attribute is fine there, and an error here, also afterwards.
     assert asked("(transform(map { 'stylesheet-location': 's.xsl', 'source-node': document {<r/>} })?output, try { <a>{attribute x {1}, attribute x {2}}</a> } catch err:XQDY0025 { 'twice' })", [("mem:/s.xsl", sheet)]) == "<a x=\"2\"/>twice"
 }
 
-test "xquery: mistakes in XPath that the W3C queries found" {
+test "xquery: a function that came out of a stylesheet" {
+    let inner = "<xsl:stylesheet version=\"3.0\" xmlns:xsl=\"http://www.w3.org/1999/XSL/Transform\" xmlns:f=\"urn:f\" exclude-result-prefixes=\"f\"><xsl:param name=\"g\" select=\"()\"/><xsl:template name=\"t\"><INNER/></xsl:template>"
+    let more = "<xsl:function name=\"f:m\" visibility=\"public\"><xsl:call-template name=\"t\"/></xsl:function><xsl:function name=\"f:bad\" visibility=\"public\"><xsl:call-template name=\"t\"/><xsl:sequence select=\"error()\"/></xsl:function><xsl:function name=\"f:back\" visibility=\"public\"><xsl:param name=\"h\"/><xsl:sequence select=\"$$h(), f:m()\"/></xsl:function><xsl:template name=\"xsl:initial-template\" as=\"item()*\"><xsl:sequence select=\"f:m#0, f:bad#0, f:back#1\"/></xsl:template></xsl:stylesheet>"
+    let files: Vec<(str, str)> = [("mem:/i.xsl", "$inner$more")]
+    let get = "transform(map { 'stylesheet-location': 'i.xsl', 'delivery-format': 'raw' })?output"
+    // It still has its templates, and the rules of its language, and we have ours afterwards, also when it fails.
+    assert asked("let $$f := $get return ($$f[1](), try { $$f[2]() } catch * { 'caught' }, try { <a>{attribute x {1}, attribute x {2}}</a> } catch err:XQDY0025 { 'twice' }, $$f[1]())", files) == "<INNER/>caught twice<INNER/>"
+    // One of ours, called from there.
+    assert asked("declare function local:h() { try { <a>{attribute x {1}, attribute x {2}}</a> } catch err:XQDY0025 { <ours/> } }; let $$f := $get return $$f[3](local:h#0)", files) == "<ours/><INNER/>"
+    // From one stylesheet to another, where both have a template with the same number.
+    assert xslt("<xsl:template name=\"t\"><OUTER/></xsl:template><xsl:template match=\"/\"><r><xsl:variable name=\"f\" select=\"$get\"/><xsl:sequence select=\"$$f[1]()\"/><xsl:call-template name=\"t\"/></r></xsl:template>", "<a/>", files) == "<r><INNER/><OUTER/></r>"
+}
+
+test "xquery: mistakes in XPath that the W3C XQueries found" {
     // A group that takes no part in this turn has nothing from the one before.
     assert asked("matches('babadad', '^((.)?a\\2)+$$')") == "true"
     assert asked("matches('aba', '^((a)|b)*\\2$$')") == "true"
     assert asked("replace('xxab', '(x)\\1((a)|b)*', '[$$3]')") == "[a]"
+    // What `$$3` has is one thing, and what `\\3` sees another.
+    assert asked("replace('xxabb', '(x)\\1((a)?b)*', '[$$3]')") == "[a]"
+    assert asked("matches('babca', '^(((b)|c)a\\3)+$$'), matches('babcab', '^(((b)|c)a\\3)+$$')") == "true false"
     assert asked("format-dateTime(xs:dateTime('2018-01-01T12:00:00-05:00'), '[ZN]', (), (), 'us')") == "EST"
     assert asked("format-dateTime(xs:dateTime('2018-07-01T12:00:00-05:00'), '[ZN]', (), (), 'us')") == "CDT"
-    provide { Files([("mem:/t.json", "[\"a\u{FFFF}\"]")]) } { assert Query.parse("json-doc('mem:/t.json')?1")?.answer()?.to_text()? == "a\\uFFFF" }
+    provide { Files([("mem:/t.json", "[\"a\u{FFFF}\"]")]) } { assert XQuery.parse("json-doc('mem:/t.json')?1")?.answer()?.to_text()? == "a\\uFFFF" }
     // With a time zone of its own, times with and without one can be equal, and then they are one value.
-    provide { Files([]) } { assert Query.parse("count(distinct-values((xs:time('12:00:00'), xs:time('12:00:00+01:00'))))", SourceUri.NONE, tz: 60)?.answer()?.to_integer()? == .Some(1) }
+    provide { Files([]) } { assert XQuery.parse("count(distinct-values((xs:time('12:00:00'), xs:time('12:00:00+01:00'))))", SourceUri.NONE, tz: 60)?.answer()?.to_integer()? == .Some(1) }
 }

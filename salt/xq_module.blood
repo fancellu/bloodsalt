@@ -1,7 +1,7 @@
 namespace salt
 
 // XQuery: modules, and what can be declared at the beginning of one. The expressions are read by the parser of XPath, which
-// asks here (`xq_expr`, `xq_ctor`, `xq_flwor`) for everything that only a query can have.
+// asks here (`xq_expr`, `xq_ctor`, `xq_flwor`) for everything that only an XQuery can have.
 
 const NS_LOCAL: str = "http://www.w3.org/2005/xquery-local-functions"
 const NS_XQ: str = "http://www.w3.org/2012/xquery"
@@ -16,9 +16,9 @@ struct Unknown { op: u32, what: What, name: u32, args: Vec<u32>, n: u32, sc: Sta
 /// An `import module`: the namespace, and where its files may be.
 struct Import { ns: str, at: Vec<str>, pos: u64 }
 
-/// What the compiler knows about a query besides what it knows for XPath. There is one for each module.
+/// What the compiler knows about an XQuery besides what it knows for XPath. There is one for each module.
 struct Xq {
-    /// This is a query, and not XPath.
+    /// This is an XQuery, and not XPath.
     on: bool = false
     /// All modules have been read: a name that is still not known is a mistake.
     done: bool = false
@@ -48,24 +48,24 @@ struct Xq {
     own: Vec<u32> = []
 }
 
-/// What a query runs: its body, and the context item that it declares.
+/// What an XQuery runs: its body, and the context item that it declares.
 @derive(Copy)
-struct Body { e: u32 = NONE, slots: u32 = 0, item: u32 = NONE, item_slots: u32 = 0, types: u32 = NONE, ntypes: u32 = 0 }
+struct Body { e: u32 = NONE, slots: u32 = 0, item: u32 = NONE, item_slots: u32 = 0, types: u32 = NONE, ntypes: u32 = 0, open: bool = true }
 
 /// Names in these namespaces are not for users.
 fn is_reserved_uri(u: str) -> bool { in_list(u, [NS_XML, NS_XS, NS_XSI, NS_FN, NS_MATH, NS_MAP, NS_ARRAY, NS_XQ]) }
 
 // ---- Compiling ------------------------------------------------------------------------------------------------------
 
-/// Compiles a query and all modules that it imports. `c` has the names that it can see from the start.
-fn World.compile_query(mut w: World, c: Comp, text: str, uri: SourceUri = SourceUri.NONE) needs { Outside } fails { Err } {
+/// Compiles an XQuery and all modules that it imports. `c` has the names that it can see from the start.
+fn World.compile_xquery(mut w: World, c: Comp, text: str, uri: SourceUri = SourceUri.NONE) needs { Outside } fails { Err } {
     let c = c.clone()
     w.pr = Prog { xq: true }
     w.is_xslt = false
     let types: Vec<u32> = []
     let before = w.ops.len()
     let main = Body {}
-    w.read_query(mut c, text, uri.text, false, mut main, mut types)?
+    w.read_xquery(mut c, text, uri.text, false, mut main, mut types)?
     let mods: Vec<Comp> = [c]
     // More come while we look at those that are there.
     let i: u64 = 0
@@ -77,12 +77,12 @@ fn World.compile_query(mut w: World, c: Comp, text: str, uri: SourceUri = Source
             for p in places {
                 let u = w.sym(p)
                 if (mods.any { o => o.q.library && o.q.uri == u && o.q.ns == m.ns }) { continue }
-                let t = query_text(p) catch { Err { msg, .. } => { fail w.in_module(mods[i], m.pos, err("XQST0059", "cannot read the module ${m.ns}: $msg")) } }
+                let t = xquery_text(p) catch { Err { msg, .. } => { fail w.in_module(mods[i], m.pos, err("XQST0059", "cannot read the module ${m.ns}: $msg")) } }
                 w.pr.pkgs.push(Pkg {})
                 let d = Comp {}
                 d.sc.pkg = (w.pr.pkgs.len() - 1).to_u32()
                 let none = Body {}
-                w.read_query(mut d, t, p, true, mut none, mut types)?
+                w.read_xquery(mut d, t, p, true, mut none, mut types)?
                 if d.q.ns != m.ns { fail w.in_module(mods[i], m.pos, err("XQST0059", "the module at $p is for the namespace ${d.q.ns}, and not for ${m.ns}")) }
                 mods.push(d)
             }
@@ -102,12 +102,12 @@ fn World.compile_query(mut w: World, c: Comp, text: str, uri: SourceUri = Source
     let (at, n) = w.list(types)
     main.types = at
     main.ntypes = n
-    w.pr.query = main
+    w.pr.xquery = main
     let how = w.output_options()?
     w.pr.pkgs[0].outputs.insert(NONE, how)
 }
 
-/// How the result is written. What the query says itself comes before what a document says that it names.
+/// How the result is written. What the XQuery says itself comes before what a document says that it names.
 fn World.output_options(mut w: World) -> OutProps needs { Outside } fails { Err } {
     let p = OutProps { method: "xml" }
     for o in w.pr.options.clone() {
@@ -120,7 +120,7 @@ fn World.output_options(mut w: World) -> OutProps needs { Outside } fails { Err 
 }
 
 /// Reads one module. Errors get the line that the parser has come to.
-fn World.read_query(mut w: World, mut c: Comp, text: str, uri: str, library: bool, mut main: Body, mut types: Vec<u32>) fails { Err } {
+fn World.read_xquery(mut w: World, mut c: Comp, text: str, uri: str, library: bool, mut main: Body, mut types: Vec<u32>) fails { Err } {
     c.q.on = true
     c.q.library = library
     c.q.uri = w.sym(uri)
@@ -140,7 +140,7 @@ fn World.read_query(mut w: World, mut c: Comp, text: str, uri: str, library: boo
 }
 
 /// The text of a module at a URI. It can say itself what it is written in.
-fn query_text(uri: str) -> str needs { Outside } fails { Err } {
+fn xquery_text(uri: str) -> str needs { Outside } fails { Err } {
     let b = fetch_at(uri)?
     let head: str = ""
     for c in b[..std.num.min(b.len(), 200)] { head.push_scalar(if c < 128 { c.to_u32() } else { 32 }) }
@@ -475,6 +475,7 @@ fn World.declaration(mut w: World, mut c: Comp, mut main: Body, mut types: Vec<u
             c.push_frame(false)
             main.item = w.single(mut c)?
             main.item_slots = c.pop_frame().slots
+            main.open = ext
         } else if !ext { fail c.bad(":= is missing") }
         return true
     }
@@ -699,15 +700,16 @@ fn World.enclosed(mut w: World, mut c: Comp) -> u32 fails { Err } {
 
 // ---- Running --------------------------------------------------------------------------------------------------------
 
-/// Runs the query, with the first item of `on` as its context item. The answer is what it gives, in the heap.
-fn World.run_query(mut w: World, on: Val, settings: [(str, str)]) -> Val needs { Outside } fails { Err } {
-    if !w.pr.xq { fail err("", "there is no query in this World: begin with salt.Query") }
-    if w.pr.ran { fail err("", "a World runs once: get the next one from the Query") }
+/// Runs the XQuery, with the first item of `on` as its context item. The answer is what it gives, in the heap.
+fn World.run_xquery(mut w: World, on: Val, settings: [(str, str)]) -> Val needs { Outside } fails { Err } {
+    if !w.pr.xq { fail err("", "there is no XQuery in this World: begin with salt.XQuery") }
+    if w.pr.ran { fail err("", "a World runs once: get the next one from the XQuery") }
     w.pr.ran = true
     let props = w.pr.pkgs[0].outputs.get_cloned(NONE) ?? OutProps { method: "xml" }
     // A mistake in these is known before anything runs.
     for q in settings { w.set_param(mut props, q.0, q.1, 0, true, "SEPM0016")? }
     w.pr.settings = settings.to_vec()
+    for n in w.told { if !(w.globals.any { g => g.param && g.name == n }) { fail err("XPST0008", "the XQuery has no external variable $$${w.eqname(n)}") } }
     for i in 0..w.globals.len() {
         let g = w.globals[i]
         if !g.param { continue }
@@ -715,15 +717,16 @@ fn World.run_query(mut w: World, on: Val, settings: [(str, str)]) -> Val needs {
         let b = w.st.len()
         w.load(v)
         let role = w.sym("the external variable $$${w.eqname(g.name)}")
-        if v.n == 1 && w.st[b] is .Str { t: .Untyped, .. } { w.convert(b, g.ty, role)? }
+        if w.told.contains(g.name) || v.n == 1 && w.st[b] is .Str { t: .Untyped, .. } { w.convert(b, g.ty, role)? }
         if !w.stack_is(b, g.ty) { fail w.unfit(b, g.ty, role) }
         w.globals[i].val = w.keep(b)
         w.globals[i].state = .Done
     }
-    let q = w.pr.query
+    let q = w.pr.xquery
     w.xc = XCx {}
     w.gcx = Focus {}
     let b = w.st.len()
+    if on.n > 0 && !q.open { fail err("XPTY0004", "the XQuery says itself what its context item is, and not that it is external") }
     if w.first(on) is .Some(it) { w.gcx = Focus { it, has: true } } else if q.item != NONE {
         w.run_expr(q.item, q.item_slots)?
         w.expand(b)?

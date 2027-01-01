@@ -176,7 +176,7 @@ struct ElemSpec {
     base: u32 = 0
     /// What an unprefixed name means in `xsl:element`.
     elem_ns: u32 = 0
-    /// In a query: the namespaces that direct constructors around it declare.
+    /// In an XQuery: the namespaces that direct constructors around it declare.
     outer: u32 = 0
     inherit: bool = true
     copy_ns: bool = true
@@ -195,6 +195,23 @@ struct ResultDoc {
     props: OutProps
     val: Val
     done: bool = false
+}
+
+/// A stylesheet or XQuery that is not running at the moment, with what belongs to it outside of [[Prog]].
+struct Idle { pr: Prog = Prog {}, formats: Vec<DecFormat> = [], is_xslt: bool = false, gcx: Focus = Focus {} }
+
+/// Makes another stylesheet or XQuery the one that runs. `fn:transform` begins one, and a function item that came out of one still needs it: its templates, its
+/// keys, and the rules of its language.
+fn World.switch_prog(mut w: World, to: u32) {
+    if to == w.prog { return }
+    let now = Idle { pr: std.mem.replace(mut w.pr, Prog {}), formats: std.mem.replace(mut w.formats, []), is_xslt: w.is_xslt, gcx: w.gcx }
+    w.idle[w.prog] = now
+    let next = std.mem.replace(mut w.idle[to], Idle {})
+    w.pr = next.pr
+    w.formats = next.formats
+    w.is_xslt = next.is_xslt
+    w.gcx = next.gcx
+    w.prog = to
 }
 
 /// Everything about the stylesheet that is running. `fn:transform` puts another one in its place for a while.
@@ -228,9 +245,9 @@ struct Prog {
     main_props: Option<OutProps> = .None
     /// Settings for the principal result that come before all others.
     settings: Vec<(str, str)> = []
-    /// It is a query, which has some rules and codes of its own.
+    /// It is an XQuery, which has some rules and codes of its own.
     xq: bool = false
-    query: Body = Body {}
+    xquery: Body = Body {}
     /// Its `declare option output:...`: a name, a value, and the namespaces there.
     options: Vec<(str, str, u32)> = []
 }

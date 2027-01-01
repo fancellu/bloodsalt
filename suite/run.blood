@@ -15,7 +15,7 @@ suite qt3|xquery|xslt [SETS] [options]    runs test sets; without SETS all of th
   --limit SECS  how long a test may be silent before it counts as hung: 20
 
 suite xpath EXPR                   evaluates an XPath expression as the QT3 suite does
-suite query QUERY                  the same for a query
+suite xq XQUERY                     the same for an XQuery
 
 Only tests that Saxon-HE 13.1 passes are run. Start it in the root of the repository.
 """

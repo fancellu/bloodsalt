@@ -1,4 +1,4 @@
-# Queries for tools/differential.py, one in a line. Saxon has to give the same.
+# XQueries for tools/differential.py, one in a line. Saxon has to give the same.
 # Left out is what differs for a reason: endless recursion between two functions, where Saxon has no stack left; an error in the middle of `try`, for which Saxon has a code of
 # XSLT; the order of trees that have nothing to do with each other; and errors that Saxon gives no code.
 let $b := <r><i p="3">c</i><i p="1">a</i><i>x</i></r> for $i in $b/i order by xs:int($i/@p) empty greatest, $i return <o>{$i/@p, string($i)}</o>
@@ -224,3 +224,18 @@ let $r := <r>{for $i in 1 to 20 return <x k="{$i mod 5}"/>}</r>/x return count(f
 let $r := (1 to 20) ! xs:date("2020-01-01") return count(for $a in xs:date("2020-01-01") for $b in $r where $b = $a return $b)
 let $r := (1 to 20) ! number("x") return count(for $a in number("x") for $b in $r where $b = $a return $b)
 let $r := (1 to 20) ! xs:anyURI("u" || .) return for $a in ("u3", xs:anyURI("u4")) for $b in $r where $b eq $a return string($b)
+replace("xxabb", "(x)\1((a)?b)*", "[$3]")
+replace("xxabb", "(x)x((a)?b)*", "[$3]")
+matches("babca", "^(((b)|c)a\3)+$"), matches("babcab", "^(((b)|c)a\3)+$")
+matches("aba", "^((a)|b)*\2$"), matches("babadad", "^((.)?a\2)+$"), matches("abab", "^(ab)\1$"), matches("aBab", "^(ab)\1$", "i")
+matches("aabb", "^(a)?(b)?\1\2$"), matches("aaa", "^(a+)\1$"), matches("aaaa", "^(a+)\1$"), replace("abcabc", "(a)(b)?c\1\2", "<$1$2>")
+matches("b", "^(?:b|(a))\1$"), matches("xyzxyz", "^(x(y)(z)?)\1$"), matches("aXbaXb", "^(a(.)b)\1$")
+string-join(tokenize("aabbcd", "(.)\1"), "|"), replace("hello wood", "(.)\1", "<$1>")
+element { QName('http://www.w3.org/XML/1998/namespace', 'foo') } {}
+name(attribute { QName('http://www.w3.org/XML/1998/namespace', 'lang') } {"en"})
+let $x as xs:integer := 'bad' return if (true()) then 1 else 2
+let $x as xs:integer := 'bad' return if (false()) then 1 else 2
+try { error(xs:QName('err:XPTY0018'), 'mine')/x } catch err:XPTY0018 { 'ok' } catch err:XPTY0019 { 'wrong' }
+declare function local:f() { <e/>/(<f/>, 1) }; try { local:f()/x } catch err:XPTY0018 { 'ok' } catch err:XPTY0019 { 'wrong' }
+let $s := '<xsl:stylesheet version="3.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform" xmlns:f="urn:f" exclude-result-prefixes="f"><xsl:template name="t"><ok/></xsl:template><xsl:function name="f:m" visibility="public"><xsl:call-template name="t"/></xsl:function><xsl:template name="xsl:initial-template" as="function(*)"><xsl:sequence select="f:m#0"/></xsl:template></xsl:stylesheet>' return transform(map { 'stylesheet-text': $s, 'delivery-format': 'raw' })?output()
+let $s := '<xsl:stylesheet version="3.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform" xmlns:f="urn:f" exclude-result-prefixes="f"><xsl:decimal-format decimal-separator="," grouping-separator="."/><xsl:key name="k" match="b" use="@n"/><xsl:function name="f:m" visibility="public"><xsl:param name="d"/><xsl:sequence select="format-number(1.5, ''0,0''), key(''k'', ''2'', $d)/@n/string()"/></xsl:function><xsl:template name="xsl:initial-template" as="map(*)"><xsl:sequence select="map { ''f'': f:m#1 }"/></xsl:template></xsl:stylesheet>' let $f := transform(map { 'stylesheet-text': $s, 'delivery-format': 'raw' })?output?f return ($f(document {<a><b n="1"/><b n="2"/></a>}), format-number(1.5, "0.0"), (document {<a><b n="2"/></a>} ! $f(.)))

@@ -101,7 +101,7 @@ enum Op {
     V1Arg { e: u32, how: u8 }
     /// Raise an error found while compiling, if it is ever reached.
     Raise(u32)
-    /// A name in a query that is not known yet: [[World.resolve]] puts something else here.
+    /// A name in an XQuery that is not known yet: [[World.resolve]] puts something else here.
     Later
     /// An XSLT instruction: its operands are in `kids`, with [[NONE]] for those that are missing.
     Do { k: I, at: u32, n: u32, x: u32 }
@@ -269,6 +269,8 @@ enum FunKind {
 @derive(Copy)
 struct FunVal {
     kind: FunKind
+    /// The stylesheet or XQuery that it belongs to: see [[World.switch_prog]].
+    prog: u32 = 0
     arity: u32
     name: u32 = NONE
     params: u32 = NONE
@@ -336,6 +338,9 @@ struct Global {
     /// The package that declares it. Only the one that is run has a global context item.
     pkg: u32 = 0
 }
+
+/// Every function item is made here.
+fn World.add_fun(mut w: World, v: FunVal) { w.funs.push(FunVal { prog: w.prog, ..v }) }
 
 fn World.op(mut w: World, o: Op) -> u32 {
     w.ops.push(o)

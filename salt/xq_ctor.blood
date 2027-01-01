@@ -391,7 +391,7 @@ fn World.xq_name(mut w: World, e: u32, s: ElemSpec, elem: bool) -> (u32, u32) ne
     let u = own(w.uri(n))
     let code = if elem { "XQDY0096" } else { "XQDY0044" }
     if u == NS_XMLNS || w.symv(p) == "xmlns" || !elem && u.is_empty() && w.local(n) == "xmlns" { fail err(code, "$what cannot have to do with xmlns") }
-    if p == 1 && u != NS_XML || p > 1 && u == NS_XML { fail err(code, "the prefix xml and its namespace belong together") }
+    if p == 1 && u != NS_XML || p != 1 && u == NS_XML && (p != 0 || elem) { fail err(code, "the prefix xml and its namespace belong together") }
     if u == NS_XML { p = 1 }
     // An attribute in a namespace needs a prefix, also when it is on its own.
     if !elem && p == 0 && !u.is_empty() { p = w.sym("ns0") }

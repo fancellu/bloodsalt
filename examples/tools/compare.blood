@@ -5,7 +5,7 @@ namespace examples.java
 
 const FOLDER: str = "../saxon-he/work/bin"
 
-const NAMES: [str; 12] = ["Hello", "Xpath", "Query", "Invoices", "Books", "Sales", "Orders", "Site", "Prices", "Errors", "Swap", "Docbook"]
+const NAMES: [str; 12] = ["Hello", "Xpath", "Xquery", "Invoices", "Books", "Sales", "Orders", "Site", "Prices", "Errors", "Swap", "Docbook"]
 
 /// How to run an example in Java. It compiles the file by itself.
 fn java(name: str, folder: str) -> std.sys.Command needs { std.sys.Fs } {

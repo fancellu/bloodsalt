@@ -39,8 +39,8 @@ build/examples/examples hello prices        # or `all`
 | --- | --- |
 | give it two texts and get a text | [hello](#hello-a-text-in-a-text-out) |
 | use XPath without a stylesheet, and get numbers and strings | [xpath](#xpath-values-instead-of-text) |
-| use XQuery, and get structs | [query](#query-answers-from-a-query) |
-| make one page out of XML and JSON, with a module | [invoices](#invoices-a-query-over-xml-and-json) |
+| use XQuery, and get structs | [xquery](#xquery-answers-from-an-xquery) |
+| make one page out of XML and JSON, with a module | [invoices](#invoices-an-xquery-over-xml-and-json) |
 | read files, pass parameters, make HTML | [books](#books-files-and-parameters) |
 | read CSV, make JSON, use the result in my program | [sales](#sales-csv-to-json-and-into-blood) |
 | give it my own structs, make TSV | [orders](#orders-structs-into-a-stylesheet) |
@@ -65,7 +65,7 @@ stylesheets and print the same.
 | `XsltExecutable` | `Stylesheet` |
 | `load30()`, `Xslt30Transformer` | nothing: each `transform` is a run of its own |
 | `XPathCompiler`, `XPathSelector` | `XPath` |
-| `XQueryCompiler`, `XQueryExecutable`, `XQueryEvaluator` | `Query` |
+| `XQueryCompiler`, `XQueryExecutable`, `XQueryEvaluator` | `XQuery` |
 | `setExternalVariable` | `param` |
 | `declareVariable`, `setVariable` | `variable` |
 | `applyTemplates`, `callTemplate` | `transform`, `transform_text`, `transform_to` |
@@ -81,7 +81,7 @@ stylesheets and print the same.
 
 * **`Stylesheet`** is where to begin: `salt.Stylesheet.load(SHEET)?` reads and compiles one, `parse(text)?` does it with a text. Use it as often as you like: `transform` gives the
   result, `transform_to` writes it, `call_function` calls a function in it. `param` gives a copy with a parameter set, and leaves the first as it is.
-* **`Query`** is the same for XQuery: `salt.Query.load(QUERY)?`, then `run` for a text, or `answer` for a value.
+* **`XQuery`** is the same for XQuery: `salt.XQuery.load(MAIN)?`, then `run` for a text, or `answer` for a value.
 * **`XPath`** is a document and questions about it, without a stylesheet: `salt.XPath.load(BOOKS)?`, and then `text`, `number`, `integer`, `holds`, `each`, `json` or `show`, by the type
   of the answer.
 * **`SourceUri`** is where something is to be read, and **`DestinationUri`** where a result is to be written: `salt.SourceUri.of("app:/books.xsl")`, best as a
@@ -265,18 +265,18 @@ static List<Book> readBooks(XPathCompiler xpath, XdmNode doc) throws SaxonApiExc
 
 </details>
 
-## query: answers from a query
+## xquery: answers from an XQuery
 
 What would be a loop with a map in Blood is a few lines of [XQuery](XQUERY.md). This one gives JSON, which becomes structs:
 
-<!-- code examples/query.blood: struct Queries -->
+<!-- code examples/xquery.blood: struct Texts -->
 ```blood
 /// The compiler reads this one too. Leave out a `return`, and `blood check` refuses this program.
-@derive(salt.Xquery)
-struct Queries {
+@derive(salt.XQueries)
+struct Texts {
     shelves: str = """
     declare option output:method "json";
-    declare variable $$max as xs:decimal external := 1000;
+    declare variable $$max as xs:double external := 1000;
     array {
         for $$b in //book
         where $$b/price <= $$max
@@ -288,20 +288,19 @@ struct Queries {
 }
 ```
 
-<!-- code examples/query.blood: fn shelves -->
+<!-- code examples/xquery.blood: fn shelves -->
 ```blood
 fn shelves(max: f64) -> Vec<Shelf> needs { std.sys.Fs, std.sys.Stdio } fails { salt.Err } {
     provide { examples.Folder("examples") } {
-        // As a text it becomes what the query declares: a decimal.
-        let json = salt.Query.parse(Queries {}.shelves)?.param("max", "$max").run(BOOKS)?
-        std.json.decode<Vec<Shelf>>(json) catch { _ => { fail salt.err("", "the query gives something else than shelves: $json") } }
+        let json = salt.XQuery.parse(Texts {}.shelves)?.param("max", max).run(BOOKS)?
+        std.json.decode<Vec<Shelf>>(json) catch { _ => { fail salt.err("", "the XQuery gives something else than shelves: $json") } }
     }
 }
 ```
 
-`max` is an external variable. It goes in with `param`, never into the text of the query, where it could change it.
+`max` is an external variable. It goes in with `param`, never into the text of the XQuery, where it could change it.
 
-<!-- output query -->
+<!-- output xquery -->
 ```
 horror: 3 for 25.7
 science: 1 for 24.0
@@ -309,7 +308,7 @@ science: 1 for 24.0
 
 <details><summary>The same in Java, with Saxon</summary>
 
-<!-- code examples/java/Query.java: public static void main -->
+<!-- code examples/java/Xquery.java: public static void main -->
 ```java
 public static void main(String[] args) throws SaxonApiException {
     Processor saxon = new Processor(false);
@@ -325,11 +324,11 @@ public static void main(String[] args) throws SaxonApiException {
 
 </details>
 
-## invoices: a query over XML and JSON
+## invoices: an XQuery over XML and JSON
 
-Orders are JSON, books are XML, and the result is a page of HTML. The query is a file, and has a module for amounts of money:
+Orders are JSON, books are XML, and the result is a page of HTML. The XQuery is a file, and has a module for amounts of money:
 
-<!-- code examples/queries/invoices.xq -->
+<!-- code examples/xqueries/invoices.xq -->
 ```xquery
 xquery version "3.1";
 
@@ -368,7 +367,7 @@ return
 </html>
 ```
 
-<!-- code examples/queries/money.xqm -->
+<!-- code examples/xqueries/money.xqm -->
 ```xquery
 module namespace money = "urn:example:money";
 
@@ -383,7 +382,7 @@ declare function money:show($amount as xs:double) as xs:string {
 <!-- code examples/invoices.blood: fn run -->
 ```blood
 fn run() -> str needs { std.sys.Fs, std.sys.Stdio } fails { salt.Err } {
-    provide { examples.Folder("examples") } { salt.Query.load(INVOICES)?.param("free-from", "80").run(BOOKS)? }
+    provide { examples.Folder("examples") } { salt.XQuery.load(INVOICES)?.param("free-from", "80").run(BOOKS)? }
 }
 ```
 
@@ -433,7 +432,7 @@ fn run() -> str needs { std.sys.Fs, std.sys.Stdio } fails { salt.Err } {
 ```java
 public static void main(String[] args) throws SaxonApiException, IOException {
     Processor saxon = new Processor(false);
-    XQueryEvaluator q = saxon.newXQueryCompiler().compile(new File("examples/queries/invoices.xq")).load();
+    XQueryEvaluator q = saxon.newXQueryCompiler().compile(new File("examples/xqueries/invoices.xq")).load();
     q.setContextItem(saxon.newDocumentBuilder().build(new File("examples/data/books.xml")));
     q.setExternalVariable(new QName("free-from"), new XdmAtomicValue(new BigDecimal("80")));
     Serializer out = saxon.newSerializer(System.out);

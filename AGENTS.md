@@ -39,7 +39,7 @@ end, and that has to be 0. The first guess about who is to blame was wrong twice
 | Folder | What |
 | --- | --- |
 | `docs/` | a page for each folder below, and `PLAN.md` with the design. Change the page with the code |
-| `salt/` | the engine. `world` and `build` are the data, `xpath` the compiler, `eval` the evaluator, `fn_*` the functions, `xsl_*` everything about stylesheets, `xq_*` about queries |
+| `salt/` | the engine. `world` and `build` are the data, `xpath` the compiler, `eval` the evaluator, `fn_*` the functions, `xsl_*` everything about stylesheets, `xq_*` about XQueries |
 | `examples/` | programs for people to copy, with their stylesheets and data. Helpers are in `examples/tools`: `page` writes them into `docs/EXAMPLES.md` and `docs/CELLAR.md`, and its test fails when these are old. `examples/cellar` has a [workspace of its own](#workspaces), as it needs `http` and `sql` |
 | `files/` | files, URIs and the web, for the two programs below |
 | `cli/` | the command line program |
@@ -48,7 +48,7 @@ end, and that has to be 0. The first guess about who is to blame was wrong twice
 
 Within XSLT: `xsl_load` reads modules, `xsl_decl` settles declarations and packages, `xsl_body` compiles instructions,
 `xsl_run`, `xsl_loops`, `xsl_number` and `xsl_dyn` run them, `xsl_api` starts everything. [docs/SALT.md](docs/SALT.md) lists
-every file, and [docs/XQUERY.md](docs/XQUERY.md#how-it-works) says how queries work.
+every file, and [docs/XQUERY.md](docs/XQUERY.md#how-it-works) says how XQueries work.
 
 ## Rules of the engine
 
@@ -91,11 +91,13 @@ every file, and [docs/XQUERY.md](docs/XQUERY.md#how-it-works) says how queries w
 * **No quadratic surprises.** `base_uri`, `root_of` and `path_of` walk up the tree. Calling one for each node made the
   identity transform quadratic in depth once.
 
-* **XPath and XQuery share a parser, and XSLT and XQuery their instructions.** `c.q.on` says that a query is being read, and `w.pr.xq` that one runs. Rules and codes differ in about 20 places, and each asks for itself. A nested
+* **XPath and XQuery share a parser, and XSLT and XQuery their instructions.** `c.q.on` says that an XQuery is being read, and `w.pr.xq` that one runs. Rules and codes differ in about 20 places, and each asks for itself. A nested
   `fn:transform` has a `Prog` of its own, so it has the rules of XSLT. Run all three suites after a change in `xpath`, `eval` or `xsl_run`.
-* **While `w.tree` is on, a constructor writes at once and a value waits.** So what is in braces in a query is an `I.Enclosed`, which is worked out with `tree` off. No new operation may evaluate a part with `tree` still on.
+* **A function item can outlive the stylesheet that made it**, when `fn:transform` gives one back. So each knows its `prog`, and calling it makes that one run again (`World.switch_prog`). Make them with `w.add_fun`, and put what belongs to one
+  stylesheet into `Prog` or `Idle`, never elsewhere in `World`.
+* **While `w.tree` is on, a constructor writes at once and a value waits.** So what is in braces in an XQuery is an `I.Enclosed`, which is worked out with `tree` off. No new operation may evaluate a part with `tree` still on.
 * **Leaving out work must not leave out an error that has to be there.** `xq_tidy` only does what is safe without knowing more, and `World.mentions` says yes to everything that it does not know. Teach it a new operation, or it gets slower, never wrong.
-  A join that cannot tell, or fails, goes back to comparing all with the `where` as it was written. A float next to a decimal gave no rows once, and no W3C test saw it: `tools/queries.txt` has such cases.
+  A join that cannot tell, or fails, goes back to comparing all with the `where` as it was written. A float next to a decimal gave no rows once, and no W3C test saw it: `tools/xqueries.txt` has such cases.
 
 ## Checking ourselves
 
@@ -116,7 +118,7 @@ every file, and [docs/XQUERY.md](docs/XQUERY.md#how-it-works) says how queries w
 * `unparsed-text-2002` and `2003` read pages from w3.org. Without a network they show up as `LOST`.
 
 * **What an example needs often belongs in the library.** When two examples do the same three lines, `salt/embed.blood` lacks a function. An
-  example that is longer than a page is a sign too. Names from inside the engine (`Xc`, `Comp`) have no place in one. There are three ways in, `Stylesheet`, `Query` and `XPath`, one for each language, and `World` is
+  example that is longer than a page is a sign too. Names from inside the engine (`Xc`, `Comp`) have no place in one. There are three ways in, `Stylesheet`, `XQuery` and `XPath`, one for each language, and `World` is
   inside: do not add another way to do the same. Our own command line program goes in that way too. When it needs something that is not there, every program does, so it goes into the library.
   That move alone put right how `!method=json` works.
 * **`pub` is for programs**, and belongs into `docs/SALT.md`. Everything else in `salt/` has nothing in front of it. It cannot be `priv`: a `priv` method is only for its own file, and `suite/` looks inside.

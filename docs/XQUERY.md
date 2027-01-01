@@ -1,6 +1,6 @@
 # XQuery 3.1
 
-XQuery is XPath with more in it: every XPath expression is a query already. What comes on top is building XML with `<a>{...}</a>`, loops that sort and group, functions and
+XQuery is XPath with more in it: every XPath expression is an XQuery already. What comes on top is building XML with `<a>{...}</a>`, loops that sort and group, functions and
 variables of your own, and modules.
 
 ```xquery
@@ -16,7 +16,7 @@ bloodsalt -q:books.xq -s:books.xml -o:books.html max=30
 bloodsalt -qs:'for $i in 1 to 3 return <n>{$i}</n>' -pretty
 ```
 
-[CLI.md](CLI.md#queries) has the options, [SALT.md](SALT.md#a-query) says how to use it in a program, and [EXAMPLES.md](EXAMPLES.md#query-answers-from-a-query) has two that run. This page says what is
+[CLI.md](CLI.md#xquery) has the options, [SALT.md](SALT.md#an-xquery) says how to use it in a program, and [EXAMPLES.md](EXAMPLES.md#xquery-answers-from-an-xquery) has two that run. This page says what is
 there, how it differs from Saxon, and how it works inside.
 
 ## What is there
@@ -41,7 +41,7 @@ pragmas, which are skipped. `declare function ... external` can be written, but 
 
 Whole jobs on a document of 60,000 orders (8 MB), in seconds, as in [the README](../README.md#java-against-blood). `python tools/benchmark.py join report rebuild windows` does it again.
 
-| Query | Bloodsalt | Saxon as a command | Saxon in a warm JVM |
+| XQuery | Bloodsalt | Saxon as a command | Saxon in a warm JVM |
 | --- | --- | --- | --- |
 | [join](../tools/benchmark/join.xq): 1,500 orders with 1,500 orders | 0.08 | 1.06 | 0.33 |
 | [report](../tools/benchmark/report.xq): filter, group, sort, count | 0.15 | 0.85 | 0.14 |
@@ -59,7 +59,7 @@ XSLT have that too.
 
 XQuery lets a processor leave out what it does not need, and people rely on it. So we do, here and in XPath:
 
-| Query | Gives |
+| XQuery | Gives |
 | --- | --- |
 | `let $x := error() return 5`, also in chains | 5: variables that nobody uses are left out, unless they have a type, which has to be checked |
 | `let $x := error() return if ($rare) then $x else 5` | 5: a `let` goes into the only branch that uses it |
@@ -73,7 +73,7 @@ would have to look.
 ## How it works
 
 `salt/xpath.blood` is the parser for both. It reads characters and not tokens, which is a piece of luck: in most XQuery parsers `<a>` needs a tokenizer that changes its rules in the middle. Here it is one more function. What only
-XQuery has is in files of its own, and `Comp.q` says that this is a query.
+XQuery has is in files of its own, and `Comp.q` says that this is an XQuery.
 
 | File | What |
 | --- | --- |
@@ -82,17 +82,17 @@ XQuery has is in files of its own, and `Comp.q` says that this is a query.
 | `xq_ctor` | constructors |
 | `xq_flwor` | FLWOR: rows, grouping, windows |
 | `xq_tidy` | what nobody needs, and joins |
-| `query` | `salt.Query`, for programs |
+| `xquery` | `salt.XQuery`, for programs |
 
-**Names that come later.** A query can call a function that is declared further down, or in a module that imports this one. Such a name gets an `Op.Later`, and goes on a list. When all modules have been read, each is resolved,
+**Names that come later.** An XQuery can call a function that is declared further down, or in a module that imports this one. Such a name gets an `Op.Later`, and goes on a list. When all modules have been read, each is resolved,
 and its operation is put in that place. So the text is read once. What depends on knowing the function waits as well: converting arguments, the type of the result, and marking tail calls (`finish_fns`).
 
 **Constructors** are the instructions of XSLT, with other rules: the same attribute twice is an error and not the last one, `--` in a comment is not repaired, and `{1}{2}` is `12` where `{1, 2}` is `1 2`. Codes are chosen where the
-error is made, with `w.pr.xq`. Translating them in one place at the end would change errors that a query raises itself.
+error is made, with `w.pr.xq`. Translating them in one place at the end would change errors that an XQuery raises itself.
 
 **What is in braces is worked out as a sequence, and then copied into the tree.** While `World.tree` is on, a constructor writes into the tree at once, and a number waits on the operand stack. So `<a>{1, <b/>}</a>` would come out
 as `<a><b/>1</a>`. XSLT never meets this, because no XPath expression has an element in it. We tried both ways: letting the constructors in braces write straight into the tree, and holding back everything else, takes 30% to 50% less time
-for queries that only build elements. But it has to know about each operation that there is, and what it forgets goes wrong without an error. `<a><b/></a>`, without braces, is not copied in either.
+for XQueries that only build elements. But it has to know about each operation that there is, and what it forgets goes wrong without an error. `<a><b/></a>`, without braces, is not copied in either.
 
 **Two sets of namespaces.** `declare namespace` says what a prefix means, and does not put it into elements. `xmlns:p="..."` on a direct constructor does both, for all constructors inside it. `Xq.outer` is the second one.
 
@@ -115,7 +115,8 @@ XSLT converts in both.
 ## How it came about
 
 On 1 January 2027, in an afternoon. We measured first: the engine as it was, with no XQuery in it, passed 76% of the tests, as XPath and XSLT had most of it already. An experiment of 1,500 lines, which was thrown away, got to 98.8% and
-showed which ideas hold. Gemini Neon attacked the plan, and later the code: 16 findings, each with a query. The worst was a join that lost rows when an `xs:float` met a decimal, with all tests green. Where we disagreed, Saxon decided.
+showed which ideas hold. Gemini Neon attacked the plan, and later the code: 16 findings, each with an XQuery. The worst was a join that lost rows when an `xs:float` met a decimal, with all tests green. Another model, Gemini Carbon,
+had the last look and found 10 more, among them a function item that had lost the stylesheet it came from. Where we disagreed, Saxon decided.
 
-The queries of the W3C also found mistakes in what was there: a group in a regular expression kept what it had in the turn before, `json-doc` refused what JSON allows, `[ZN]` did not know the names of time zones in a country, and HTML left out
+The XQueries of the W3C also found mistakes in what was there: a group in a regular expression kept what it had in the turn before, `json-doc` refused what JSON allows, `[ZN]` did not know the names of time zones in a country, and HTML left out
 CDATA sections in elements of other namespaces. XPath and XSLT have these repairs too.

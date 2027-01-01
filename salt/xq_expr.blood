@@ -153,6 +153,7 @@ fn World.typeswitch(mut w: World, mut c: Comp) -> u32 fails { Err } {
         let types: Vec<u32> = []
         while !last {
             types.push(w.seq_type(mut c)?)
+            w.link(mut c)?
             if !c.eat("|")? { break }
         }
         if !c.word("return")? { fail c.bad("return is missing in typeswitch") }
@@ -189,7 +190,11 @@ fn World.switch(mut w: World, mut c: Comp) -> u32 fails { Err } {
     let cases: Vec<(Vec<u32>, u32)> = []
     while c.word("case")? {
         let list: Vec<u32> = [w.single(mut c)?]
-        while c.word("case")? { list.push(w.single(mut c)?) }
+        w.link(mut c)?
+        while c.word("case")? {
+            list.push(w.single(mut c)?)
+            w.link(mut c)?
+        }
         if !c.word("return")? { fail c.bad("return is missing in switch") }
         cases.push((list, w.single(mut c)?))
     }
@@ -283,7 +288,7 @@ fn referred(r: str, xml11: bool) -> str fails { Err } {
     s
 }
 
-/// A text of a query without its references. In XPath, `&` is only a character.
+/// A text of an XQuery without its references. In XPath, `&` is only a character.
 fn Comp.plain(c: Comp, s: str) -> str fails { Err } {
     if !c.q.on || !s.contains("&") { return own(s) }
     let d = Comp { s: own(s) }

@@ -51,7 +51,7 @@ pub fn Err.show(e: Err) -> str {
 pub fn err(code: str, msg: str) -> Err { Err { code: code.clone(), msg: msg.clone() } }
 
 /// What `system-property('xsl:product-version')` and `bloodsalt -version` say. The same as in every `package.blood`.
-pub const VERSION: str = "0.12.0"
+pub const VERSION: str = "0.12.1"
 
 /// Everything outside the engine.
 pub service Outside {
@@ -361,6 +361,9 @@ struct World {
     modules: Vec<(str, SourceUri)> = []
     /// The stylesheet that is running.
     pr: Prog = Prog {}
+    /// Which one that is, and the others.
+    prog: u32 = 0
+    idle: Vec<Idle> = [Idle {}]
     spare: Vec<Builder> = []
     /// The static base URI of the xsl:copy-of that is running.
     copy_base: u32 = NONE
@@ -386,7 +389,7 @@ struct World {
     ops: Vec<Op> = []
     kids: Vec<u32> = []
     fns: Vec<Func> = []
-    /// The prefix that a function of a query was declared with, by name.
+    /// The prefix that a function of an XQuery was declared with, by name.
     fn_prefix: Map<u32, u32> = Map.new()
     scs: Vec<StaticCx> = []
     builtins: Vec<Builtin> = []
@@ -407,7 +410,7 @@ struct World {
     errors: Vec<Err> = []
     /// The element of the stylesheet that an operation comes from.
     marks: Map<u32, u32> = Map.new()
-    /// The same for a query: a line, and a symbol for the module.
+    /// The same for an XQuery: a line, and a symbol for the module.
     places: Map<u32, (u32, u32)> = Map.new()
     /// Results of functions that always give the same: by function and arguments.
     memo: Map<(u32, u64), Vec<(Vec<Val>, Val)>> = Map.new()
@@ -444,7 +447,9 @@ struct World {
     /// `fn:current-dateTime`.
     now: Item = .Dt { t: .DateTime, tz: 0, ns: 0, s: 0 }
     tz: i16 = 0
-    /// The context item of a query, when it is no document.
+    /// Names of external variables that a program has set with [[XQuery.param]].
+    told: Vec<u32> = []
+    /// The context item of an XQuery, when it is no document.
     item: Val = Val {}
     /// Collections of things that are no documents, by URI.
     collections: Map<str, Val> = Map.new()

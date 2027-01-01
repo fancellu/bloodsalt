@@ -7,7 +7,7 @@ pub fn main() -> u8 needs { std.sys.Threads } {
     provide { std.sys.Host } {
         let args = std.os.args()
         let one = args.len() == 4 && args[0] == "set"
-        if one || args.len() > 1 && (args[0] == "xpath" || args[0] == "query") {
+        if one || args.len() > 1 && (args[0] == "xpath" || args[0] == "xq") {
             // The engine needs a big stack: see `perform` of the command line program.
             return match std.sys.Thread.spawn(args.clone(), std.sys.Thread.Options { stack_bytes: .Some(STACK) }, { move a => run_here(a) }) {
                 .Ok(t) => std.sys.Thread.join(move t),
@@ -42,7 +42,7 @@ pub fn engine() -> salt.World {
 
 /// What a process of [[run_suite]] does: some tests of one set. Or one expression, by hand.
 fn run_here(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio } {
-    if args[0] == "xpath" || args[0] == "query" { return show_result(args[1], args[0] == "query") }
+    if args[0] == "xpath" || args[0] == "xq" { return show_result(args[1], args[0] == "xq") }
     try {
         let wanted: Set<str> = Set.new()
         for x in std.sys.Stdio.read_all_bytes(std.u64.MAX)?.to_str()?.lines() { if !x.is_empty() { let _ = wanted.insert(x.clone()) } }
@@ -61,17 +61,17 @@ fn run_here(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.C
     }
 }
 
-/// `suite xpath EXPR` and `suite query QUERY`, for finding out what went wrong.
-fn show_result(text: str, query: bool) -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio } {
+/// `suite xpath EXPR` and `suite xq XQUERY`, for finding out what went wrong.
+fn show_result(text: str, xquery: bool) -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio } {
     provide { Disk(Places {}) } {
         let w = engine()
         set_clock(mut w)
         let c = salt.Comp {}
         let r: Result<str, salt.Err> = try {
             set_up(w.clone(), salt.NONE, "", mut w, mut c)?
-            if query {
-                w.compile_query(c, text)?
-                let v = w.run_query(salt.Val {}, [])?
+            if xquery {
+                w.compile_xquery(c, text)?
+                let v = w.run_xquery(salt.Val {}, [])?
                 w.load(v)
             } else {
                 let e = w.compile(mut c, text)?

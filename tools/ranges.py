@@ -231,8 +231,8 @@ BODIES = {
     "current-group fn": """<xsl:for-each-group select="R" group-starting-with=".[. mod 50000 = 1]"><xsl:sequence select="count(current-group()), position()"/></xsl:for-each-group>""",
 }
 
-# What only a query has.
-QUERIES = [
+# What only an XQuery has.
+XQUERIES = [
     "count((R, 1))",
     "string-length(string(<a>{R}</a>))",
     "string-length(<a b='{R}'/>/@b)",
@@ -314,7 +314,7 @@ def instruction(name, folder):
     return answers
 
 
-def query(text):
+def xquery(text):
     texts = [re.sub(r"\bR\b", r, text) for r in ("(1 to 150000)", "(1 to 150000)[. > 0]")]
     return [text] + [run(f"-qs:{t}", "!omit-xml-declaration=yes") for t in texts]
 
@@ -322,10 +322,10 @@ def query(text):
 def main():
     bad = 0
     with tempfile.TemporaryDirectory() as folder, ThreadPoolExecutor(12) as pool:
-        jobs = [pool.submit(expression, e) for e in EXPRESSIONS] + [pool.submit(instruction, b, folder) for b in BODIES] + [pool.submit(query, q) for q in QUERIES]
+        jobs = [pool.submit(expression, e) for e in EXPRESSIONS] + [pool.submit(instruction, b, folder) for b in BODIES] + [pool.submit(xquery, q) for q in XQUERIES]
         for job in jobs:
             name, a, b = job.result()
-            if a != b or "TIMEOUT" in a or a.startswith(("XPST", "XTSE", "XQST")) and (name in BODIES or name in QUERIES):
+            if a != b or "TIMEOUT" in a or a.startswith(("XPST", "XTSE", "XQST")) and (name in BODIES or name in XQUERIES):
                 bad += 1
                 print(f"{name}\n    as a range   {a[:140]!r}\n    written out  {b[:140]!r}")
     print(f"{bad} of {len(jobs)} differ")

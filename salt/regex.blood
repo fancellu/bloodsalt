@@ -121,8 +121,6 @@ enum In {
     Jump(u32)
     Save(u32)
     Back(u32)
-    /// Empties the groups from `lo` to `hi`.
-    Forget { lo: u32, hi: u32 }
     /// Remembers the position in a register, and fails if a loop has not moved since.
     Note(u32)
     Moved(u32)
@@ -453,31 +451,7 @@ fn RxParser.class(mut p: RxParser) -> CharSet fails { Err } {
     match minus { .Some(m) => s.minus(m), .None => s }
 }
 
-struct RxGen { prog: Vec<In> = [], regs: u32 = 0, counted: bool = false, backs: bool = false }
-
-/// The first and last group in a part of a pattern, or 0 and 0.
-fn groups_in(nodes: Vec<Rx>, n: u32) -> (u32, u32) {
-    let lo: u32 = 0
-    let hi: u32 = 0
-    let todo: Vec<u32> = [n]
-    while (try todo.pop()).ok() is .Some(i) {
-        match nodes[i] {
-            .Group { a, k } => {
-                if lo == 0 || k < lo { lo = k }
-                if k > hi { hi = k }
-                todo.push(a)
-            },
-            .Cat { a, b } | .Alt { a, b } => {
-                todo.push(a)
-                todo.push(b)
-            },
-            .Rep { a, .. } => todo.push(a),
-            _ => {},
-        }
-    }
-    (lo, hi)
-}
-
+struct RxGen { prog: Vec<In> = [], regs: u32 = 0, counted: bool = false }
 
 /// The parts of a chain of `.Cat` or `.Alt`, which lean to the left, from left to right.
 fn chain(nodes: Vec<Rx>, n: u32) -> Vec<u32> {
@@ -535,11 +509,6 @@ fn RxGen.emit(mut g: RxGen, nodes: Vec<Rx>, n: u32) fails { Err } {
             let _ = g.put(.Save(k * 2 + 1))
         },
         .Rep { a, min, max, greedy } => {
-            // In `((.)?a\\2)+`, the group has nothing when it is left out in the second turn, whatever it had in the first. But in `((a)|b)*\\2` it keeps what it had.
-            if g.backs {
-                let (lo, hi) = groups_in(nodes, a)
-                if lo > 0 { let _ = g.put(.Forget { lo, hi }) }
-            }
             if min > 1000 || max != NONE && max - min > 1000 {
                 // Too many copies: count instead.
                 let r = g.regs
@@ -623,7 +592,7 @@ fn compile_regex(pattern: str, flags: str, xsd10: bool) -> Regex fails { Err } {
         root = p.alternatives()?
         if p.i < p.cs.len() { fail rx_err("a ) without a (") }
     }
-    let g = RxGen { backs: p.backs }
+    let g = RxGen {}
     let _ = g.put(.Save(0))
     g.emit(p.nodes, root)?
     let _ = g.put(.Save(1))
@@ -657,6 +626,9 @@ struct Matcher {
     todo: Vec<Undo> = []
     /// Where each group starts and ends, in bytes; `NOWHERE` when it took no part.
     caps: Vec<u64> = []
+    /// The same for back-references. Nothing puts these back: when the search goes back to where a group started or before that, the group is empty for `\\2`, also when it had
+    /// something in an earlier turn of a loop, and while `$$2` still has that. Saxon does it like this.
+    backs: Vec<u64> = []
     regs: Vec<u64> = []
     /// Places that failed: an instruction and a position, counted from `base`. They stay the same for every start of one search.
     seen: Vec<u64> = []
@@ -682,6 +654,7 @@ fn Regex.run(r: Regex, mut m: Matcher, s: str, at: u64, whole: bool) -> bool fai
     m.todo.clear()
     m.caps.clear()
     for _ in 0..(r.groups.to_u64() + 1) * 2 { m.caps.push(NOWHERE) }
+    m.backs = if r.backs { m.caps.clone() } else { [] }
     m.regs.clear()
     for _ in 0..r.regs { m.regs.push(NOWHERE) }
     m.todo.push(.Go { pc: 0, at })
@@ -705,6 +678,7 @@ fn Regex.run(r: Regex, mut m: Matcher, s: str, at: u64, whole: bool) -> bool fai
             .Go { pc: p, at: j } => {
                 pc = p
                 i = j
+                for k in 0..m.backs.len() / 2 { if m.backs[k * 2] != NOWHERE && m.backs[k * 2] >= j { m.backs[k * 2 + 1] = m.backs[k * 2] } }
             },
         }
         while true {
@@ -753,14 +727,9 @@ fn Regex.run(r: Regex, mut m: Matcher, s: str, at: u64, whole: bool) -> bool fai
                 .Save(k) => {
                     m.todo.push(.Cap { i: k, old: m.caps[k] })
                     m.caps[k] = i
-                    pc += 1
-                },
-                .Forget { lo, hi } => {
-                    for k in lo * 2..hi * 2 + 2 {
-                        if m.caps[k] != NOWHERE {
-                            m.todo.push(.Cap { i: k, old: m.caps[k] })
-                            m.caps[k] = NOWHERE
-                        }
+                    if r.backs {
+                        if k & 1 == 1 { m.backs[k - 1] = m.caps[k - 1] }
+                        m.backs[k] = i
                     }
                     pc += 1
                 },
@@ -798,9 +767,9 @@ fn Regex.run(r: Regex, mut m: Matcher, s: str, at: u64, whole: bool) -> bool fai
                     }
                 },
                 .Back(k) => {
-                    let x = m.caps[k * 2]
-                    let y = m.caps[k * 2 + 1]
-                    if x != NOWHERE && y != NOWHERE {
+                    let x = m.backs[k * 2]
+                    let y = m.backs[k * 2 + 1]
+                    if x != NOWHERE && y != NOWHERE && x < y {
                         let n = y - x
                         if r.fold {
                             let p = x

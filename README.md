@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/banner.png" width="100%" alt="Bloodsalt: an XSLT 3.0, XQuery 3.1 and XPath 3.1 processor written in Blood. No JVM, no libxml, one program of 3 MB. Passes 38,441 W3C tests: every one that Saxon-HE passes. In letters cut from red hatching: below, a template that turns blood into three grains of salt, and at the top right a small query that doubles numbers, groups them and counts.">
+  <img src="docs/banner.png" width="100%" alt="Bloodsalt: an XSLT 3.0, XQuery 3.1 and XPath 3.1 processor written in Blood. No JVM, no libxml, one program of 3 MB. Passes 38,441 W3C tests: every one that Saxon-HE passes. In letters cut from red hatching: below, a template that turns blood into three grains of salt, and at the top right a small XQuery that doubles numbers, groups them and counts.">
 </p>
 
 <p align="center">
@@ -55,9 +55,9 @@ Most tests for XPath are tests for XQuery too. Each counted once, that is 38,441
 
 Error codes must match too. [docs/SUITE.md](docs/SUITE.md) says how strict the comparison is.
 
-The same transformations and queries with both programs, on the samples of SaxonC and Saxon, our own examples, a DocBook article, and 223 queries that are made to hurt, give the same
-output in all 290 cases where Saxon gives a result, apart from generated IDs, times, version names and the order of
-namespace declarations. Where both fail, 14 of 152 errors have another code.
+The same transformations and XQueries with both programs, on the samples of SaxonC and Saxon, our own examples, a DocBook article, and 238 XQueries that are made to hurt, give the same
+output in all 302 cases where Saxon gives a result, apart from generated IDs, times, version names and the order of
+namespace declarations. Where both fail, 14 of 155 errors have another code.
 
 ### Java against Blood
 
@@ -73,7 +73,7 @@ Each time is for the whole job: read the files, compile the stylesheet, transfor
 * **Memory:** 100 to 180 MB against 270 to 1,100 MB. The JVM takes more than it needs when there is plenty.
 
 Measured on a Ryzen 9 7950X with 64 GB, Windows 11 and Java 25, in December 2026. `python tools/benchmark.py` does it again:
-the stylesheets are in [`tools/benchmark`](tools/benchmark). [Queries](docs/XQUERY.md#speed) are about the same, and joins are faster.
+the stylesheets are in [`tools/benchmark`](tools/benchmark). [XQueries](docs/XQUERY.md#speed) are about the same, and joins are faster.
 
 ### What is there
 
@@ -143,7 +143,7 @@ web is off until you allow it. [More about that](docs/CLI.md#stylesheets-are-pro
 | Folder | What | More |
 | --- | --- | --- |
 | [`salt/`](salt) | the engine, a library that you can use in your own programs | [SALT.md](docs/SALT.md) |
-| [`examples/`](examples) | small programs to copy: HTML, JSON, CSV, queries, FpML, DocBook, and the same in Java with Saxon | [EXAMPLES.md](docs/EXAMPLES.md) |
+| [`examples/`](examples) | small programs to copy: HTML, JSON, CSV, XQueries, FpML, DocBook, and the same in Java with Saxon | [EXAMPLES.md](docs/EXAMPLES.md) |
 | [`examples/cellar/`](examples/cellar) | a web server with a database, whose pages and drawings are XSLT | [CELLAR.md](docs/CELLAR.md) |
 | [`files/`](files) | files, URIs and the web, for the two programs | [FILES.md](docs/FILES.md) |
 | [`cli/`](cli) | the command line program | [CLI.md](docs/CLI.md) |

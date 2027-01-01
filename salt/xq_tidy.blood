@@ -1,6 +1,6 @@
 namespace salt
 
-// What is done to a query once all of it is compiled: nothing is worked out that nobody needs, and two lists are not compared pair by pair.
+// What is done to an XQuery once all of it is compiled: nothing is worked out that nobody needs, and two lists are not compared pair by pair.
 // The specification leaves that open. Saxon does it too, so people rely on `let $$x := error() return 5` being 5.
 
 /// How many operations [[World.mentions]] looks at. Then it says yes, which is always safe.
@@ -49,7 +49,8 @@ fn World.let_late(mut w: World, slot: u32, e: u32, body: u32, deep: u32) -> Opti
     match w.ops[body] {
         .If { c, t, e: f } if !w.mentions(c, slot) => {
             let in_t = w.mentions(t, slot)
-            if in_t && w.mentions(f, slot) { return .None }
+            // When nobody uses it, it is only there to be checked, and that whatever the condition says.
+            if in_t == w.mentions(f, slot) { return .None }
             let inner = if in_t { t } else { f }
             let further: Option<u32> = if deep > 0 { w.let_late(slot, e, inner, deep - 1) } else { .None }
             let x = further ?? w.op(.Let { slot, e, body: inner })
@@ -103,7 +104,7 @@ struct JoinSpec {
 /// The items of B by their keys: texts, or numbers. With both, or anything else, it is of no use.
 struct JoinIndex { items: Vec<Item> = [], keys: Map<u64, Vec<u32>> = Map.new(), atoms: Vec<(u32, Item)> = [], text: bool = false, number: bool = false, good: bool = true }
 
-/// Nothing but looking things up and working them out: no function of the query, which could call itself. When it fails, it can be tried in another way.
+/// Nothing but looking things up and working them out: no function of the XQuery, which could call itself. When it fails, it can be tried in another way.
 fn World.is_simple(w: World, e: u32) -> bool {
     match w.ops[e] {
         .Nil | .Lit(_) | .Local(_) | .Global(_) | .Ctx | .Root | .Step { .. } => true,

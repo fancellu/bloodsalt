@@ -8,7 +8,7 @@ import javax.xml.transform.stream.StreamSource;
 import net.sf.saxon.s9api.*;
 
 /**
- * Saxon in a JVM that has warmed up: `Warm SECONDS (STYLESHEET SOURCE)...`, or a query that ends in .xq. Each round does what the command does: read,
+ * Saxon in a JVM that has warmed up: `Warm SECONDS (STYLESHEET SOURCE)...`, or an XQuery that ends in .xq. Each round does what the command does: read,
  * compile, transform and serialize. Prints the median of the last third, when the JIT compiler has done its work.
  */
 public class Warm {
@@ -22,9 +22,9 @@ public class Warm {
                 Processor processor = new Processor(false);
                 ByteArrayOutputStream out = new ByteArrayOutputStream();
                 if (args[k].endsWith(".xq")) {
-                    XQueryEvaluator query = processor.newXQueryCompiler().compile(new File(args[k])).load();
-                    query.setContextItem(processor.newDocumentBuilder().build(new File(args[k + 1])));
-                    query.run(processor.newSerializer(out));
+                    XQueryEvaluator xquery = processor.newXQueryCompiler().compile(new File(args[k])).load();
+                    xquery.setContextItem(processor.newDocumentBuilder().build(new File(args[k + 1])));
+                    xquery.run(processor.newSerializer(out));
                 } else {
                     XsltExecutable sheet = processor.newXsltCompiler().compile(new StreamSource(new File(args[k])));
                     XdmNode source = processor.newDocumentBuilder().build(new File(args[k + 1]));
