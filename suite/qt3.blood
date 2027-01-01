@@ -220,7 +220,7 @@ fn result_text(mut w: salt.World, o: Outcome, as_said: bool) -> str fails { salt
     let k = w.st.len()
     w.load(o.val)
     // An XQuery can say itself how it is written.
-    let p = if as_said { w.main_props() } else { salt.OutProps { method: "xml", omit: "yes", indent: "no" } }
+    let p = if as_said { w.main_props()? } else { salt.OutProps { method: "xml", omit: "yes", indent: "no" } }
     let s: str = match try w.serialize(k, p) {
         .Ok(s) => s.clone(),
         // Characters that only XML 1.1 has.
@@ -261,8 +261,7 @@ pub fn check(cat: salt.World, n: u32, dir: str, mut w: salt.World, mut c: salt.C
                 .None => {
                     if what == "error" || o.text is .Some(_) { return "no error, but $want was expected" }
                     // The error is to come when the result is written.
-                    let p = w.main_props()
-                    return match try w.write(o.val, p) {
+                    return match try { w.write(o.val, w.main_props()?)? } {
                         .Ok(_) => "no error, but $want was expected",
                         .Err(e) => if want == "*" || e.code == want { "" } else { "error ${e.code} instead of $want: ${e.msg}" },
                     }

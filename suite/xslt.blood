@@ -207,7 +207,7 @@ fn perform(cat: salt.World, t: u32, env: u32, dir: str, set_uri: salt.SourceUri,
     }
     let o = Outcome { val: v }
     if text {
-        let p = w.main_props()
+        let p = w.main_props()?
         o.text = .Some(w.write(v, p)?)
     }
     o
@@ -296,13 +296,13 @@ fn check_xslt(cat: salt.World, n: u32, dir: str, set_uri: salt.SourceUri, mut w:
                 .Some(f) => file_text(dir, f) catch { e => { return "$f: ${e.msg}" } },
                 .None => text_of(cat, n),
             }
-            let got: str = match o.text { .Some(s) => s.clone(), .None => { let p = w.main_props(); w.write(o.val, p) catch { salt.Err { code, msg, .. } => { return "$code $msg" } } } }
+            let got: str = match o.text { .Some(s) => s.clone(), .None => try { w.write(o.val, w.main_props()?)? } catch { salt.Err { code, msg, .. } => { return "$code $msg" } } }
             // The catalog is not careful about line breaks at either end. All that is between must be the same.
             if salt.own(salt.trim_ws(got)) == salt.own(salt.trim_ws(want)) { return "" }
             return "serialized ${salt.show_short(got)} is not ${salt.show_short(want)}"
         },
         "serialization-matches" => {
-            let got: str = match o.text { .Some(s) => s.clone(), .None => { let p = w.main_props(); w.write(o.val, p) catch { salt.Err { code, msg, .. } => { return "$code $msg" } } } }
+            let got: str = match o.text { .Some(s) => s.clone(), .None => try { w.write(o.val, w.main_props()?)? } catch { salt.Err { code, msg, .. } => { return "$code $msg" } } }
             let flags = attr(cat, n, "flags") ?? ""
             let r = salt.compile_regex(text_of(cat, n), flags, false) catch { salt.Err { msg, .. } => { return msg } }
             let m = salt.Matcher {}

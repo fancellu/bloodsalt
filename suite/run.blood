@@ -231,7 +231,7 @@ fn run_set(kind: str, root: str, b: Batch, limit: u64) -> Batch needs { std.sys.
 
 fn one_process(kind: str, root: str, set: str, tests: Vec<str>, limit: u64, mut h: Heard) -> End needs { std.sys.Process } fails { std.sys.IoError } {
     let cmd = std.sys.command(if std.os.target() is .Windows { "build/suite.exe" } else { "build/suite" })
-    for a in ["set", kind.clone(), root.clone(), set.clone()] { std.sys.arg(mut cmd, a.clone()) }
+    for a in ["set", kind.clone(), root.clone(), set.clone()] { std.sys.arg(mut cmd, a) }
     let c = std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped())?
     let r: Result<bool, std.sys.IoError> = try {
         let names: [u8] = std.text.join(tests, "\n")

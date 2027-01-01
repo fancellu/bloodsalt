@@ -508,8 +508,8 @@ fn World.show_test(w: World, i: u32) -> str {
     }
 }
 
-fn World.show_ity(w: World, i: u32) -> str {
-    match w.itys[i] {
+fn World.show_ity(w: World, ty: u32) -> str {
+    match w.itys[ty] {
         .Any => "item()",
         .Atom(t) => "xs:${t.name()}",
         .Node(t) => w.show_test(t),

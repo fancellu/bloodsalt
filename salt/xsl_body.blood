@@ -190,9 +190,9 @@ fn World.content(mut w: World, mut x: Xc, n: u32, from: u32) -> u32 needs { Outs
     w.do_op(if special { .BodyIf } else { .Body }, list, 0)
 }
 
-/// Is there anything that counts from `c` on?
-fn World.more_content(mut w: World, x: Xc, c: u32) -> bool {
-    let c = c
+/// Is there anything that counts from `first` on?
+fn World.more_content(mut w: World, x: Xc, first: u32) -> bool {
+    let c = first
     while c != NONE {
         if w.nodes[c].kind is .Elem && !x.gone.contains(c) && !w.is_xsl(c, "fallback") && !w.is_xsl(c, "on-empty") && !w.is_xsl(c, "catch") { return true }
         if w.nodes[c].kind is .Text && w.text_counts(c) { return true }
@@ -1028,7 +1028,7 @@ fn World.try_op(mut w: World, mut x: Xc, n: u32) -> u32 needs { Outside } fails 
     w.do_op(.Try, [body, at, catches.len().to_u32()], if w.yes(x, n, "rollback-output", true)? { 1 } else { 0 })
 }
 
-fn World.number(mut w: World, mut x: Xc, n: u32) -> u32 needs { Outside } fails { Err } {
+fn World.number(mut w: World, mut x: Xc, n: u32) -> u32 fails { Err } {
     let s = NumSpec { v1: x.c.sc.v1 }
     s.value = w.opt_expr(mut x, n, "value")?
     s.select = w.opt_expr(mut x, n, "select")?
@@ -1383,7 +1383,7 @@ fn World.compile_accumulator(mut w: World, mut x: Xc, t: Todo) needs { Outside }
 }
 
 /// Compiles the patterns of template rules, and sorts them.
-fn World.finish_modes(mut w: World, mut x: Xc, p: u32, alls: Vec<Todo>) needs { Outside } fails { Err } {
+fn World.finish_modes(mut w: World, mut x: Xc, p: u32, alls: Vec<Todo>) fails { Err } {
     for a in alls {
         if !w.pr.pkgs[p].comps.contains(CKey { kind: .Mode, name: a.orig }) && w.pr.pkgs[p].declared_modes { fail w.at_node("XTSE3085", a.node, "the mode ${if a.orig == NONE { "#unnamed" } else { w.eqname(a.orig) }} is not declared") }
     }

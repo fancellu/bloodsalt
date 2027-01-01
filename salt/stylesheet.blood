@@ -33,8 +33,8 @@ pub fn Stylesheet.parse(text: str, uri: SourceUri = SourceUri.NONE, how: Setup =
 }
 
 /// The same with what a world has been told before.
-fn World.stylesheet(move w: World, uri: SourceUri) -> Stylesheet needs { Outside } fails { Err } {
-    let w = w
+fn World.stylesheet(move empty: World, uri: SourceUri) -> Stylesheet needs { Outside } fails { Err } {
+    let w = empty
     w.compile_sheet(uri)?
     Stylesheet { ready: w }
 }
@@ -49,8 +49,8 @@ fn Stylesheet.to_world(s: Stylesheet) -> World needs { Outside } {
 /// The stylesheet with a parameter set: `books.param("title", "Old & red").transform(BOOKS)?`. A text becomes what the stylesheet declares, be it a
 /// string, a number or a date. Anything else goes by the rules of [[Value]]. The name can be `Q{uri}local`, for one in a namespace. This gives another
 /// stylesheet, and the one that you have stays without the parameter.
-pub fn Stylesheet.param<T: Value>(s: Stylesheet, name: str, x: T) -> Stylesheet {
-    let s = s.clone()
+pub fn Stylesheet.param<T: Value>(compiled: Stylesheet, name: str, x: T) -> Stylesheet {
+    let s = compiled.clone()
     s.ready.param(name, x)
     s
 }
@@ -63,9 +63,9 @@ pub fn Stylesheet.transform(s: Stylesheet, source: SourceUri = SourceUri.NONE, r
 
 /// The same for a document in a text.
 pub fn Stylesheet.transform_text(s: Stylesheet, source: str, run: Run = Run {}) -> str needs { Outside } fails { Err } {
-    let run = run.clone()
-    run.text = .Some(source.clone())
-    s.transform(SourceUri.NONE, run)?
+    let with_text = run.clone()
+    with_text.text = .Some(source.clone())
+    s.transform(SourceUri.NONE, with_text)?
 }
 
 /// The same when you want to know what it said on the way, whether it went well or not.
@@ -92,16 +92,16 @@ pub struct Results {
 pub fn Stylesheet.results(s: Stylesheet, source: SourceUri = SourceUri.NONE, run: Run = Run {}) -> Results needs { Outside } fails { Err } {
     let w = s.to_world()
     let v = w.run_on(source, run)?
-    let main = w.write_bytes(v, w.main_props())?
+    let main = w.write_bytes(v, w.main_props()?)?
     Results { main, is_blank: w.is_blank(v), others: w.result_files()? }
 }
 
 /// Applies it to a document, or to `SourceUri.NONE`, and stores the results: that of the stylesheet itself at `out`, and those of `xsl:result-document` next to it.
 /// `Outside.store` does the writing. The answer is where everything is.
 pub fn Stylesheet.transform_to(s: Stylesheet, source: SourceUri, out: DestinationUri, run: Run = Run {}) -> Vec<DestinationUri> needs { Outside } fails { Err } {
-    let run = run.clone()
-    run.base_out = out.clone()
-    let r = s.results(source, run)?
+    let to_there = run.clone()
+    to_there.base_out = out.clone()
+    let r = s.results(source, to_there)?
     let list: Vec<(DestinationUri, Vec<u8>)> = []
     // A stylesheet that writes all of it with xsl:result-document has nothing else to say.
     if !r.is_blank || r.others.len() == 0 { list.push((out.clone(), r.main.clone())) }
@@ -127,31 +127,31 @@ pub fn Stylesheet.call_function<T: Arguments>(s: Stylesheet, name: Name, args: T
 pub struct Answer { priv w: World, priv v: Val }
 
 /// The first item as text; empty when there is none.
-pub fn Answer.to_text(move a: Answer) -> str fails { Err } {
-    let a = a
+pub fn Answer.to_text(move given: Answer) -> str fails { Err } {
+    let a = given
     a.w.to_text(a.v)?
 }
 
 /// The first item as a number: NaN when it is none.
-pub fn Answer.to_number(move a: Answer) -> f64 fails { Err } {
-    let a = a
+pub fn Answer.to_number(move given: Answer) -> f64 fails { Err } {
+    let a = given
     a.w.to_number(a.v)?
 }
 
 /// The first item as an integer, when it is one that an `i64` can hold.
-pub fn Answer.to_integer(move a: Answer) -> Option<i64> fails { Err } {
-    let a = a
+pub fn Answer.to_integer(move given: Answer) -> Option<i64> fails { Err } {
+    let a = given
     a.w.to_integer(a.v)?
 }
 
 /// A map, an array or a single value, written as JSON: for `std.json.decode`.
-pub fn Answer.to_json(move a: Answer) -> str fails { Err } {
-    let a = a
+pub fn Answer.to_json(move given: Answer) -> str fails { Err } {
+    let a = given
     a.w.write(a.v, OutProps { method: "json" })?
 }
 
 /// All of it, whatever it is, for people.
-pub fn Answer.show(move a: Answer) -> str fails { Err } {
-    let a = a
+pub fn Answer.show(move given: Answer) -> str fails { Err } {
+    let a = given
     a.w.show(a.v)?
 }

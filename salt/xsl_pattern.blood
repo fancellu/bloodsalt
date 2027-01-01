@@ -22,6 +22,7 @@ enum Pat {
     Paren { p: u32, up: u32, at: u32, n: u8, deep: bool }
 }
 
+@derive(Copy)
 struct Pattern {
     p: u32
     slots: u32 = 0
@@ -85,10 +86,10 @@ fn World.pattern_union(mut w: World, mut c: Comp, base: u32) -> u32 fails { Err 
     a
 }
 
-fn World.pattern_inter(mut w: World, mut c: Comp, base: u32) -> u32 fails { Err } {
-    let a = w.pattern_path(mut c, base)?
-    let alone = base == NONE && (c.sees_word("intersect")? || c.sees_word("except")?)
-    let base = base
+fn World.pattern_inter(mut w: World, mut c: Comp, above: u32) -> u32 fails { Err } {
+    let a = w.pattern_path(mut c, above)?
+    let alone = above == NONE && (c.sees_word("intersect")? || c.sees_word("except")?)
+    let base = above
     if alone {
         // Both sides are relative to one node.
         base = w.pat(.Here)
@@ -193,10 +194,10 @@ fn World.pattern_path(mut w: World, mut c: Comp, base: u32) -> u32 fails { Err }
     w.pattern_steps(mut c, base, false)?
 }
 
-/// Steps from here on; `up` is what comes before.
-fn World.pattern_steps(mut w: World, mut c: Comp, up: u32, deep: bool) -> u32 fails { Err } {
-    let up = up
-    let deep = deep
+/// Steps from here on; `above` is what comes before.
+fn World.pattern_steps(mut w: World, mut c: Comp, above: u32, any_depth: bool) -> u32 fails { Err } {
+    let up = above
+    let deep = any_depth
     while true {
         w.link(mut c)?
         up = w.pattern_step(mut c, up, deep)?
@@ -211,8 +212,8 @@ fn World.pattern_steps(mut w: World, mut c: Comp, up: u32, deep: bool) -> u32 fa
 
 /// Makes a pattern start from `here` that was read as one that can start anywhere. Reading it again would double the work with
 /// each pair of parentheses.
-fn World.rebase(mut w: World, p: u32, here: u32) {
-    let todo: Vec<u32> = [p]
+fn World.rebase(mut w: World, pat: u32, here: u32) {
+    let todo: Vec<u32> = [pat]
     while (try todo.pop()).ok() is .Some(q) {
         match w.pats[q] {
             .Union { a, b } | .Inter { a, b } | .Except { a, b } => {
@@ -476,9 +477,9 @@ fn World.pat_match(mut w: World, p: u32, x: Item) -> bool needs { Outside } fail
 }
 
 /// Does `up` match this node, or with `deep` it or one above it? [[NONE]] is what a root without a document hangs from.
-fn World.up_fits(mut w: World, up: u32, i: u32, deep: bool) -> bool needs { Outside } fails { Err } {
-    if i == NONE { return w.pats[up] is .Here && w.anchor == NONE }
-    let i = i
+fn World.up_fits(mut w: World, up: u32, from: u32, deep: bool) -> bool needs { Outside } fails { Err } {
+    if from == NONE { return w.pats[up] is .Here && w.anchor == NONE }
+    let i = from
     while i != NONE {
         if w.pat_match(up, .Node(i))? { return true }
         if !deep { return false }

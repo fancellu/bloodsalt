@@ -85,7 +85,7 @@ fn World.fn_date(mut w: World, g: Builtin, sc: u32, a: Args) fails { Err } {
                 let day: i64 = if type_of(x) is .Time && w.now is .Dt { s: n, .. } { n - floor_mod(n, DAY) } else { 0 }
                 abbr = zone_in(place, s + day - tz.to_i64() * 60, tz)
             }
-            let r = format_dt(s, ns, tz, g.part, w.arg_str(a, 1), w.arg_str(a, 2), w.arg_str(a, 3), abbr)?
+            let r = format_dt(s, ns, tz, g.part, Picture { text: w.arg_str(a, 1), lang: w.arg_str(a, 2), calendar: w.arg_str(a, 3), zone: abbr })?
             w.push_str(r)
         },
         .ParseIetf => {
@@ -171,12 +171,9 @@ fn Scan.spaces(mut c: Scan) -> bool {
 
 /// Letters from here, in lower case.
 fn Scan.letters(mut c: Scan) -> str {
-    let out: str = ""
-    while std.text.is_ascii_alpha(c.peek()) {
-        out.push_byte(std.text.ascii_lower(c.peek()))
-        c.i += 1
-    }
-    out
+    let from = c.i
+    while std.text.is_ascii_alpha(c.peek()) { c.i += 1 }
+    std.text.ascii_lower_str(std.text.from_utf8_slice(c.b[from..c.i]) ?? "")
 }
 
 /// Spaces, or a hyphen with or without spaces.

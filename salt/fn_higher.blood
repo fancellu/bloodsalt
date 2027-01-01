@@ -46,7 +46,7 @@ fn World.fn_higher(mut w: World, g: Builtin, sc: u32, a: Args) needs { Outside }
             let n = w.arg_int(a, 1)
             if n < 0 || n > 1_000_000 { return }
             let c = Comp { sc: w.scs[sc], xslt: w.is_xslt || w.at_compile, is_static: w.at_compile }
-            if w.fn_item(mut c, name, n.to_u32())? is .Some(f) {
+            if w.fn_item(mut c, name, n.to_u32()) is .Some(f) {
                 // The package's own function, even where something overrides it.
                 let k = CKey { kind: .Function, name, n: n.to_u32() }
                 if w.funs[f].kind is .User { .. } && w.pr.pkgs[c.sc.pkg].own.get_cloned(k) is .Some(at) {

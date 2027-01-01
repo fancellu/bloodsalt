@@ -53,12 +53,12 @@ fn World.abandon(mut w: World, height: u64) {
 }
 
 /// Adds a node to the open element. Its `end` is itself.
-priv fn put(mut w: World, n: Node) -> u32 {
+priv fn put(mut w: World, node: Node) -> u32 {
     let k = w.bs.len() - 1
     if w.bs[k].tail.len() > 0 { w.end_text() }
     let id = w.bs[k].nodes.len().to_u32()
     let depth = w.bs[k].open.len()
-    let n = n
+    let n = node
     n.end = id + 1
     w.bs[k].doc = false
     if depth > 0 {

@@ -34,18 +34,16 @@ fn zone_at(name: str, t: i64) -> Option<ZoneTime> {
     let kind: u64 = 0
     let v: i64 = 0
     let neg = false
-    let past = false
-    for c in b {
+    let past = for c in b {
         if c == '-' { neg = true } else if c >= 'A' && c <= 'Z' {
             now += if neg { -v } else { v }
-            if now > t {
-                past = true
-                break
-            }
+            if now > t { break true }
             kind = (c - 'A').to_u64()
             v = 0
             neg = false
         } else { v = v * 36 + (if c <= '9' { c - '0' } else { c - 'a' + 10 }).to_i64() }
+    } else {
+        false
     }
     // After the last change that is known, the rule goes on.
     if !past && !parts[3].is_empty() && by_rule(parts[3], t) is .Some(z) { return .Some(z) }

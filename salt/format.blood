@@ -47,11 +47,11 @@ fn ordinal_suffix(n: i64) -> str {
     match n % 10 { 1 => "st", 2 => "nd", 3 => "rd", _ => "th" }
 }
 
-fn roman(n: i64) -> str {
-    if n <= 0 || n > 9999 { return "$n" }
+fn roman(number: i64) -> str {
+    if number <= 0 || number > 9999 { return "$number" }
     let vals: [i64; 13] = [1000, 900, 500, 400, 100, 90, 50, 40, 10, 9, 5, 4, 1]
     let marks: [str; 13] = ["m", "cm", "d", "cd", "c", "xc", "l", "xl", "x", "ix", "v", "iv", "i"]
-    let n = n
+    let n = number
     let out: str = ""
     for i in 0..vals.len() {
         while n >= vals[i] {
@@ -62,8 +62,8 @@ fn roman(n: i64) -> str {
     out
 }
 
-fn in_letters(n: i64, letters: str) -> str {
-    if n <= 0 { return "$n" }
+fn in_letters(number: i64, letters: str) -> str {
+    if number <= 0 { return "$number" }
     let cs: Vec<u32> = []
     for c in letters.chars() {
         let u: u32 = c
@@ -71,7 +71,7 @@ fn in_letters(n: i64, letters: str) -> str {
     }
     let k = cs.len().to_i64()
     let ds: Vec<u32> = []
-    let n = n
+    let n = number
     while n > 0 {
         ds.push(cs[((n - 1) % k).to_u64()])
         n = (n - 1) / k
@@ -122,20 +122,20 @@ const HIRAGANA_I: str = "いろはにほへとちりぬるをわかよたれそ�
 const KATAKANA_I: str = "イロハニホヘトチリヌルヲワカヨタレソツネナラムウヰノオクヤマケフコエテアサキユメミシヱヒモセス"
 const HAN: str = "〇一二三四五六七八九"
 
-fn japanese(n: i64) -> str {
+fn japanese(number: i64) -> str {
     let cs: Vec<u32> = []
     for c in HAN.chars() {
         let u: u32 = c
         cs.push(u)
     }
     let out: str = ""
-    if n == 0 {
+    if number == 0 {
         out.push_scalar(cs[0])
         return out
     }
-    if n > 9999 { return "$n" }
+    if number > 9999 { return "$number" }
     let units: [(i64, u32); 3] = [(1000, 0x5343), (100, 0x767E), (10, 0x5341)]
-    let n = n
+    let n = number
     for u in units {
         let d = n / u.0
         if d > 0 {
@@ -240,8 +240,12 @@ fn Grouping.apply(g: Grouping, s: str) -> str {
     out
 }
 
+/// `i` can be a Roman number or a letter, and a number can be "first" and not "one".
+@derive(Copy)
+struct Style { ordinal: bool = false, alphabetic: bool = false }
+
 /// Formats a whole number that is not negative with one format token: `1`, `001`, `a`, `I`, `Ww` and so on.
-fn format_token(n: i64, token: str, ordinal: bool, alphabetic: bool, grouping: Option<Grouping>) -> str {
+fn format_token(n: i64, token: str, style: Style, grouping: Option<Grouping>) -> str {
     if token.is_empty() { return "$n" }
     let first: u32 = std.text.decode_char(token, 0).c
     let len = char_count(token)
@@ -249,13 +253,13 @@ fn format_token(n: i64, token: str, ordinal: bool, alphabetic: bool, grouping: O
         'A' => { if len == 1 { return if n == 0 { "0" } else { in_letters(n, "ABCDEFGHIJKLMNOPQRSTUVWXYZ") } } },
         'a' => { if len == 1 { return if n == 0 { "0" } else { in_letters(n, "abcdefghijklmnopqrstuvwxyz") } } },
         'w' | 'W' => {
-            let s = in_words(n, ordinal)
+            let s = in_words(n, style.ordinal)
             if token == "w" { return std.text.lower(s) }
             if token == "W" { return std.text.upper(s) }
             if token == "Ww" { return s }
         },
-        'i' => { if len == 1 { return if n == 0 { "0" } else if alphabetic { in_letters(n, letter_span('i')) } else { roman(n) } } },
-        'I' => { if len == 1 { return if n == 0 { "0" } else if alphabetic { in_letters(n, letter_span('I')) } else { std.text.upper(roman(n)) } } },
+        'i' => { if len == 1 { return if n == 0 { "0" } else if style.alphabetic { in_letters(n, letter_span('i')) } else { roman(n) } } },
+        'I' => { if len == 1 { return if n == 0 { "0" } else if style.alphabetic { in_letters(n, letter_span('I')) } else { std.text.upper(roman(n)) } } },
         0x391 => { return if n == 0 { "0" } else { in_letters(n, GREEK_UPPER.replace("\u{3A2}", "")) } },
         0x3B1 => { return if n == 0 { "0" } else { in_letters(n, GREEK_LOWER) } },
         0x410 => { return if n == 0 { "0" } else { in_letters(n, CYRILLIC_UPPER) } },
@@ -294,15 +298,15 @@ fn format_token(n: i64, token: str, ordinal: bool, alphabetic: bool, grouping: O
     if digit_value(first) is .Some(_) || grouping is .Some(_) {
         if grouping is .Some(g) {
             let s = g.apply(in_digits(n, g.zero, g.min))
-            return if ordinal { "$s${ordinal_suffix(n)}" } else { s }
+            return if style.ordinal { "$s${ordinal_suffix(n)}" } else { s }
         }
         let z: u32 = first - (digit_value(first) ?? 0)
         let s = in_digits(n, z, len)
-        return if ordinal { "$s${ordinal_suffix(n)}" } else { s }
+        return if style.ordinal { "$s${ordinal_suffix(n)}" } else { s }
     }
     if first < 0x1100 && category(first) <= 4 && n > 0 { return in_letters(n, letter_span(first)) }
     let s = "$n"
-    if ordinal { "$s${ordinal_suffix(n)}" } else { s }
+    if style.ordinal { "$s${ordinal_suffix(n)}" } else { s }
 }
 
 /// `fn:format-integer`.
@@ -339,7 +343,7 @@ fn World.format_integer(w: World, x: Item, pic: str) -> str fails { Err } {
     let alphabetic = modifier.ends_with("a")
     let neg = w.num_cmp(x, int(0)) is .Some(.Less)
     let s: str = match x {
-        .Int { v, .. } => if v == std.i64.MIN { "9223372036854775808" } else { format_token(if neg { -v } else { v }, token, ordinal, alphabetic, grouping) },
+        .Int { v, .. } => if v == std.i64.MIN { "9223372036854775808" } else { format_token(if neg { -v } else { v }, token, Style { ordinal, alphabetic }, grouping) },
         _ => {
             // Beyond 64 bits only digits make sense.
             let digits = w.big_of(x).abs().to_str()
@@ -633,8 +637,8 @@ fn widths(s: str) -> (i64, i64) fails { Err } {
 
 fn cut(s: str, max: i64) -> str { if s.len().to_i64() > max { s[..max.to_u64()].clone() } else { s.clone() } }
 
-fn padded(s: str, min: i64) -> str {
-    let s: str = s.clone()
+fn padded(text: str, min: i64) -> str {
+    let s: str = text.clone()
     while s.len().to_i64() < min { s.push(" ") }
     s
 }
@@ -652,8 +656,8 @@ fn reversed(s: str) -> str {
 }
 
 /// One component as a number, name or fraction. `f` is what follows its letter.
-fn date_number(comp: u8, value: i64, f: str, defaulted: bool) -> str fails { Err } {
-    let value = value
+fn date_number(comp: u8, given: i64, f: str, defaulted: bool) -> str fails { Err } {
+    let value = given
     let wide: str = ""
     let primary: str = f.clone()
     let comma: Option<u64> = .None
@@ -706,7 +710,7 @@ fn date_number(comp: u8, value: i64, f: str, defaulted: bool) -> str fails { Err
     }
     if primary == "I" || primary == "i" {
         let lo = widths(wide)?.0
-        return padded(format_token(value, primary, ordinal, false, .None), lo)
+        return padded(format_token(value, primary, Style { ordinal }, .None), lo)
     }
     if !wide.is_empty() {
         let r = widths(wide)?
@@ -783,7 +787,7 @@ fn date_number(comp: u8, value: i64, f: str, defaulted: bool) -> str fails { Err
     } else if primary.contains("#") {
         fail date_err("# without a digit")
     }
-    let s = format_token(value, primary, ordinal, false, grouping)
+    let s = format_token(value, primary, Style { ordinal }, grouping)
     let n = char_count(s).to_i64()
     if n < min && some_digits {
         let z: u32 = if grouping is .Some(g) { g.zero } else { 48 }
@@ -794,8 +798,8 @@ fn date_number(comp: u8, value: i64, f: str, defaulted: bool) -> str fails { Err
     s
 }
 
-fn zone_text(tz: i16, comp: u8, f: str) -> str fails { Err } {
-    let f: str = f.clone()
+fn zone_text(tz: i16, comp: u8, picture: str) -> str fails { Err } {
+    let f: str = picture.clone()
     let wide: str = ""
     if (try f.find(",")).ok() is .Some(i) {
         wide = f[i..].clone()
@@ -831,11 +835,9 @@ fn zone_text(tz: i16, comp: u8, f: str) -> str fails { Err } {
     let m = a % 60
     if digits == 0 {
         if f == "Z" && m == 0 && h <= 12 {
-            let letters: [u8] = "YXWVUTSRQPONZABCDEFGHIKLM"
-            let k = (if tz < 0 { -h } else { h }) + 12
-            let out: str = ""
-            out.push_byte(letters[k.to_u64()])
-            return out
+            let letters: str = "YXWVUTSRQPONZABCDEFGHIKLM"
+            let k = ((if tz < 0 { -h } else { h }) + 12).to_u64()
+            return letters[k..k + 1].clone()
         }
         return zone_text(tz, 'Z', "00:00")?
     }
@@ -873,8 +875,13 @@ fn week_in_month(s: i64) -> i64 {
     (c.d + first - 2) / 7 + extra
 }
 
+/// What a date is to look like: the picture itself, two things that only matter a little, and the name of the time zone if it is known.
+struct Picture { text: str, lang: str, calendar: str, zone: str }
+
 /// `fn:format-dateTime` and the other two. `part` is 0 for date and time, 1 for a date, 2 for a time.
-fn format_dt(s: i64, ns: u32, tz: i16, part: u32, pic: str, lang: str, calendar: str, abbr: str) -> str fails { Err } {
+fn format_dt(s: i64, ns: u32, tz: i16, part: u32, how: Picture) -> str fails { Err } {
+    let pic = how.text
+    let calendar = how.calendar
     let out: str = ""
     if !calendar.is_empty() {
         let c = trim_ws(calendar)
@@ -893,7 +900,7 @@ fn format_dt(s: i64, ns: u32, tz: i16, part: u32, pic: str, lang: str, calendar:
             out.push("[Calendar: AD]")
         }
     }
-    if !lang.is_empty() && !lang.starts_with("en") { out.push("[Language: en]") }
+    if !how.lang.is_empty() && !how.lang.starts_with("en") { out.push("[Language: en]") }
     let c = civil(s, ns)
     let b: [u8] = pic
     let i: u64 = 0
@@ -948,7 +955,10 @@ fn format_dt(s: i64, ns: u32, tz: i16, part: u32, pic: str, lang: str, calendar:
             's' => out.push(date_number(comp, c.s, f, defaulted)?),
             'f' => out.push(date_number(comp, (c.ns / 1000).to_i64(), f, defaulted)?),
             'P' => out.push(date_number(comp, c.h * 60 + c.mi, f, defaulted)?),
-            'z' | 'Z' => out.push(if !abbr.is_empty() && comp == 'Z' && in_list(f, ["N", "n", "Nn"]) { if f == "n" { std.text.ascii_lower_str(abbr) } else { abbr.clone() } } else { zone_text(tz, comp, f)? }),
+            'z' | 'Z' => {
+                let by_name = !how.zone.is_empty() && comp == 'Z' && in_list(f, ["N", "n", "Nn"])
+                if by_name && f != "n" { out.push(how.zone) } else { out.push(if by_name { std.text.ascii_lower_str(how.zone) } else { zone_text(tz, comp, f)? }) }
+            },
             'C' => out.push("Gregorian"),
             'E' => out.push(if c.y > 0 { "AD" } else { "BC" }),
             _ => { fail date_err("an unknown component $spec") },

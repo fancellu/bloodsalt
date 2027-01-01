@@ -88,7 +88,12 @@ const MB: u64 = 1024 * 1024
 
 /// Does what the options say, on a stack of `stack` bytes. The answer is the exit status.
 fn perform(o: Options, vars: Vec<str>, stack: u64) -> u8 needs { std.sys.Fs, std.sys.FsSys, std.sys.Process, std.sys.Clock, std.sys.Stdio } {
-    let shares = o.net || on_share(o)
+    let shares = try { o.net || on_share(o)? } catch {
+        e => {
+            tell(e)
+            return 1
+        },
+    }
     provide { Disk(o.net, shares, vars.clone()) } {
         let from = std.sys.Clock.wall().ns
         run(o, stack) catch {
@@ -167,27 +172,27 @@ test "cli: parameters" {
 }
 
 /// Does the user name something on another computer? Then other files there are fine too.
-fn on_share(o: Options) -> bool needs { std.sys.FsSys } {
-    for p in [o.xsl.clone(), o.xquery.clone(), o.source.clone(), o.out.clone(), o.baseout.clone()] { if !p.is_empty() && files.is_remote(source(p)) { return true } }
-    for p in o.libs { if files.is_remote(source(p)) { return true } }
-    for p in o.params { if p.0 == '+' && files.is_remote(source(p.2)) { return true } }
-    files.is_remote(source("x"))
+fn on_share(o: Options) -> bool needs { std.sys.FsSys } fails { salt.Err } {
+    for p in [o.xsl.clone(), o.xquery.clone(), o.source.clone(), o.out.clone(), o.baseout.clone()] { if !p.is_empty() && files.is_remote(source(p)?) { return true } }
+    for p in o.libs { if files.is_remote(source(p)?) { return true } }
+    for p in o.params { if p.0 == '+' && files.is_remote(source(p.2)?) { return true } }
+    files.is_remote(source("x")?)
 }
 
 /// What is to be read, as named on the command line.
-fn source(path: str) -> salt.SourceUri needs { std.sys.FsSys } { salt.SourceUri.of(uri_of(path)) }
+fn source(path: str) -> salt.SourceUri needs { std.sys.FsSys } fails { salt.Err } { salt.SourceUri.of(uri_of(path)?) }
 
 /// What is to be written.
-fn destination(path: str) -> salt.DestinationUri needs { std.sys.FsSys } { salt.DestinationUri.of(uri_of(path)) }
+fn destination(path: str) -> salt.DestinationUri needs { std.sys.FsSys } fails { salt.Err } { salt.DestinationUri.of(uri_of(path)?) }
 
 /// The URI of a file named on the command line. What looks like a URI already is one.
-fn uri_of(path: str) -> str needs { std.sys.FsSys } {
+fn uri_of(path: str) -> str needs { std.sys.FsSys } fails { salt.Err } {
     let low = std.text.ascii_lower_str(path)
     if low.starts_with("http://") || low.starts_with("https://") || low.starts_with("file:") { return path.clone() }
     let p = path.replace("\\", "/")
     let b: [u8] = p
     let full: str = if p.starts_with("/") || b.len() > 1 && b[1] == ':' { p.clone() } else {
-        let dir = std.sys.cwd() catch { std.sys.IoError { .. } => "" }
+        let dir = std.sys.cwd() catch { std.sys.IoError { .. } => { fail salt.err("FODC0002", "cannot tell where $path is: the current folder cannot be read") } }
         "${dir.replace("\\", "/")}/$p"
     }
     // Resolving takes out `.` and `..`. The path of a share would look like the name of a computer there.
@@ -198,8 +203,8 @@ fn uri_of(path: str) -> str needs { std.sys.FsSys } {
 
 test "cli: dots in paths" {
     provide { std.sys.FsSys } {
-        assert uri_of("C:/a/./b/../c.xml") == "file:///C:/a/c.xml"
-        assert uri_of("//host/share/c.xml") == "file:////host/share/c.xml"
+        assert uri_of("C:/a/./b/../c.xml")? == "file:///C:/a/c.xml"
+        assert uri_of("//host/share/c.xml")? == "file:////host/share/c.xml"
     }
 }
 
@@ -242,9 +247,9 @@ test "cli: variables that the shell took away" {
 }
 
 fn run(o: Options, stack: u64) needs { salt.Outside, std.sys.FsSys, std.sys.Stdio } fails { salt.Err } {
-    let how = salt.Setup { stack, external: o.external, xinclude: o.xinclude, assertions: o.assertions, base: source("x"), packages: [source(l) for l in o.libs] }
+    let how = salt.Setup { stack, external: o.external, xinclude: o.xinclude, assertions: o.assertions, base: source("x")?, packages: [source(l)? for l in o.libs] }
     let piped_in = o.source == "-"
-    let at = if o.source.is_empty() || piped_in { salt.SourceUri.NONE } else { source(o.source) }
+    let at = if o.source.is_empty() || piped_in { salt.SourceUri.NONE } else { source(o.source)? }
     if o.xpath is .Some(text) { return print("${ask(text, at, piped_in, how) catch { e => { fail with_hint(e, [text.clone()]) } }}\n")? }
 
     let output: Vec<(str, str)> = []
@@ -252,19 +257,19 @@ fn run(o: Options, stack: u64) needs { salt.Outside, std.sys.FsSys, std.sys.Stdi
         match p.0 {
             '!' => output.push((p.1.clone(), p.2.clone())),
             '?' => how.params.push((p.1.clone(), .XPath(p.2.clone()))),
-            '+' => how.params.push((p.1.clone(), .Document(source(p.2)))),
+            '+' => how.params.push((p.1.clone(), .Document(source(p.2)?))),
             _ => how.params.push((p.1.clone(), .Text(p.2.clone()))),
         }
     }
     if !o.xquery.is_empty() || o.xquery_text is .Some(_) {
-        let q = if o.xquery_text is .Some(t) { salt.XQuery.parse(t, salt.SourceUri.NONE, how) catch { e => { fail with_hint(e, [t.clone()]) } } } else { salt.XQuery.load(source(o.xquery), how)? }
+        let q = if o.xquery_text is .Some(t) { salt.XQuery.parse(t, salt.SourceUri.NONE, how) catch { e => { fail with_hint(e, [t.clone()]) } } } else { salt.XQuery.load(source(o.xquery)?, how)? }
         let bytes = q.bytes(at, salt.Ask { output, text: if piped_in { .Some(piped()?) } else { .None } })?
-        return if o.out.is_empty() { print(bytes)? } else { salt.Outside.store(destination(o.out), bytes)? }
+        return if o.out.is_empty() { print(bytes)? } else { salt.Outside.store(destination(o.out)?, bytes)? }
     }
-    let sheet = salt.Stylesheet.load(source(o.xsl), how) catch {
+    let sheet = salt.Stylesheet.load(source(o.xsl)?, how) catch {
         e => {
             // All that is wrong with the stylesheet, not only the first thing.
-            let all = salt.Stylesheet.check(source(o.xsl), how)
+            let all = salt.Stylesheet.check(source(o.xsl)?, how)
             if all.len() < 2 { fail with_hint(e, [p.2.clone() for p in o.params if p.0 == '?']) }
             for q in all { tell(q) }
             fail salt.err("", "The stylesheet has ${all.len()} errors")
@@ -273,9 +278,9 @@ fn run(o: Options, stack: u64) needs { salt.Outside, std.sys.FsSys, std.sys.Stdi
     let r = salt.Run { output, text: if piped_in { .Some(piped()?) } else { .None } }
     if o.template is .Some(t) { r.template = salt.Name.parse(t) catch { e => { fail salt.err("XTDE0040", e.msg) } } }
     if o.mode is .Some(m) { r.mode = if m == "#unnamed" { salt.Name.UNNAMED } else { salt.Name.parse(m) catch { e => { fail salt.err("XTDE0045", e.msg) } } } }
-    r.base_out = destination(if !o.baseout.is_empty() { o.baseout } else if !o.out.is_empty() { o.out } else { "x" })
+    r.base_out = destination(if !o.baseout.is_empty() { o.baseout } else if !o.out.is_empty() { o.out } else { "x" })?
     let all = sheet.results(at, r)?
-    if o.out.is_empty() { print(all.main)? } else { salt.Outside.store(destination(o.out), all.main)? }
+    if o.out.is_empty() { print(all.main)? } else { salt.Outside.store(destination(o.out)?, all.main)? }
     for f in all.others { salt.Outside.store(f.0, f.1)? }
 }
 

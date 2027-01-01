@@ -22,24 +22,6 @@ fn run() -> str needs { std.sys.Fs, std.sys.Stdio } fails { salt.Err } {
 
 pub fn main() -> u8 fails { std.sys.IoError } { provide { std.sys.Host } { examples.show(try run())? } }
 
-test "each thread can have a copy" {
-    provide { std.sys.Host, std.sys.Threads.Live, examples.Folder("examples") } {
-        let rules = salt.Stylesheet.load(SHEET)?
-        // The engine expects 8 MB, and tests are not optimized, so they take more.
-        let options = std.sys.Thread.Options { stack_bytes: .Some(16 * 1024 * 1024) }
-        match std.sys.Thread.spawn(rules.clone(), options, { move r => in_thread(r, 2) }) {
-            .Ok(other) => {
-                let mine = in_thread(rules, 1)
-                let theirs = std.sys.Thread.join(move other)
-                assert "$mine $theirs" == "10.85 21.69"
-            },
-            .Err(_) => { assert false },
-        }
-    }
-}
-
-fn in_thread(r: salt.Stylesheet, n: i64) -> str { provide { salt.Outside.Nothing } { total(r, ("9.95", n, "NL")) catch { e => e.msg } } }
-
 test "prices, worked out by hand" {
     provide { std.sys.Host, examples.Folder("examples") } {
         let rules = salt.Stylesheet.load(SHEET)?

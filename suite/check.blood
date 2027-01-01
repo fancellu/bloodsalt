@@ -80,8 +80,8 @@ test "a DOCTYPE is left out" {
 }
 
 /// Puts an element around XML, without its declaration and DTD.
-fn wrapped(s: str) -> str {
-    let s: str = if s.starts_with("\u{FEFF}") { s[3..].clone() } else { s.clone() }
+fn wrapped(text: str) -> str {
+    let s: str = if text.starts_with("\u{FEFF}") { text[3..].clone() } else { text.clone() }
     if s.starts_with("<?xml ") && (try s.find("?>")).ok() is .Some(i) { s = s[i + 2..].clone() }
     if (try s.find("<!DOCTYPE")).ok() is .Some(i) {
         // Entities would be lost, so parse it as it is.

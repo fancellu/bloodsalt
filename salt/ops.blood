@@ -278,7 +278,6 @@ struct FunVal {
     ret: u32 = NONE
 }
 
-@derive(Copy)
 struct Bound {
     val: Val = Val {}
     /// This argument is still open.
@@ -326,6 +325,7 @@ struct Tail {
 @derive(Copy, Eq)
 enum GState { New, Busy, Done }
 
+@derive(Copy)
 struct Global {
     name: u32
     body: u32 = NONE

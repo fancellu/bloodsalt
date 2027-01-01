@@ -80,7 +80,7 @@ fn show_result(text: str, xquery: bool) -> u8 needs { std.sys.Fs, std.sys.Proces
             w.serialize(0, salt.OutProps { method: "adaptive", separator: .Some(" ") })?
         }
         match r {
-            .Ok(s) => { let _ = try std.sys.Stdio.write_out("$s\n"); 0 },
+            .Ok(s) => if (try std.sys.Stdio.write_out("$s\n")).is_ok() { 0 } else { 1 },
             .Err(e) => { std.sys.Stdio.eprintln(e.show()); 1 },
         }
     }

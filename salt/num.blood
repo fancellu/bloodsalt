@@ -20,9 +20,9 @@ fn BigDec.scaled(d: BigDec, s: u32) -> std.bigint.BigInt {
 fn BigDec.is_zero(d: BigDec) -> bool { d.m.is_zero() }
 
 /// Without zeros at the end of the fraction.
-fn BigDec.trimmed(move d: BigDec) -> BigDec {
-    if d.m.is_zero() { return BigDec.of(0, 0) }
-    let d = d
+fn BigDec.trimmed(move raw: BigDec) -> BigDec {
+    if raw.m.is_zero() { return BigDec.of(0, 0) }
+    let d = raw
     while d.s >= 16 {
         let (q, r) = std.bigint.BigInt.div_rem(d.m, pow10(16)) ?? break
         if !r.is_zero() { break }
@@ -191,8 +191,8 @@ fn World.mk_int_t(mut w: World, t: T, move v: std.bigint.BigInt) -> Item {
     }
 }
 
-fn World.mk_dec(mut w: World, move d: BigDec) -> Item {
-    let d = BigDec.trimmed(move d)
+fn World.mk_dec(mut w: World, move raw: BigDec) -> Item {
+    let d = BigDec.trimmed(move raw)
     if d.s <= 18 && (try d.m.to_i64_checked()).ok() is .Some(m) { return .Dec { s: d.s.to_u8(), m } }
     w.bigdecs.push(d)
     .BigDec((w.bigdecs.len() - 1).to_u32())

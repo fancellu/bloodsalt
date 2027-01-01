@@ -33,8 +33,8 @@ pub fn XQuery.parse(text: str, uri: SourceUri = SourceUri.NONE, how: Setup = Set
 /// The XQuery with one of its external variables set: `declare variable $$max external;`. The value is converted as an argument of a function is, as for [[Stylesheet.param]]: a text becomes what
 /// the XQuery declares, an integer a double, and a `Vec` a sequence where that is asked for. A name that the XQuery does not have is an error when it runs. In a namespace it is
 /// `Q{uri}local`.
-pub fn XQuery.param<T: Value>(q: XQuery, name: str, x: T) -> XQuery {
-    let q = q.clone()
+pub fn XQuery.param<T: Value>(compiled: XQuery, name: str, x: T) -> XQuery {
+    let q = compiled.clone()
     q.ready.param(name, x)
     let n = Name.read(name)
     q.ready.told.push(q.ready.name_in(n.ns, n.local))
@@ -42,8 +42,8 @@ pub fn XQuery.param<T: Value>(q: XQuery, name: str, x: T) -> XQuery {
 }
 
 /// The XQuery with something else than a document as its context item, by the rules of [[Value]]: `q.item(order).run()?` for a struct, which is a map for the XQuery.
-pub fn XQuery.item<T: Value>(q: XQuery, x: T) -> XQuery {
-    let q = q.clone()
+pub fn XQuery.item<T: Value>(compiled: XQuery, x: T) -> XQuery {
+    let q = compiled.clone()
     q.ready.item = T.val(x, mut q.ready)
     q
 }
@@ -62,7 +62,7 @@ pub fn XQuery.run_text(q: XQuery, source: str, ask: Ask = Ask {}) -> str needs {
 pub fn XQuery.bytes(q: XQuery, source: SourceUri = SourceUri.NONE, ask: Ask = Ask {}) -> Vec<u8> needs { Outside } fails { Err } {
     let (w, v) = q.answer_in(source, ask)?
     let w = w
-    w.write_bytes(v, w.main_props())?
+    w.write_bytes(v, w.main_props()?)?
 }
 
 /// The same as something of Blood: `count.answer(BOOKS)?.to_integer()?`.

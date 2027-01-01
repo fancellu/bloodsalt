@@ -227,8 +227,8 @@ priv fn declaration(mut x: Reader, d: str, base: str) needs { Outside } fails { 
 }
 
 /// Character references are replaced when an entity is declared; general ones when it is used.
-priv fn entity_value(mut x: Reader, v: str, base: str) -> str needs { Outside } fails { Err } {
-    let v = expand(mut x, v, base, true)?
+priv fn entity_value(mut x: Reader, raw: str, base: str) -> str needs { Outside } fails { Err } {
+    let v = expand(mut x, raw, base, true)?
     if !v.contains("&#") { return v }
     let out: str = ""
     let b: [u8] = v

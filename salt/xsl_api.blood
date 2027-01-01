@@ -263,10 +263,9 @@ fn World.principal(mut w: World, b: u64) -> Val fails { Err } {
 }
 
 /// How the principal result is to be written.
-fn World.main_props(mut w: World) -> OutProps {
+fn World.main_props(mut w: World) -> OutProps fails { Err } {
     let p: OutProps = w.pr.main_props.clone() ?? w.pr.pkgs[w.pr.main].outputs.get_cloned(NONE) ?? OutProps {}
-    // `run_sheet` has refused those that are wrong.
-    for q in w.pr.settings.clone() { let _ = try w.set_param(mut p, q.0, q.1, 0, true, "SEPM0016") }
+    for q in w.pr.settings.clone() { w.set_param(mut p, q.0, q.1, 0, true, "SEPM0016")? }
     if w.pr.main_props is .Some(_) { return p }
     p.v1 = w.pr.pkgs[w.pr.main].v1
     // Nodes in adaptive output have an XML declaration, unless the stylesheet says that they do not.
@@ -276,7 +275,7 @@ fn World.main_props(mut w: World) -> OutProps {
 
 /// The result of `run_sheet` as text, in the way that the stylesheet asks for.
 fn World.write_result(mut w: World, v: Val) -> str fails { Err } {
-    let how = w.main_props()
+    let how = w.main_props()?
     w.write(v, how)?
 }
 
@@ -488,7 +487,7 @@ fn World.transform_with(mut w: World, m: u32, base: str) -> Vec<(str, Val)> need
     let v = w.run_sheet(r) catch { e => { fail e } }
     let extra: Option<Val> = w.option(m, "serialization-params")
     let done: Vec<(str, Val)> = []
-    let list: Vec<(str, Val, OutProps)> = [(match out_uri { .Some(_) => r.base_out.text(), .None => "output" }, v, w.main_props())]
+    let list: Vec<(str, Val, OutProps)> = [(match out_uri { .Some(_) => r.base_out.text(), .None => "output" }, v, w.main_props()?)]
     // An empty principal result does not count when there are others.
     if w.pr.results.len() > 0 && v.n > 0 && w.is_blank(v) { list = [] }
     for z in w.pr.results { list.push((z.uri.clone(), z.val, z.props.clone())) }

@@ -23,9 +23,9 @@ fn World.can_add(w: World, what: str) fails { Err } {
 }
 
 /// Adds an attribute with a prefix that works.
-fn World.put_attr(mut w: World, name: u32, pfx: u32, at: u64, n: u32, flags: u8) fails { Err } {
+fn World.put_attr(mut w: World, name: u32, wanted: u32, at: u64, n: u32, flags: u8) fails { Err } {
     w.can_add("the attribute ${w.local(name)}")?
-    let pfx = pfx
+    let pfx = wanted
     let u = w.names[name].ns
     if u == 2 { pfx = 1 } else if u != 0 {
         let k = w.bs.len() - 1
@@ -383,8 +383,8 @@ fn World.eval_do(mut w: World, k: I, at: u32, n: u32, x: u32) needs { Outside } 
             let e = w.kids[at]
             w.eval(e)?
             let v = w.to_vars(b)
-            let k = w.fp + x.to_u64()
-            w.loc[k] = v
+            let slot = w.fp + x.to_u64()
+            w.loc[slot] = v
         },
         .Seq => {
             let tree = w.tree
@@ -520,9 +520,9 @@ fn World.eval_do_more(mut w: World, k: I, at: u32, n: u32, x: u32) needs { Outsi
             let flags: u8 = 0
             if w.names[name].ns == 2 && w.local(name) == "id" {
                 flags = IS_ID
-                let (q, k) = w.id_text(p, m)
+                let (q, len) = w.id_text(p, m)
                 p = q
-                m = k
+                m = len
                 if w.pr.xq && !is_ncname(w.view(p, m)) { flags = 0 }
             }
             if w.tree { w.put_attr(name, pfx, p, m, flags)? } else { w.lone(.Attr, name, pfx, p, m, flags) }
@@ -977,9 +977,9 @@ fn World.eval_params(mut w: World, at: u32, n: u32, heap: bool) -> Vec<Passed> n
 }
 
 /// Runs a template with the context item as it is.
-fn World.run_template(mut w: World, t: u32, passed: Vec<Passed>) needs { Outside } fails { Err } {
-    let t = t
-    let passed = passed.clone()
+fn World.run_template(mut w: World, first: u32, given: Vec<Passed>) needs { Outside } fails { Err } {
+    let t = first
+    let passed = given.clone()
     let fp = w.fp
     let cx = w.cx
     let xc = w.xc

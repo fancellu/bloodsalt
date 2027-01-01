@@ -1019,8 +1019,8 @@ fn World.kind_test(mut w: World, mut c: Comp) -> u32 fails { Err } {
     w.ntest(t)
 }
 
-fn World.predicates(mut w: World, mut c: Comp, e: u32) -> u32 fails { Err } {
-    let e = e
+fn World.predicates(mut w: World, mut c: Comp, first: u32) -> u32 fails { Err } {
+    let e = first
     while true {
         c.ws()?
         if c.at(0) != '[' { break }
@@ -1048,8 +1048,8 @@ fn World.predicate(mut w: World, mut c: Comp, e: u32) -> u32 fails { Err } {
 
 // ---- Primary expressions --------------------------------------------------------------------------------------------
 
-fn World.postfix(mut w: World, mut c: Comp, e: u32) -> u32 fails { Err } {
-    let e = e
+fn World.postfix(mut w: World, mut c: Comp, first: u32) -> u32 fails { Err } {
+    let e = first
     while true {
         c.ws()?
         match c.at(0) {
@@ -1236,7 +1236,7 @@ fn World.primary(mut w: World, mut c: Comp) -> u32 fails { Err } {
         if n > 2_147_483_647 { fail err("FOAR0002", "the arity ${show_short(c.s[from..c.i])} is too big") }
         if plain && is_reserved_fn(raw.loc) { fail c.bad("${raw.loc} is not a function") }
         let name = w.resolve_raw(c, raw, fun)?
-        let f = w.fn_item(mut c, name, std.num.min(n, 1_000_000).to_u32())? ?? {
+        let f = w.fn_item(mut c, name, std.num.min(n, 1_000_000).to_u32()) ?? {
             if c.q.on { return w.later(mut c, .Ref, name, [], std.num.min(n, 1_000_000).to_u32()) }
             fail err("XPST0017", "there is no function ${w.eqname(name)}#$n")
         }
@@ -1388,7 +1388,7 @@ fn World.dyn_call(mut w: World, f: u32, args: Vec<u32>) -> u32 {
 }
 
 /// The function item for a name and arity, or `.None`.
-fn World.fn_item(mut w: World, mut c: Comp, name: u32, n: u32) -> Option<u32> fails { Err } {
+fn World.fn_item(mut w: World, mut c: Comp, name: u32, n: u32) -> Option<u32> {
     if c.orig_fn != NONE && w.is_name(name, NS_XSL, "original") && w.fns[c.orig_fn].arity == n {
         let g = w.fns[c.orig_fn]
         let v = FunVal { kind: .User { f: c.orig_fn, at: 0 }, arity: n, name, params: g.params, ret: g.ret }
@@ -1456,7 +1456,7 @@ fn World.may_use(w: World, c: Comp, f: F) -> bool {
 fn World.static_call(mut w: World, mut c: Comp, name: u32, args: Vec<u32>) -> u32 fails { Err } {
     let n = args.len().to_u32()
     if args.contains(NONE) {
-        let f = w.fn_item(mut c, name, n)? ?? {
+        let f = w.fn_item(mut c, name, n) ?? {
             if c.q.on && !c.q.done { return w.later(mut c, .Call, name, args, n) }
             fail w.no_function(name, n)
         }
@@ -1553,9 +1553,9 @@ fn World.no_function(w: World, name: u32, n: u32) -> Err {
 }
 
 /// Wraps an argument in the function conversion rules, unless anything goes.
-fn World.convert_op(mut w: World, e: u32, ty: u32, role: u32, v1: bool) -> u32 {
-    if ty == w.std_items { return e }
-    let e = e
+fn World.convert_op(mut w: World, arg: u32, ty: u32, role: u32, v1: bool) -> u32 {
+    if ty == w.std_items { return arg }
+    let e = arg
     if v1 {
         let s = w.stys[ty]
         if s.occ is .One | .Opt {

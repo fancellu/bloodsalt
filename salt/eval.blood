@@ -27,7 +27,6 @@ fn World.deeper(mut w: World) fails { Err } {
 }
 
 /// What to put back when an error is caught.
-@derive(Copy)
 struct Mark { prog: u32, rows: u64, joins: u64, st: u64, vs: u64, loc: u64, args: u64, fp: u64, cx: Focus, xc: XCx, depth: u32, bs: u64, tree: bool, copy_base: u32, anchor: u32 }
 
 fn World.save(w: World) -> Mark {
@@ -144,14 +143,12 @@ fn World.sort_nodes(mut w: World, base: u64) {
     let n = w.st.len()
     if n - base < 2 { return }
     let last = order_key(w.st[base])
-    let ok = true
-    for i in base + 1..n {
+    let ok = for i in base + 1..n {
         let k = order_key(w.st[i])
-        if k <= last {
-            ok = false
-            break
-        }
+        if k <= last { break false }
         last = k
+    } else {
+        true
     }
     if ok { return }
     let list: Vec<Item> = Vec.with_capacity(n - base)
@@ -381,16 +378,16 @@ fn World.nth_of(mut w: World, e: u32, need: u64) -> u64 needs { Outside } fails 
 }
 
 /// Is this a step, maybe with predicates that do not ask for positions?
-fn World.is_walk(w: World, e: u32) -> bool {
-    let e = e
+fn World.is_walk(w: World, outer: u32) -> bool {
+    let e = outer
     while w.ops[e] is .Filter { e: inner, plain: true, .. } { e = inner }
     w.ops[e] is .Step { ax: .Child | .FollowSib | .PrecSib | .Desc | .DescSelf | .Ancestor | .AncSelf, .. }
 }
 
-/// The step in `e` when it only matters whether it finds anything, and not in which order. Nothing when it is no such step.
+/// The step in an expression when it only matters whether it finds anything, and not in which order. Nothing when it is no such step.
 fn World.any_of(w: World, e: u32) -> Option<u32> {
-    let e = if w.ops[e] is .Sorted(inner) { inner } else { e }
-    if w.is_walk(e) { .Some(e) } else { .None }
+    let step = if w.ops[e] is .Sorted(inner) { inner } else { e }
+    if w.is_walk(step) { .Some(step) } else { .None }
 }
 
 /// The same for such a step: it goes from node to node, and no further than it has to. Nothing when `e` is something else.
@@ -491,8 +488,8 @@ fn World.nth_in(mut w: World, slot: u32, source: u32, body: u32, need: u64) -> u
 }
 
 /// What [[World.eval]] does for everything that has parts.
-fn World.eval_op(mut w: World, e: u32, op: Op) needs { Outside } fails { Err } {
-    match op {
+fn World.eval_op(mut w: World, me: u32, todo: Op) needs { Outside } fails { Err } {
+    match todo {
         .Global(g) => { let v = w.global(g)?; w.load(v) },
         .Ctx => {
             w.need_cx()?
@@ -510,7 +507,7 @@ fn World.eval_op(mut w: World, e: u32, op: Op) needs { Outside } fails { Err } {
         .Do { k, at, n, x } => w.eval_do(k, at, n, x) catch {
             q => {
                 if q.line != 0 { fail q }
-                fail w.placed(q, e)
+                fail w.placed(q, me)
             },
         },
         .Step { ax, nt } => {
@@ -537,13 +534,13 @@ fn World.eval_op(mut w: World, e: u32, op: Op) needs { Outside } fails { Err } {
         },
         .If { c, t, e } => { if w.holds(c)? { w.eval(t)? } else { w.eval(e)? } },
         .And { .. } | .Or { .. } | .General { .. } | .Some { .. } | .Every { .. } => {
-            let r = w.holds(e)?
+            let r = w.holds(me)?
             w.st.push(.Bool(r))
         },
         .Call { f, at, n, tail } => w.eval_call(f, at, n, tail)?,
-        .Arith { v1: true, .. } => w.eval_more(op)?,
+        .Arith { v1: true, .. } => w.eval_more(todo)?,
         .Arith { op: o, a, b, .. } => {
-            if w.small_int(e, DEEP) is .Some(v) { w.st.push(int(v)) } else if w.sum(o, a, b)? is .Some(x) { w.st.push(x) }
+            if w.small_int(me, DEEP) is .Some(v) { w.st.push(int(v)) } else if w.sum(o, a, b)? is .Some(x) { w.st.push(x) }
         },
         .Value { op, a, b, sc } => { if w.value_holds(op, a, b, sc)? is .Some(r) { w.st.push(.Bool(r)) } },
         .Let { slot, e, body } => {
@@ -556,7 +553,7 @@ fn World.eval_op(mut w: World, e: u32, op: Op) needs { Outside } fails { Err } {
             w.eval(body)?
             w.vs.truncate(mark)
         },
-        _ => w.eval_more(op)?,
+        _ => w.eval_more(todo)?,
     }
 }
 
@@ -577,8 +574,8 @@ fn World.square(mut w: World, at: u32, n: u32) needs { Outside } fails { Err } {
 
 /// The less common instructions: kept apart so that the frames of [[World.eval]] stay small.
 @inline(never)
-fn World.eval_more(mut w: World, op: Op) needs { Outside } fails { Err } {
-    match op {
+fn World.eval_more(mut w: World, todo: Op) needs { Outside } fails { Err } {
+    match todo {
         .Root => {
             w.need_cx()?
             let n: u32 = match w.cx.it {
@@ -1270,8 +1267,8 @@ fn World.ebv(w: World, base: u64) -> bool fails { Err } {
 }
 
 /// Is this condition true?
-fn World.holds(mut w: World, e: u32) -> bool needs { Outside } fails { Err } {
-    match w.ops[e] {
+fn World.holds(mut w: World, cond: u32) -> bool needs { Outside } fails { Err } {
+    match w.ops[cond] {
         .And { a, b } => w.holds(a)? && w.holds(b)?,
         .Or { a, b } => w.holds(a)? || w.holds(b)?,
         .General { op, a, b, sc, v1 } => w.general(op, a, b, sc, v1)?,
@@ -1281,11 +1278,11 @@ fn World.holds(mut w: World, e: u32) -> bool needs { Outside } fails { Err } {
         _ => {
             let base = w.st.len()
             // One node is enough.
-            if w.any_of(e) is .Some(s) && w.nth_node(s, 1)? is .Some(left) {
+            if w.any_of(cond) is .Some(s) && w.nth_node(s, 1)? is .Some(left) {
                 w.st.truncate(base)
                 return left == 0
             }
-            w.eval(e)?
+            w.eval(cond)?
             let r = w.ebv(base)?
             w.st.truncate(base)
             r
@@ -1310,8 +1307,7 @@ fn World.quantified(mut w: World, slot: u32, e: u32, body: u32, some: bool) -> b
     let n = w.count_from(base)
     let k = w.fp + slot.to_u64()
     let mark = w.vs.len()
-    let found = false
-    for i in 0..n {
+    let found = for i in 0..n {
         // One that is too long is worth a try, as the answer may come early, but not for long.
         if i == 10_000_000 { let _ = few_steps(n)? }
         let x = w.nth_from(base, i)
@@ -1319,10 +1315,9 @@ fn World.quantified(mut w: World, slot: u32, e: u32, body: u32, some: bool) -> b
         w.loc[k] = Val { at: mark.to_u32(), n: 1 }
         let r = w.holds(body)?
         w.vs.truncate(mark)
-        if r == some {
-            found = true
-            break
-        }
+        if r == some { break true }
+    } else {
+        false
     }
     w.st.truncate(base)
     found == some
@@ -1653,19 +1648,19 @@ fn World.with_range(mut w: World, op: Cmp, base: u64, mid: u64, coll: u32) -> bo
 }
 
 /// `=` and `<` in XPath 1.0.
-fn World.general_v1(mut w: World, op: Cmp, base: u64, mid: u64, sc: u32) -> bool fails { Err } {
+fn World.general_v1(mut w: World, op: Cmp, base: u64, right_at: u64, sc: u32) -> bool fails { Err } {
     let end = w.st.len()
-    let lone_a = mid == base + 1 && w.st[base] is .Bool(_)
-    let lone_b = end == mid + 1 && w.st[mid] is .Bool(_)
+    let lone_a = right_at == base + 1 && w.st[base] is .Bool(_)
+    let lone_b = end == right_at + 1 && w.st[right_at] is .Bool(_)
     if lone_a || lone_b {
-        let right = w.ebv(mid)?
-        w.st.truncate(mid)
+        let right = w.ebv(right_at)?
+        w.st.truncate(right_at)
         let left = w.ebv(base)?
         w.st.truncate(base)
         return w.compare(op, .Bool(left), .Bool(right), 0)?
     }
-    w.expand(mid)?
-    w.atomize_part(base, mid)?
+    w.expand(right_at)?
+    w.atomize_part(base, right_at)?
     let mid = w.split
     w.atomize(mid)?
     let end = w.st.len()
@@ -1913,8 +1908,8 @@ fn World.same_vals(w: World, a: Val, b: Val) -> bool {
         let y = w.val_at(b, i)
         let ok = if x is .Node(m) { y is .Node(k) && k == m } else {
             is_atomic(x) && is_atomic(y) && type_of(x) == type_of(y) && match x {
-                .Dt { tz: a, .. } => y is .Dt { tz: b, .. } && a == b && w.equal_atoms(x, y, 0),
-                .QName { pfx: a, .. } => y is .QName { pfx: b, .. } && a == b && w.equal_atoms(x, y, 0),
+                .Dt { tz: here, .. } => y is .Dt { tz: there, .. } && here == there && w.equal_atoms(x, y, 0),
+                .QName { pfx: one, .. } => y is .QName { pfx: other, .. } && one == other && w.equal_atoms(x, y, 0),
                 .Range { a: p, b: q } => y is .Range { a: r, b: s } && p == r && q == s,
                 .Dbl(_) | .Flt(_) => w.both_nan(x, y) || w.equal_atoms(x, y, 0) && w.atom_str(x) == w.atom_str(y),
                 _ => w.equal_atoms(x, y, 0),
@@ -1931,9 +1926,9 @@ fn World.placed(w: World, e: Err, op: u32) -> Err {
     if w.marks.get_view(op) is .Some(n) { w.with_place(e, n) } else { e.clone() }
 }
 
-fn World.invoke_new(mut w: World, f: u32, bound: u32, lb: u64, vs0: u64) needs { Outside } fails { Err } {
-    let f = f
-    let bound = bound
+fn World.invoke_new(mut w: World, first: u32, binding: u32, lb: u64, vs0: u64) needs { Outside } fails { Err } {
+    let f = first
+    let bound = binding
     let fp = w.fp
     let cx = w.cx
     let xc = w.xc
@@ -1942,7 +1937,10 @@ fn World.invoke_new(mut w: World, f: u32, bound: u32, lb: u64, vs0: u64) needs {
     w.deeper()?
     while true {
         let slots = w.fns[f].slots.to_u64()
-        while w.loc.len() < lb + slots { w.loc.push(Val {}) }
+        if w.loc.len() < lb + slots {
+            w.loc.reserve(lb + slots - w.loc.len())
+            while w.loc.len() < lb + slots { w.loc.push(Val {}) }
+        }
         for k in 0..w.fns[f].caps.len() / 2 {
             let v = w.bound[bound.to_u64() + k].val
             let to = lb + w.fns[f].caps[k * 2 + 1].to_u64()
@@ -2052,7 +2050,7 @@ fn World.partial(mut w: World, g: Item, at: u32, n: u32) -> Item needs { Outside
         }
     }
     let b = w.bound.len().to_u32()
-    for x in list { w.bound.push(x) }
+    for x in list { w.bound.push(x.clone()) }
     let (ps, m) = w.list(open)
     let (f, ret) = match g {
         .Fun(h) => (h, w.funs[h].ret),

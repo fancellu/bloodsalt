@@ -308,9 +308,9 @@ fn World.parse_json(mut w: World, s: str, move opts: JsonOpts) needs { Outside }
 
 // ---- JSON as XML ----------------------------------------------------------------------------------------------------
 
-/// The names of the elements and attributes of this vocabulary.
+/// The names of the elements and attributes of this vocabulary, and whether `fn:xml-to-json` is to indent.
 @derive(Copy)
-struct JNames { map: u32, array: u32, string: u32, number: u32, boolean: u32, null: u32, key: u32, esc: u32, esc_key: u32, nsm: u32 }
+struct JNames { map: u32, array: u32, string: u32, number: u32, boolean: u32, null: u32, key: u32, esc: u32, esc_key: u32, nsm: u32, indent: bool = false }
 
 fn World.jnames(mut w: World) -> JNames {
     let u = w.sym(NS_FN)
@@ -439,14 +439,25 @@ fn World.json_to_xml(mut w: World, s: str, move opts: JsonOpts, base: str) -> u3
 
 fn xj_err(msg: str) -> Err { err("FOJS0006", "this is not JSON as XML: $msg") }
 
-/// A string with the escapes that JSON needs. `escaped` says it has some already, and `low` that codes have small letters.
-fn json_escape(s: str, escaped: bool, low: bool) -> str fails { Err } {
+/// Where a text for JSON comes from.
+@derive(Copy, std.Eq)
+enum JsonText {
+    /// `fn:xml-to-json`, without escapes.
+    Plain
+    /// `fn:xml-to-json`, where `escaped` says that it has some. They stay.
+    HasEscapes
+    /// The output method `json`, where codes have small letters, as with Saxon.
+    Output
+}
+
+/// A string with the escapes that JSON needs.
+fn json_escape(s: str, from: JsonText) -> str fails { Err } {
     let out = std.bytes.Bytes.new()
     let b: [u8] = s
     let i: u64 = 0
     while i < b.len() {
         let (c, next) = step_char(b, i)
-        if c == '\\' && escaped {
+        if c == '\\' && from == .HasEscapes {
             // An escape must be a good one, and stays.
             let e: u8 = if i + 1 < b.len() { b[i + 1] } else { 0 }
             if e == 'u' {
@@ -473,7 +484,7 @@ fn json_escape(s: str, escaped: bool, low: bool) -> str fails { Err } {
             10 => out.push_str("\\n"),
             13 => out.push_str("\\r"),
             9 => out.push_str("\\t"),
-            _ => { if c < 32 || c >= 127 && c < 160 { out.push_str(if low { json_u_low(c) } else { json_u(c) }) } else { push_char(mut out, c) } },
+            _ => { if c < 32 || c >= 127 && c < 160 { out.push_str(if from == .Output { json_u_low(c) } else { json_u(c) }) } else { push_char(mut out, c) } },
         }
         i = next
     }
@@ -500,7 +511,7 @@ fn World.xj_flag(w: World, n: u32, name: u32) -> bool fails { Err } {
     }
 }
 
-fn World.xml_to_json_at(mut w: World, n: u32, j: JNames, mut out: std.bytes.Bytes, indent: bool, depth: u64, in_map: bool) fails { Err } {
+fn World.xml_to_json_at(mut w: World, n: u32, j: JNames, mut out: std.bytes.Bytes, depth: u64, in_map: bool) fails { Err } {
     let x = w.nodes[n]
     if !(x.kind is .Elem) { fail xj_err("text in the wrong place") }
     let i = n + 1
@@ -528,21 +539,21 @@ fn World.xml_to_json_at(mut w: World, n: u32, j: JNames, mut out: std.bytes.Byte
             }
             if !first { out.push_str(",") }
             first = false
-            if indent { json_newline(mut out, depth + 1) }
+            if j.indent { json_newline(mut out, depth + 1) }
             if map {
                 let k = w.attr_of(i, j.key) ?? { fail xj_err("an entry has no key") }
                 let s: str = w.view(w.nodes[k].at, w.nodes[k].n).to_owned()
-                let e = json_escape(s, w.xj_flag(i, j.esc_key)?, false)?
+                let e = json_escape(s, if w.xj_flag(i, j.esc_key)? { .HasEscapes } else { .Plain })?
                 if !seen.insert(json_plain(e)) { fail xj_err("the key ${show_short(s)} appears twice") }
                 out.push_str("\"$e\":")
-                if indent { out.push_str(" ") }
+                if j.indent { out.push_str(" ") }
             }
             w.deeper()?
-            w.xml_to_json_at(i, j, mut out, indent, depth + 1, map)?
+            w.xml_to_json_at(i, j, mut out, depth + 1, map)?
             w.depth -= 1
             i = y.end
         }
-        if indent && !first { json_newline(mut out, depth) }
+        if j.indent && !first { json_newline(mut out, depth) }
         out.push_str(if map { "}" } else { "]" })
         return
     }
@@ -555,7 +566,7 @@ fn World.xml_to_json_at(mut w: World, n: u32, j: JNames, mut out: std.bytes.Byte
     }
     let s = text.to_str() ?? ""
     if x.name == j.string {
-        let e = json_escape(s, w.xj_flag(n, j.esc)?, false)?
+        let e = json_escape(s, if w.xj_flag(n, j.esc)? { .HasEscapes } else { .Plain })?
         out.push_str("\"$e\"")
     } else if x.name == j.number {
         let t = trim_ws(s)
@@ -608,10 +619,10 @@ fn json_newline(mut out: std.bytes.Bytes, depth: u64) {
     for _ in 0..depth { out.push_str("  ") }
 }
 
-fn World.xml_to_json(mut w: World, n: u32, indent: bool) -> str fails { Err } {
-    let j = w.jnames()
+fn World.xml_to_json(mut w: World, from: u32, indent: bool) -> str fails { Err } {
+    let j = JNames { indent, ..w.jnames() }
     let out = std.bytes.Bytes.new()
-    let n = n
+    let n = from
     if w.nodes[n].kind is .Doc {
         let root = NONE
         let i = w.first_child(n)
@@ -627,6 +638,6 @@ fn World.xml_to_json(mut w: World, n: u32, indent: bool) -> str fails { Err } {
     }
     if !(w.nodes[n].kind is .Elem) { fail xj_err("not an element") }
     let keyed = w.nodes[n].parent != NONE && w.nodes[w.nodes[n].parent].name == j.map
-    w.xml_to_json_at(n, j, mut out, indent, 0, keyed)?
+    w.xml_to_json_at(n, j, mut out, 0, keyed)?
     out.to_str() ?? ""
 }

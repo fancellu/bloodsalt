@@ -71,7 +71,6 @@ fn World.load(mut w: World, v: Val) {
 /// So many entries are looked through one by one, and copied when one of them changes.
 const FEW: u32 = 8
 
-@derive(Copy)
 struct Entry {
     key: Item
     val: Val
@@ -102,8 +101,8 @@ struct MapVal {
 }
 
 @overflow(wrap)
-priv fn mix(x: u64) -> u64 {
-    let x = (x ^ x >> 30) * 0xBF58_476D_1CE4_E5B9
+priv fn mix(seed: u64) -> u64 {
+    let x = (seed ^ seed >> 30) * 0xBF58_476D_1CE4_E5B9
     let y = (x ^ x >> 27) * 0x94D0_49BB_1331_11EB
     y ^ y >> 31
 }
@@ -305,12 +304,12 @@ priv fn own_entry(mut w: World, i: u32, fresh: u32) -> u32 {
     (w.entries.len() - 1).to_u32()
 }
 
-priv fn treap_put(mut w: World, t: u32, e: Entry, fresh: u32, mut old: bool) -> u32 {
-    if t == NONE {
-        w.entries.push(e)
+priv fn treap_put(mut w: World, top: u32, e: Entry, fresh: u32, mut old: bool) -> u32 {
+    if top == NONE {
+        w.entries.push(e.clone())
         return (w.entries.len() - 1).to_u32()
     }
-    let t = own_entry(mut w, t, fresh)
+    let t = own_entry(mut w, top, fresh)
     let x = w.entries[t]
     if x.hash == e.hash {
         // The same key, or one that collides: replace it in the chain, or put it at the end.

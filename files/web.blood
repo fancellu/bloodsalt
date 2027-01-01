@@ -16,10 +16,10 @@ pub fn web_get(uri: salt.SourceUri) -> Vec<u8> needs { std.sys.Process } fails {
     let cmd = std.sys.command("curl")
     // `-q` comes first, so that a .curlrc changes nothing. It stays with http and https, whatever a server says, and `--url` keeps the URI from being read as an option.
     for a in ["-q", "--silent", "--show-error", "--fail", "--location", "--max-redirs", "10", "--max-time", "60", "--proto", "=http,https",
-        "--proto-redir", "=http,https", "--globoff", "--compressed", "--write-out", "%{stderr}%{content_type}", "--url", uri.text()] { std.sys.arg(mut cmd, a.clone()) }
+        "--proto-redir", "=http,https", "--globoff", "--compressed", "--write-out", "%{stderr}%{content_type}", "--url", uri.text()] { std.sys.arg(mut cmd, a) }
     let r = std.sys.run_bytes(cmd, MAX_BYTES) catch { std.sys.IoError { .. } => { fail salt.err("FODC0002", "cannot read $uri: curl cannot be started") } }
     if r.truncated { fail salt.err("FODC0002", "$uri is too big") }
-    let said = std.text.from_utf8(r.stderr.clone()) ?? ""
+    let said = std.text.from_utf8(r.stderr) ?? ""
     if !(r.status is .Code { code: 0 }) { fail salt.err("FODC0002", "cannot read $uri: ${salt.trim_ws(said)}") }
     let lines = said.lines()
     let charset = charset_of(if lines.len() == 0 { "" } else { lines[lines.len() - 1] })

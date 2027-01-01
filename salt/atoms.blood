@@ -34,30 +34,41 @@ fn World.node_str(mut w: World, n: u32) -> str {
     w.view(at, len).to_owned()
 }
 
+const HEX: str = "0123456789ABCDEF"
+
+/// A byte as two digits.
+fn push_hex(mut out: str, c: u8) {
+    let high = (c >> 4).to_u64()
+    let low = (c & 15).to_u64()
+    out.push(HEX[high..high + 1])
+    out.push(HEX[low..low + 1])
+}
+
 fn hex_of(b: [u8]) -> str {
     let out: str = ""
-    let d: [u8] = "0123456789ABCDEF"
-    for c in b {
-        out.push_byte(d[c >> 4])
-        out.push_byte(d[c & 15])
-    }
+    for c in b { push_hex(mut out, c) }
     out
 }
 
 const B64: str = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
 
+/// The lowest six bits as one letter.
+fn push_b64(mut out: str, x: u32) {
+    let k = (x & 63).to_u64()
+    out.push(B64[k..k + 1])
+}
+
 fn base64_of(b: [u8]) -> str {
     let out: str = ""
-    let d: [u8] = B64
     let i: u64 = 0
     while i < b.len() {
         let x = b[i].to_u32() << 16
         if i + 1 < b.len() { x |= b[i + 1].to_u32() << 8 }
         if i + 2 < b.len() { x |= b[i + 2].to_u32() }
-        out.push_byte(d[x >> 18])
-        out.push_byte(d[x >> 12 & 63])
-        out.push_byte(if i + 1 < b.len() { d[x >> 6 & 63] } else { '=' })
-        out.push_byte(if i + 2 < b.len() { d[x & 63] } else { '=' })
+        push_b64(mut out, x >> 18)
+        push_b64(mut out, x >> 12)
+        if i + 1 < b.len() { push_b64(mut out, x >> 6) } else { out.push("=") }
+        if i + 2 < b.len() { push_b64(mut out, x) } else { out.push("=") }
         i += 3
     }
     out
@@ -405,8 +416,8 @@ priv fn World.read(mut w: World, raw: str, to: T) -> Result<Item, str> {
 }
 
 /// `prefix:local` to a QName, with the namespaces of a static context.
-fn World.read_qname(mut w: World, s: str, nsm: u32, use_default: bool) -> Item fails { Err } {
-    let s: str = trim_ws(s).to_owned()
+fn World.read_qname(mut w: World, text: str, nsm: u32, use_default: bool) -> Item fails { Err } {
+    let s: str = trim_ws(text).to_owned()
     if !is_qname(s) { fail err("FORG0001", "${show_short(s)} is not a QName") }
     let (p, l) = split_qname(s)
     let ps = w.sym(p)

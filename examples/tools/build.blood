@@ -17,7 +17,7 @@ pub fn main() -> u8 fails { std.sys.IoError } {
 fn build(entry: str, name: str) -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
     let file = "${examples.at(OUT)}/$name${if std.os.target() is .Windows { ".exe" } else { "" }}"
     let command = std.sys.command("blood")
-    for a in ["build", entry.clone(), "-o", file.clone()] { std.sys.arg(mut command, a.clone()) }
+    for a in ["build", entry.clone(), "-o", file.clone()] { std.sys.arg(mut command, a) }
     let done = std.sys.run_batch([command], 1)?
     let good = done[0].status is .Code(0)
     if good { std.sys.Stdio.write_out("$file\n")? } else { std.sys.Stdio.eprintln("$file failed:\n${done[0].stdout}${done[0].stderr}") }

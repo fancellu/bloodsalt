@@ -60,7 +60,7 @@ test "every example has its name here" {
         // These are no examples, but help them.
         let others: Vec<str> = ["main", "folder", "package"]
         for f in std.sys.Fs.list(at("examples"))? {
-            if !f.name.ends_with(".blood") { continue }
+            if !f.name.ends_with(".blood") || f.name.ends_with("_tests.blood") { continue }
             let name = f.name[..f.name.len() - 6]
             assert NAMES.to_vec().contains(name) || others.contains(name)
         }

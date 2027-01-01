@@ -23,8 +23,8 @@ struct Collation {
 }
 
 /// The number of a collation; 0 is codepoint. A relative URI is resolved against `base`.
-fn World.coll_id(mut w: World, uri: str, base: str) -> u32 fails { Err } {
-    let uri: str = if uri.contains(":") { uri.clone() } else { resolve_uri(base, uri) }
+fn World.coll_id(mut w: World, name: str, base: str) -> u32 fails { Err } {
+    let uri: str = if name.contains(":") { name.clone() } else { resolve_uri(base, name) }
     if uri == CODEPOINT { return 0 }
     let s = w.sym(uri)
     for i in 0..w.colls.len() {
@@ -191,11 +191,15 @@ fn World.coll_cmp(w: World, coll: u32, a: str, b: str) -> Ordering {
     cmp_keys(coll_key(c, a), coll_key(c, b))
 }
 
+/// Where a text has to be found.
+@derive(Copy, std.Eq)
+enum Spot { Anywhere, Start, End }
+
 /// Finds `needle` in `s` under a collation: where the match starts and ends, in bytes.
-fn World.coll_find(w: World, coll: u32, s: str, needle: str, at_start: bool, at_end: bool) -> Option<(u64, u64)> {
+fn World.coll_find(w: World, coll: u32, s: str, needle: str, spot: Spot) -> Option<(u64, u64)> {
     if coll == 0 {
-        if at_start { return if s.starts_with(needle) { .Some((0, needle.len())) } else { .None } }
-        if at_end { return if s.ends_with(needle) { .Some((s.len() - needle.len(), s.len())) } else { .None } }
+        if spot == .Start { return if s.starts_with(needle) { .Some((0, needle.len())) } else { .None } }
+        if spot == .End { return if s.ends_with(needle) { .Some((s.len() - needle.len(), s.len())) } else { .None } }
         return match (try s.find(needle)).ok() { .Some(i) => .Some((i, i + needle.len())), .None => .None }
     }
     let c = w.colls[coll - 1]
@@ -203,7 +207,7 @@ fn World.coll_find(w: World, coll: u32, s: str, needle: str, at_start: bool, at_
         // Lower case keeps the length, so this is a plain search.
         let x = std.text.ascii_lower_str(s)
         let y = std.text.ascii_lower_str(needle)
-        return w.coll_find(0, x, y, at_start, at_end)
+        return w.coll_find(0, x, y, spot)
     }
     let want = coll_key(c, needle)
     // Zeros only separate the levels: without anything else the needle has no weight, and is found at once.
@@ -223,7 +227,7 @@ fn World.coll_find(w: World, coll: u32, s: str, needle: str, at_start: bool, at_
     let each: Vec<Vec<u32>> = []
     for i in 1..edges.len() { each.push(coll_key(letters, s[edges[i - 1]..edges[i]])) }
     for a in 0..edges.len() {
-        if at_start && a > 0 { break }
+        if spot == .Start && a > 0 { break }
         // How many letters of the needle there are between `a` and `b`.
         let got: u64 = 0
         for b in a..edges.len() {
@@ -235,7 +239,7 @@ fn World.coll_find(w: World, coll: u32, s: str, needle: str, at_start: bool, at_
                 }
                 if !fits { break }
             }
-            if got < target.len() || at_end && b + 1 != edges.len() { continue }
+            if got < target.len() || spot == .End && b + 1 != edges.len() { continue }
             // Do not cut a letter off from its marks.
             if b + 1 < edges.len() && std.text.combining_class(std.text.decode_char(s, edges[b]).c) != 0 { continue }
             if cmp_keys(coll_key(c, s[edges[a]..edges[b]]), want) is .Equal { return .Some((edges[a], edges[b])) }

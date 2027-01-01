@@ -473,7 +473,7 @@ fn World.fn_xslt(mut w: World, g: Builtin, sc: u32, a: Args) needs { Outside } f
             } else {
                 for i in b..w.st.len() {
                     let x = w.st[i]
-                    let y = w.snapshot(x)?
+                    let y = w.snapshot(x)
                     w.st[i] = y
                 }
             }
@@ -512,11 +512,11 @@ fn World.fn_xslt(mut w: World, g: Builtin, sc: u32, a: Args) needs { Outside } f
             let r = w.is_name(q, NS_EXSLT, "node-set") && (a.n < 2 || w.arg_int(a, 1) == 1)
             if a.n > 1 {
                 let n = w.arg_int(a, 1)
-                r = r || n >= 0 && n < 100_000 && (try w.fn_item(mut cc, q, n.to_u32())).ok() is .Some(.Some(_))
+                r = r || n >= 0 && n < 100_000 && w.fn_item(mut cc, q, n.to_u32()) is .Some(_)
             } else {
-                for n in 0u32..12 { if (try w.fn_item(mut cc, q, n)).ok() is .Some(.Some(_)) { r = true } }
+                for n in 0u32..12 { if w.fn_item(mut cc, q, n) is .Some(_) { r = true } }
                 // The stylesheet's own can have more parameters.
-                for k in w.pr.pkgs[c.pkg].comps.keys() { if !r && k.kind == .Function && k.name == q && k.n >= 12 { r = (try w.fn_item(mut cc, q, k.n)).ok() is .Some(.Some(_)) } }
+                for k in w.pr.pkgs[c.pkg].comps.keys() { if !r && k.kind == .Function && k.name == q && k.n >= 12 { r = w.fn_item(mut cc, q, k.n) is .Some(_) } }
             }
             w.push_bool(r)
         },
@@ -589,7 +589,7 @@ fn starts_as_xml(s: str) -> bool {
 }
 
 /// `fn:snapshot`: a copy of a node with copies of its ancestors, without their other content.
-fn World.snapshot(mut w: World, x: Item) -> Item fails { Err } {
+fn World.snapshot(mut w: World, x: Item) -> Item {
     // A namespace node belongs to an element like an attribute, and is made from the copy of that.
     let space: Option<(u32, u32)> = if x is .Ns { el, pfx, uri } && el != NONE { .Some((pfx, uri)) } else { .None }
     let n: u32 = match x { .Node(n) => n, .Ns { el, .. } => if el == NONE { return x } else { el }, _ => { return x } }

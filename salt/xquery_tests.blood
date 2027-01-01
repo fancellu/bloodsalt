@@ -28,7 +28,7 @@ test "xquery: one with everything in it" {
     }
 }
 
-@derive(Value)
+@derive(Copy, Value)
 struct Box2 { a: i64 }
 
 test "xquery: answers as something of Blood" {

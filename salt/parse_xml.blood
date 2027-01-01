@@ -293,7 +293,7 @@ priv fn close(mut w: World, mut x: Reader) {
     x.spaces.truncate(x.spaces.len() - 1)
 }
 
-priv fn start_tag(mut w: World, mut x: Reader, s: str, i: u64) -> u64 needs { Outside } fails { Err } {
+priv fn start_tag(mut w: World, mut x: Reader, s: str, i: u64) -> u64 fails { Err } {
     let b: [u8] = s
     let e = name_end(s, i + 1)
     if e == i + 1 { fail bad(x, s, i, "a < that starts nothing") }
@@ -505,7 +505,7 @@ priv fn reference(mut w: World, mut x: Reader, s: str, i: u64) -> u64 needs { Ou
     let name: str = s[i + 1..e].clone()
     let p = predefined(name)
     if p != 0 {
-        w.text.push_byte(p)
+        w.text.push_scalar(p.to_u32())
         w.add_text(at, 1, 0)
         return e + 1
     }

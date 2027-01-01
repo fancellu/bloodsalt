@@ -86,6 +86,7 @@ struct Template {
     abst: bool = false
 }
 
+@derive(Copy)
 struct Rule {
     pat: u32
     tpl: u32
@@ -126,6 +127,7 @@ struct Key {
     busy: bool = false
 }
 
+@derive(Copy)
 struct AccRule { pat: u32, e: u32, end: bool, slots: u32 }
 
 struct Accumulator {

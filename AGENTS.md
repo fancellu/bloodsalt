@@ -26,7 +26,7 @@ build/bloodsalt -xpath:'1 + 1'       # try something; in double quotes the shell
    specification alone. Where they differ, Saxon wins, because Saxon is the measure.
 3. Fix it, run `tools/dev.sh`, and look at the lines that start with `LOST`: those tests passed before. Never save a
    lower floor to get rid of them.
-4. At the end: `blood check`, `blood lint`, `blood test`, `python tools/differential.py`, `python tools/ranges.py`, `blood run torture.main`.
+4. At the end: `blood check`, `blood lint` (which has to say `0 lint findings`, without a `blood-lint.json`), `blood test`, `python tools/differential.py`, `python tools/ranges.py`, `blood run torture.main`.
 
 What is next to this folder: `saxon-he` (sources, jar and its results in `work/`), `xslt30-test`, `qt3tests`,
 `saxonc-resources`, `blood-src`. `suite/golden/*.tsv` has Saxon's result for each test, made by `tools/make_golden.py`.
@@ -166,7 +166,7 @@ There are two: this folder, and `examples/cellar`. [docs/CELLAR.md](docs/CELLAR.
 * **`$`** starts an interpolation in every string. A dollar is `$$`, and before an interpolation `$$${name}`.
 * **`is` binds only on the straight path**: `x is .Some(v) && f(v)` works, `x is .None || f(v)` does not bind.
 * **`test` is a keyword**: write `r#test`.
-* **Parameters do not change.** `let v = v` makes a copy that can. `blood lint` calls that shadowing, as advice.
+* **Parameters do not change.** When one has to, take it under the name of what comes in and copy it: `fn roman(number: i64)`, then `let n = number`. `let n = n` works too, but `blood lint` counts it.
 * **Constant arrays need their exact length.** Functions that take `[str]` accept them.
 * **Characters** from `.chars()` need `let u: u32 = c` before arithmetic.
 * **Closures that capture cannot be stored**, so an evaluator made of closures is out. A `Copy` enum of operations in one

@@ -57,9 +57,9 @@ fn is_reserved_uri(u: str) -> bool { in_list(u, [NS_XML, NS_XS, NS_XSI, NS_FN, N
 
 // ---- Compiling ------------------------------------------------------------------------------------------------------
 
-/// Compiles an XQuery and all modules that it imports. `c` has the names that it can see from the start.
-fn World.compile_xquery(mut w: World, c: Comp, text: str, uri: SourceUri = SourceUri.NONE) needs { Outside } fails { Err } {
-    let c = c.clone()
+/// Compiles an XQuery and all modules that it imports. `known` has the names that it can see from the start.
+fn World.compile_xquery(mut w: World, known: Comp, text: str, uri: SourceUri = SourceUri.NONE) needs { Outside } fails { Err } {
+    let c = known.clone()
     w.pr = Prog { xq: true }
     w.is_xslt = false
     let types: Vec<u32> = []
@@ -263,7 +263,7 @@ fn World.resolve(mut w: World, mut c: Comp) fails { Err } {
             match p.what {
                 .Call => w.static_call(mut c, p.name, p.args)?,
                 .Ref => {
-                    let f = w.fn_item(mut c, p.name, p.n)? ?? { fail w.no_function(p.name, p.n) }
+                    let f = w.fn_item(mut c, p.name, p.n) ?? { fail w.no_function(p.name, p.n) }
                     let sc = w.sc_of(c.sc)
                     w.op(.FnRef { f, sc })
                 },

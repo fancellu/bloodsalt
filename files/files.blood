@@ -75,7 +75,9 @@ pub fn collection(at: salt.SourceUri) -> Vec<salt.SourceUri> needs { std.sys.Fs 
 /// Writes a file, and makes the folders that are missing.
 pub fn write(uri: salt.DestinationUri, bytes: Vec<u8>) needs { std.sys.Fs } fails { salt.Err } {
     let .Some(path) = from_uri(uri) else { fail salt.err("XTDE1460", "cannot write to $uri: only files can be written") }
-    if (try std.path.parent(path)).ok() is .Some(dir) && !dir.is_empty() { let _ = try std.sys.Fs.make_dir_all(dir) }
+    if (try std.path.parent(path)).ok() is .Some(dir) && !dir.is_empty() {
+        std.sys.Fs.make_dir_all(dir) catch { std.sys.IoError { .. } => { fail salt.err("SENR0001", "cannot make the folder $dir") } }
+    }
     std.sys.Fs.write(path, bytes) catch { std.sys.IoError { .. } => { fail salt.err("SENR0001", "cannot write $path") } }
 }
 

@@ -29,9 +29,9 @@ fn months_of(t: T, x: f64) -> Item fails { Err } {
     .Dur { t, m: r.to_i32(), s: 0, ns: 0 }
 }
 
-fn World.date_plus(w: World, t: T, tz: i16, ns: u32, s: i64, m: i64, ds: i64, dns: i32) -> Item fails { Err } {
+fn World.date_plus(w: World, t: T, tz: i16, ns: u32, secs: i64, m: i64, ds: i64, dns: i32) -> Item fails { Err } {
     let _ = w
-    let s = if m == 0 { s } else { add_months(s, m) }
+    let s = if m == 0 { secs } else { add_months(secs, m) }
     let n = ns.to_i64() + dns.to_i64()
     let carry = floor_div(n, NANO)
     let total = s.checked_add(ds) ?? { fail err("FODT0001", "a date is out of range") }

@@ -196,12 +196,9 @@ pub fn decode_xml(b: [u8]) -> str fails { Err } {
 fn declared_encoding(b: [u8]) -> str {
     let enc: str = ""
     if b.len() > 5 && b[0] == '<' && b[1] == '?' && b[2] == 'x' && b[3] == 'm' && b[4] == 'l' {
-        let head: str = ""
         let i: u64 = 0
-        while i < b.len() && b[i] != '>' && b[i] < 128 {
-            head.push_byte(b[i])
-            i += 1
-        }
+        while i < b.len() && b[i] != '>' && b[i] < 128 { i += 1 }
+        let head = std.text.from_utf8_slice(b[..i]) ?? ""
         if (try head.find("encoding")).ok() is .Some(p) {
             let h: [u8] = head
             let j = p + 8

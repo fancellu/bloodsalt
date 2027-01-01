@@ -292,8 +292,8 @@ fn World.deep_equal_vals(mut w: World, a: Val, b: Val, coll: u32) -> bool fails 
 fn World.same_text(w: World, a: Node, b: Node, coll: u32) -> bool { w.coll_cmp(coll, w.view(a.at, a.n), w.view(b.at, b.n)) is .Equal }
 
 /// The next child that matters: comments and processing instructions do not.
-fn World.next_content(w: World, i: u32, end: u32) -> u32 {
-    let i = i
+fn World.next_content(w: World, from: u32, end: u32) -> u32 {
+    let i = from
     while i < end {
         if !(w.nodes[i].kind is .Comment | .Pi | .Attr) { return i }
         i = w.nodes[i].end

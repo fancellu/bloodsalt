@@ -145,8 +145,8 @@ fn good_version(s: str) -> bool {
 }
 
 /// Adds a component, keeping the one with the higher precedence.
-fn World.add_comp(mut w: World, p: u32, c: Component, over: Map<CKey, u32>, code: str, mut dups: Vec<(CKey, u32, str)>) {
-    let c = c
+fn World.add_comp(mut w: World, p: u32, given: Component, over: Map<CKey, u32>, code: str, mut dups: Vec<(CKey, u32, str)>) {
+    let c = given
     if w.pr.pkgs[p].comps.get_cloned(c.key) is .Some(old) {
         if old.used {
             // Its own declarations cannot share a name with what it uses.
@@ -185,7 +185,7 @@ fn World.mode_of(mut w: World, p: u32, name: u32) -> u32 {
 }
 
 /// Makes a template, function or other component from its declaration, without its body.
-fn World.allocate(mut w: World, mut x: Xc, n: u32, p: u32) -> (CKey, u32) needs { Outside } fails { Err } {
+fn World.allocate(mut w: World, mut x: Xc, n: u32, p: u32) -> (CKey, u32) fails { Err } {
     let kind: str = w.local(w.nodes[n].name).to_owned()
     w.static_at(mut x, n)?
     w.check_elem(mut x, n)?
@@ -517,7 +517,7 @@ fn World.space_test(mut w: World, x: Xc, n: u32, q: str) -> (NameTest, i64) fail
 }
 
 /// Puts a template's patterns into its modes.
-fn World.add_rules(mut w: World, mut x: Xc, n: u32, at: u32, p: u32, d: Decl, overriding: bool, mut alls: Vec<Todo>) needs { Outside } fails { Err } {
+fn World.add_rules(mut w: World, mut x: Xc, n: u32, at: u32, p: u32, d: Decl, overriding: bool, mut alls: Vec<Todo>) fails { Err } {
     let modes: Vec<u32> = []
     let all = false
     let mode_text = w.xa(x, n, "mode")
@@ -1007,7 +1007,7 @@ fn World.comp_token(mut w: World, x: Xc, a: u32, t: str, key: CKey) -> i64 fails
 }
 
 /// `xsl:expose`: changes the visibility of a package's own components.
-fn World.expose_all(mut w: World, mut x: Xc, decls: Vec<Decl>, p: u32) needs { Outside } fails { Err } {
+fn World.expose_all(mut w: World, mut x: Xc, decls: Vec<Decl>, p: u32) fails { Err } {
     let list: Vec<u32> = [d.node for d in decls if w.is_xsl(d.node, "expose")]
     if list.len() == 0 { return }
     let hits: Map<(u32, u64), bool> = Map.new()

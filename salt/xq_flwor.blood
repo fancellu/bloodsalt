@@ -112,8 +112,8 @@ fn World.flwor(mut w: World, mut c: Comp) -> u32 fails { Err } {
     let source = NONE
     for k in 0..stages.len() {
         let save = w.do_op(.Save, [], stages[k].spec)
-        let older = if k == 0 { none.clone() } else { stages[k - 1].vars.clone() }
-        let e = w.nest(w.find_joins(mut c, mut caches, stages[k].list, older, k > 0), save)
+        let list = if k == 0 { w.find_joins(mut c, mut caches, stages[k].list, none, false) } else { w.find_joins(mut c, mut caches, stages[k].list, stages[k - 1].vars, true) }
+        let e = w.nest(list, save)
         source = if k == 0 { e } else { w.do_op(.Rows, [source, e], stages[k - 1].spec) }
     }
     let last = stages.len()
