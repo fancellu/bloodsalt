@@ -131,14 +131,21 @@ in one JVM. To compare the engines and nothing else:
 * **No web.** Saxon waited 22 of 26 seconds of the XPath suite for two pages that are not there, which our driver does not even ask for. So the JVM first says which tests go to the web, and these are left out for both.
 * **Where it is not quite even, it is better for Saxon:** its driver compiles the stylesheets of 1,536 tests before the test begins, and ours counts that.
 
+The picture in the README is `docs/suites.html`, with the numbers of one run.
+
 Times of single tests are in `suite/out/KIND-times.tsv` and `build/suites/KIND-saxon-N.tsv`, in nanoseconds: that is the place to look for what is slow.
 
 ## Speed: `benchmark.py`
 
+<img src="speed.png" width="100%" alt="Seconds for Bloodsalt, for Saxon-HE as a command, and for Saxon-HE in a warm JVM. xsl:number: 0.09 s, 1.31 s, 0.63 s. path() of nodes: 0.09 s, 0.81 s, 0.18 s. group and add up: 0.12 s, 0.84 s, 0.12 s. accumulator: 0.13 s, 0.86 s, 0.17 s. xsl:iterate and maps: 0.17 s, 1.10 s, 0.23 s. regular expressions: 0.14 s, 0.87 s, 0.19 s. recursive function: 0.15 s, 0.95 s, 0.14 s. keys: 0.13 s, 0.80 s, 0.12 s. xsl:merge: 0.15 s, 0.90 s, 0.15 s. copy and indent: 0.16 s, 0.78 s, 0.16 s. copy with templates: 0.17 s, 0.77 s, 0.19 s. sort: 0.20 s, 0.90 s, 0.17 s. 18 million comparisons: 0.98 s, 2.00 s, 1.39 s. five lines, no data: 0.012 s, 0.51 s, 0.001 s.">
+
+Each time is for the whole job: read the files, compile the stylesheet, transform, and write the result. Both write the same. In a warm JVM Saxon is ahead where a stylesheet only calculates, as the JVM turns
+that into machine code (`f:fib(30)` takes about half as long there), and for many tiny jobs, which a new process can never beat. Measured in December 2026 on a Ryzen 9 7950X.
+
 Fourteen stylesheets and four XQueries, each for one thing, on a document that the script makes. It times the whole job for both programs as
 commands, and for Saxon in a JVM that has done the same many times (`benchmark/Warm.java`). Names limit it to some of them. It
-says so when times vary, which means that the machine is busy. After a change in the evaluator, run it. When the numbers
-in the README change, change `docs/speed.html` too.
+says so when times vary, which means that the machine is busy. After a change in the evaluator, run it. When these numbers
+change, change `docs/speed.html` too, and what the README says about them.
 
 ## Tables
 

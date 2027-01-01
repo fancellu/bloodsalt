@@ -210,7 +210,7 @@ The two cannot be one commit, as a commit cannot hold its own number. `tools/dev
 
 ## The look
 
-`docs/banner.png`, `docs/speed.png` and `docs/build-time.png` are pictures of the web pages next to them. Edit the `.html`, never the `.png`,
+`docs/banner.png`, `docs/suites.png`, `docs/speed.png` and `docs/build-time.png` are pictures of the web pages next to them. Edit the `.html`, never the `.png`,
 then run `python tools/draw_docs.py` and look at them. The rules for colours, type, stamps and bars are those of
 [Bloodwarden](https://github.com/fancellu/bloodwarden/blob/main/AGENTS.md#the-look). Ours is one part more: **code as a
 picture**, in letters cut from red hatching (`.code`, and `.code.fine` for small ones). It has to be code that runs. Every picture has alt text with all its

@@ -39,7 +39,7 @@ pragmas, which are skipped. `declare function ... external` can be written, but 
 
 ## Speed
 
-Whole jobs on a document of 60,000 orders (8 MB), in seconds, as in [the README](../README.md#java-against-blood). `python tools/benchmark.py join report rebuild windows` does it again.
+Whole jobs on a document of 60,000 orders (8 MB), in seconds, as for [stylesheets](TOOLS.md#speed-benchmarkpy). `python tools/benchmark.py join report rebuild windows` does it again.
 
 | XQuery | Bloodsalt | Saxon as a command | Saxon in a warm JVM |
 | --- | --- | --- | --- |

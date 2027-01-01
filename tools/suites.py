@@ -112,7 +112,7 @@ def main():
 
         def row(who, all_of_it, d):
             rest = sum(v for n, v in d.items() if n not in slow) / 1e9
-            print(f"{who:28}{all_of_it:8.1f}s{sum(d.values()) / 1e9:9.2f}s{rest:11.2f}s{statistics.median(d.values()) / 1e3:7.0f} µs")
+            print(f"{who:28}{all_of_it:8.1f}s{sum(d.values()) / 1e9:9.2f}s{rest:11.2f}s{statistics.median(d.values()) / 1e3:7.1f} µs")
 
         row("Bloodsalt", whole, ours)
         row("Saxon, the first time", int(rows[0][1]) / 1e9, first)
