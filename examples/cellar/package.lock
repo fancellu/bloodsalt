@@ -31,10 +31,10 @@ Lock {
     LockedDep {
       name: "salt"
       url: "https://github.com/fancellu/bloodsalt.git"
-      version: "0.11.0"
+      version: "0.12.1"
       ref: "refs/heads/main"
-      commit: "9e39bbb99cc1bf3d69e1fc67177c5e5329fc4d7d"
-      hash: "blake3:7faf9912fbf7fc49c6b08ee5f13523ab04fc88def7300b6ac3e50ab7b293bb32"
+      commit: "68d5d655e362fcbaef26a62e2e5d35bae0b1e920"
+      hash: "blake3:080fc9016e4c326466ae081d6d9720b780c3e5bb7b21e72bc3b7db7d95eef70d"
       path: "salt"
     }
     LockedDep {
