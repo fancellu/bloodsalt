@@ -120,7 +120,7 @@ The second makes this folder a workspace:
 /// The cellar needs a web server and a database, and Bloodsalt does not. So it has a workspace of its own, and gets `salt` from GitHub, as any other program would.
 Workspace {
     members: ["."]
-    toolchain: "0.0.29"
+    toolchain: "0.0.30"
     // What the packages that we use may pass on to those that they use.
     grants: [
         Grant { via: ["http", "schedule"], source: .Blood, caps: [.Clock] }

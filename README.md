@@ -7,7 +7,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/anomalyco/blood"><img alt="Written in Blood 0.0.29" src="https://img.shields.io/badge/blood-0.0.29-dc1f3a?style=flat-square&labelColor=161616"></a>
+  <a href="https://github.com/anomalyco/blood"><img alt="Written in Blood 0.0.30" src="https://img.shields.io/badge/blood-0.0.30-dc1f3a?style=flat-square&labelColor=161616"></a>
   <a href="#how-well-does-it-work"><img alt="XSLT 3.0: 8,222 of 8,222 tests" src="https://img.shields.io/badge/XSLT%203.0-8%2C222%20of%208%2C222-dc1f3a?style=flat-square&labelColor=161616"></a>
   <a href="#how-well-does-it-work"><img alt="XPath 3.1: 22,001 of 22,001 tests" src="https://img.shields.io/badge/XPath%203.1-22%2C001%20of%2022%2C001-dc1f3a?style=flat-square&labelColor=161616"></a>
   <a href="LICENSE"><img alt="MPL 2.0 licence" src="https://img.shields.io/badge/licence-MPL%202.0-dc1f3a?style=flat-square&labelColor=161616"></a>
@@ -89,7 +89,7 @@ Version 1.0 behaviour is there too, with `exsl:node-set`. XInclude works for who
 
 ## Building
 
-You need Blood 0.0.29 with what it needs itself (Clang 16 or later).
+You need Blood 0.0.30 with what it needs itself (Clang 16 or later; for Linux and macOS on ARM Clang 18, or Apple's Clang 17).
 
 ```sh
 sh tools/build.sh          # build/bloodsalt, or build/bloodsalt.exe

@@ -1,5 +1,5 @@
 // examples/cellar is not here on purpose: it has a workspace of its own, see "Workspaces" in AGENTS.md.
 Workspace {
     members: ["salt", "files", "cli", "suite", "tools/torture", "examples"]
-    toolchain: "0.0.29"
+    toolchain: "0.0.30"
 }
