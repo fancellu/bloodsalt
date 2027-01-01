@@ -10,6 +10,7 @@ different result, or one where the other fails, makes this script fail.
 """
 import argparse
 import difflib
+import os
 import re
 import subprocess
 import sys
@@ -20,7 +21,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent.parent
 BESIDE = HERE.parent
 JARS = BESIDE / "saxon-he" / "work" / "bin"
-SAXON = ["java", "-XX:TieredStopAtLevel=1", "-Xshare:auto", "-cp", ";".join(str(p) for p in [
+SAXON = ["java", "-XX:TieredStopAtLevel=1", "-Xshare:auto", "-cp", os.pathsep.join(str(p) for p in [
     JARS / "saxon-he-13.1.jar", JARS / "lib" / "xmlresolver-6.1.0.jar", JARS / "lib" / "xmlresolver-6.1.0-data.jar"])]
 OURS = [str(HERE / "build" / ("bloodsalt.exe" if sys.platform == "win32" else "bloodsalt"))]
 DOCBOOK = BESIDE / "xslt30-test" / "tests" / "misc" / "docbook"
