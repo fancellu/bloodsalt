@@ -60,24 +60,44 @@ fn World.load(mut w: World, v: Val) {
 
 // ---- Maps -----------------------------------------------------------------------------------------------------------
 
-/// A map entry. Entries form a tree by the hash of the key: persistent, because a changed path is copied.
+// A map is made in one go and then only read, or it is changed a little again and again. So there are two kinds.
+//
+// *New* ones are a list of entries in the order they were added, each with the number of the next. A few are looked through, and for more there is a hash
+// table in `slots`. This is what constructors, `map:merge` and `parse-json` make.
+//
+// *Changed* ones are a treap by the hash of the key: a tree where `map:put` and `map:remove` copy one path, and share the rest. The first change to a big map
+// makes the tree out of its own entries. That leaves the list as it is, so the map itself goes on as before.
+
+/// So many entries are looked through one by one, and copied when one of them changes.
+const FEW: u32 = 8
+
 @derive(Copy)
 struct Entry {
     key: Item
     val: Val
     hash: u64
-    /// When it was added, so that a map can be walked in that order.
+    /// When it was added. In a tree, this is all that is left of the order.
     ord: u64
+    /// The one that was added after it, in the list.
+    next: u32 = NONE
     l: u32 = NONE
     r: u32 = NONE
-    /// Another key with the same hash.
+    /// Another key with the same hash, in the tree.
     chain: u32 = NONE
 }
 
 @derive(Copy)
 struct MapVal {
-    root: u32 = NONE
     n: u32 = 0
+    /// The list. A map without one is a tree, or empty.
+    first: u32 = NONE
+    last: u32 = NONE
+    /// The hash table: where it starts in `slots`, and its size, which is a power of 2, or 0 when there is none.
+    table: u32 = 0
+    size: u32 = 0
+    /// The tree, when it is needed.
+    root: u32 = NONE
+    /// The next `ord`.
     next: u64 = 0
 }
 
@@ -109,6 +129,7 @@ fn World.key_hash(w: World, x: Item) -> u64 {
         .QName { name, .. } => mix(name.to_u64() + 1000),
         .Dt { s, tz, .. } => mix(utc(s, tz, w.tz).to_u64() ^ 77),
         .Dur { m, s, .. } => mix(m.to_u64() ^ s.to_u64() ^ 99),
+        .Int { v, .. } => if v == 0 { 5 } else { mix(v.to_f64().to_bits()) },
         _ => {
             let d = w.to_dbl(x)
             if d == 0.0 { 5 } else if d.is_nan() { 6 } else if d.is_infinite() && !(num_kind(x) is .Dbl | .Flt) {
@@ -151,13 +172,29 @@ fn World.exact(w: World, x: Item) -> BigDec {
 
 /// The entry with this key, or [[NONE]].
 fn World.map_find(w: World, m: u32, key: Item) -> u32 {
-    let h = w.key_hash(key)
-    let i = w.maps[m].root
-    while i != NONE {
-        let e = w.entries[i]
-        if e.hash == h { break }
-        i = if h < e.hash { e.l } else { e.r }
+    let v = w.maps[m]
+    if v.n == 0 { return NONE }
+    w.entry_of(v, key, w.key_hash(key))
+}
+
+priv fn World.entry_of(w: World, v: MapVal, key: Item, h: u64) -> u32 {
+    if v.size > 0 {
+        let k = (h & (v.size - 1).to_u64()).to_u32()
+        while true {
+            let s = w.slots[v.table + k]
+            if s == 0 { return NONE }
+            if s >> 32 == h >> 32 && w.same_key(w.entries[slot_entry(s)].key, key) { return slot_entry(s) }
+            k = k + 1 & v.size - 1
+        }
     }
+    let i = v.first
+    while i != NONE {
+        if w.entries[i].hash == h && w.same_key(w.entries[i].key, key) { return i }
+        i = w.entries[i].next
+    }
+    if v.first != NONE { return NONE }
+    i = v.root
+    while i != NONE && w.entries[i].hash != h { i = if h < w.entries[i].hash { w.entries[i].l } else { w.entries[i].r } }
     while i != NONE {
         if w.same_key(w.entries[i].key, key) { return i }
         i = w.entries[i].chain
@@ -165,9 +202,99 @@ fn World.map_find(w: World, m: u32, key: Item) -> u32 {
     NONE
 }
 
+/// What is in a slot: the upper half of a hash, to pass over most others without looking at them, and the number of the entry, plus 1.
+priv fn slot(h: u64, e: u32) -> u64 { h >> 32 << 32 | e.to_u64() + 1 }
+
+priv fn slot_entry(s: u64) -> u32 { ((s & 0xFFFF_FFFF) - 1).to_u32() }
+
+priv fn World.put_slot(mut w: World, v: MapVal, h: u64, e: u32) {
+    let k = (h & (v.size - 1).to_u64()).to_u32()
+    while w.slots[v.table + k] != 0 { k = k + 1 & v.size - 1 }
+    w.slots[v.table + k] = slot(h, e)
+}
+
 fn World.new_map(mut w: World) -> u32 {
     w.maps.push(MapVal {})
     (w.maps.len() - 1).to_u32()
+}
+
+/// Adds an entry to a map that nobody else has seen yet. If there is one with this key, that stays, and the answer is its number. Otherwise it is [[NONE]].
+fn World.map_add(mut w: World, m: u32, key: Item, val: Val) -> u32 {
+    let v = w.maps[m]
+    let h = w.key_hash(key)
+    if v.n > 0 {
+        let old = w.entry_of(v, key, h)
+        if old != NONE { return old }
+    }
+    let e = w.entries.len().to_u32()
+    w.entries.push(Entry { key, val, hash: h, ord: v.next })
+    if v.last == NONE { v.first = e } else { w.entries[v.last].next = e }
+    v.last = e
+    v.n += 1
+    v.next += 1
+    if v.n > FEW {
+        if v.n > v.size / 2 { w.bigger_table(mut v) } else { w.put_slot(v, h, e) }
+    }
+    w.maps[m] = v
+    NONE
+}
+
+/// A hash table of twice the size for all entries of the list.
+priv fn World.bigger_table(mut w: World, mut v: MapVal) {
+    // The old one is mostly the last thing there, and makes room.
+    if v.size > 0 && (v.table + v.size).to_u64() == w.slots.len() { w.slots.truncate(v.table.to_u64()) }
+    v.table = w.slots.len().to_u32()
+    v.size = if v.size == 0 { FEW * 4 } else { v.size * 2 }
+    for _ in 0..v.size { w.slots.push(0) }
+    let i = v.first
+    while i != NONE {
+        w.put_slot(v, w.entries[i].hash, i)
+        i = w.entries[i].next
+    }
+}
+
+/// The same, but what was there gets the new value.
+fn World.map_set(mut w: World, m: u32, key: Item, val: Val) {
+    let old = w.map_add(m, key, val)
+    if old != NONE { w.change_entry(old, key, val) }
+}
+
+/// The key changes too: 3 as an `xs:float` is the same key as 3, and still something else.
+fn World.change_entry(mut w: World, e: u32, key: Item, val: Val) {
+    w.entries[e].key = key
+    w.entries[e].val = val
+}
+
+/// The root of the tree of a map that has been a list until now.
+priv fn World.tree_of(mut w: World, m: u32) -> u32 {
+    let v = w.maps[m]
+    if v.root != NONE || v.n == 0 { return v.root }
+    // The hashes are in the list themselves: looking them up for each comparison took most of the time.
+    let list: Vec<(u64, u32)> = [(w.entries[i].hash, i) for i in w.map_entries(m)]
+    list.sort_by { a, b => a.0.cmp(b.0) }
+    // From left to right. The open ones are the right edge of the tree so far, each with its `mix`, and the highest goes to the top.
+    let open: Vec<(u64, u32)> = []
+    let before: (u64, u32) = (0, NONE)
+    for e in list {
+        let (h, i) = e
+        if before.1 != NONE && before.0 == h {
+            w.entries[before.1].chain = i
+            before = e
+            continue
+        }
+        before = e
+        let p = mix(h)
+        let under = NONE
+        while open.len() > 0 && open[open.len() - 1].0 < p {
+            under = open[open.len() - 1].1
+            open.truncate(open.len() - 1)
+        }
+        w.entries[i].l = under
+        if open.len() > 0 { w.entries[open[open.len() - 1].1].r = i }
+        open.push((p, i))
+    }
+    w.maps[m].root = open[0].1
+    open[0].1
 }
 
 /// Entries from `fresh` on belong to a map in the making, and may be changed in place.
@@ -228,26 +355,52 @@ priv fn treap_put(mut w: World, t: u32, e: Entry, fresh: u32, mut old: bool) -> 
     t
 }
 
-/// Puts an entry into a map that nobody else has seen yet.
-fn World.map_set(mut w: World, m: u32, key: Item, val: Val, fresh: u32) -> bool {
+/// A copy of a small map, without the entry `but`.
+priv fn World.copy_few(mut w: World, m: u32, but: u32) -> u32 {
     let v = w.maps[m]
-    let old = false
-    let h = w.key_hash(key)
-    let root = treap_put(mut w, v.root, Entry { key, val, hash: h, ord: v.next }, fresh, mut old)
-    w.maps[m] = MapVal { root, n: if old { v.n } else { v.n + 1 }, next: v.next + 1 }
-    old
+    if v.first == NONE && v.n > 0 {
+        // A tree that has become small.
+        let r = w.new_map()
+        for i in w.map_entries(m) {
+            let e = w.entries[i]
+            if i != but { let _ = w.map_add(r, e.key, e.val) }
+        }
+        return r
+    }
+    let r = MapVal {}
+    let i = v.first
+    while i != NONE {
+        let e = w.entries[i]
+        if i != but {
+            let c = w.entries.len().to_u32()
+            w.entries.push(Entry { key: e.key, val: e.val, hash: e.hash, ord: r.next })
+            if r.last == NONE { r.first = c } else { w.entries[r.last].next = c }
+            r.last = c
+            r.n += 1
+            r.next += 1
+        }
+        i = e.next
+    }
+    w.maps.push(r)
+    (w.maps.len() - 1).to_u32()
 }
-
-/// Where fresh entries start: take this before making a map.
-fn World.fresh(w: World) -> u32 { w.entries.len().to_u32() }
 
 /// `map:put`: a new map.
 fn World.map_put(mut w: World, m: u32, key: Item, val: Val) -> u32 {
-    let r = w.new_map()
-    w.maps[r] = w.maps[m]
-    let f = w.fresh()
-    let _ = w.map_set(r, key, val, f)
-    r
+    if w.maps[m].n <= FEW {
+        let r = w.copy_few(m, NONE)
+        let old = w.map_add(r, key, val)
+        if old != NONE { w.change_entry(old, key, val) }
+        return r
+    }
+    let root = w.tree_of(m)
+    let v = w.maps[m]
+    let old = false
+    let h = w.key_hash(key)
+    let fresh = w.entries.len().to_u32()
+    let top = treap_put(mut w, root, Entry { key, val, hash: h, ord: v.next }, fresh, mut old)
+    w.maps.push(MapVal { root: top, n: if old { v.n } else { v.n + 1 }, next: v.next + 1 })
+    (w.maps.len() - 1).to_u32()
 }
 
 priv fn treap_join(mut w: World, a: u32, b: u32) -> u32 {
@@ -301,32 +454,50 @@ priv fn treap_del(mut w: World, t: u32, h: u64, key: Item) -> u32 {
 
 /// `map:remove` for one key.
 fn World.map_del(mut w: World, m: u32, key: Item) -> u32 {
-    if w.map_find(m, key) == NONE { return m }
+    let gone = w.map_find(m, key)
+    if gone == NONE { return m }
+    if w.maps[m].n <= FEW {
+        return w.copy_few(m, gone)
+    }
+    let root = w.tree_of(m)
     let v = w.maps[m]
     let h = w.key_hash(key)
-    let root = treap_del(mut w, v.root, h, key)
-    let r = w.new_map()
-    w.maps[r] = MapVal { root, n: v.n - 1, next: v.next }
-    r
+    let top = treap_del(mut w, root, h, key)
+    w.maps.push(MapVal { root: top, n: v.n - 1, next: v.next })
+    (w.maps.len() - 1).to_u32()
 }
 
 /// The entries of a map in the order they were added.
 fn World.map_entries(w: World, m: u32) -> Vec<u32> {
-    let out: Vec<u32> = Vec.with_capacity(w.maps[m].n.to_u64())
-    let todo: Vec<u32> = [w.maps[m].root]
+    let v = w.maps[m]
+    let out: Vec<u32> = Vec.with_capacity(v.n.to_u64())
+    if v.first != NONE || v.n == 0 {
+        let i = v.first
+        while i != NONE {
+            out.push(i)
+            i = w.entries[i].next
+        }
+        return out
+    }
+    let todo: Vec<u32> = [v.root]
     while (try todo.pop()).ok() is .Some(i) {
         if i == NONE { continue }
-        let e = w.entries[i]
-        todo.push(e.l)
-        todo.push(e.r)
+        todo.push(w.entries[i].l)
+        todo.push(w.entries[i].r)
         let c = i
         while c != NONE {
             out.push(c)
             c = w.entries[c].chain
         }
     }
-    out.sort_by { a, b => w.entries[a].ord.cmp(w.entries[b].ord) }
-    out
+    if v.next > v.n.to_u64() * 4 {
+        out.sort_by { a, b => w.entries[a].ord.cmp(w.entries[b].ord) }
+        return out
+    }
+    // Most places are taken, so each goes to its own.
+    let places: Vec<u32> = Vec.filled(v.next, NONE)
+    for i in out { places[w.entries[i].ord] = i }
+    [i for i in places if i != NONE]
 }
 
 // ---- Arrays ---------------------------------------------------------------------------------------------------------

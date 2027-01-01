@@ -407,7 +407,7 @@ fn World.fn_transform(mut w: World, sc: u32, a: Args) needs { Outside } fails { 
             w.expand(b)?
             val = w.keep(b)
         }
-        let _ = w.map_set(q, key, val, w.fresh())
+        w.map_set(q, key, val)
     }
     w.st.push(.Map(q))
 }

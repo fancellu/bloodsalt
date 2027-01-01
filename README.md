@@ -55,8 +55,8 @@ Most tests for XPath are tests for XQuery too. Each counted once, that is 38,441
 
 Error codes must match too. [docs/SUITE.md](docs/SUITE.md) says how strict the comparison is.
 
-The same transformations and XQueries with both programs, on the samples of SaxonC and Saxon, our own examples, a DocBook article, and 238 XQueries that are made to hurt, give the same
-output in all 302 cases where Saxon gives a result, apart from generated IDs, times, version names and the order of
+The same transformations and XQueries with both programs, on the samples of SaxonC and Saxon, our own examples, a DocBook article, and 268 XQueries that are made to hurt, give the same
+output in all 332 cases where Saxon gives a result, apart from generated IDs, times, version names and the order of
 namespace declarations. Where both fail, 14 of 155 errors have another code.
 
 ### Java against Blood
@@ -74,6 +74,27 @@ Each time is for the whole job: read the files, compile the stylesheet, transfor
 
 Measured on a Ryzen 9 7950X with 64 GB, Windows 11 and Java 25, in December 2026. `python tools/benchmark.py` does it again:
 the stylesheets are in [`tools/benchmark`](tools/benchmark). [XQueries](docs/XQUERY.md#speed) are about the same, and joins are faster.
+
+#### Sixty thousand small jobs
+
+Those are 14 stylesheets of ours. The W3C suites are work that others thought of, and both programs pass all of it. Here is how long the engines take for
+it on one processor: compiling and running each test, without reading the catalog and checking the results.
+
+| Suite | Tests | Bloodsalt | Saxon, first time | Saxon, warm |
+| --- | --- | --- | --- | --- |
+| XPath 3.1 | 21,975 | **1.1 s** | 3.3 s | 1.4 s |
+| without the 13 slowest | | **0.17 s** | 2.3 s | 0.67 s |
+| XQuery 3.1 | 30,087 | 5.4 s | 7.9 s | **4.3 s** |
+| without the 14 slowest | | **1.3 s** | 5.2 s | 2.1 s |
+| XSLT 3.0 | 8,220 | **8.6 s** | 32 s | 26 s |
+| without the 13 slowest | | **1.6 s** | 8.0 s | 4.0 s |
+
+* **Most tests are faster here**, also when Saxon is warm, which is when it runs the whole suite for the fourth time in one JVM: 97% of those for XPath and XQuery, and 83% of those for XSLT.
+  In the middle, an XPath takes 3 µs and not 13, an XQuery 5 and not 24, and a stylesheet 145 and not 372.
+* **A few big ones decide the sums.** In XQuery one test changes a map with 420,000 entries 840,000 times, which takes 1.7 s here and 0.5 s with Saxon. Without it, Saxon would not be ahead.
+  In XSLT the slowest ones read hundreds of files, and there it is the other way round.
+
+`python tools/suites.py` measures it, and [TOOLS.md](docs/TOOLS.md#speed-suitespy) says how it is kept fair.
 
 ### What is there
 

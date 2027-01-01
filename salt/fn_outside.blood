@@ -210,12 +210,11 @@ fn World.fn_outside(mut w: World, g: Builtin, sc: u32, a: Args) needs { Outside 
 /// The map that `random-number-generator` gives, for a state.
 fn World.random_map(mut w: World, seed: u64) {
     let m = w.new_map()
-    let fresh = w.fresh()
     let r = mix(seed)
     let d = (r >> 11).to_f64() / 9_007_199_254_740_992.0
     let k1 = w.str("number")
     let v1 = w.keep_one(.Dbl(d))
-    let _ = w.map_set(m, k1, v1, fresh)
+    w.map_set(m, k1, v1)
     let state = w.keep_one(.Int { t: .Int, v: r.to_i64() })
     // `next` and `permute` are built-in functions with the state bound to them.
     for what in 0u32..2 {
@@ -227,7 +226,7 @@ fn World.random_map(mut w: World, seed: u64) {
         let ret = if what == 0 { w.sty(.Map { k: w.ity(.Atom(.Str)), v: w.std_items }, .One) } else { w.std_items }
         w.add_fun(FunVal { kind: .Random { at, permute: what == 1 }, arity: what, params: ps, ret })
         let v = w.keep_one(.Fun((w.funs.len() - 1).to_u32()))
-        let _ = w.map_set(m, k, v, fresh)
+        w.map_set(m, k, v)
     }
     w.push(.Map(m))
 }

@@ -44,8 +44,7 @@ fn World.fn_maps(mut w: World, g: Builtin, a: Args) fails { Err } {
             let v = w.arg_keep(a, 1)?
             let k = w.arg(a, 0) ?? .Bool(false)
             let r = w.new_map()
-            let f = w.fresh()
-            let _ = w.map_set(r, k, v, f)
+            w.map_set(r, k, v)
             w.push(.Map(r))
         },
         .MapRemove => {
@@ -65,36 +64,43 @@ fn World.fn_maps(mut w: World, g: Builtin, a: Args) fails { Err } {
                 fail err("FOJS0005", "unknown value $how for the option duplicates")
             }
             let r = w.new_map()
-            let fresh = w.fresh()
+            // For `combine`: more values for an entry. They are joined once at the end, as joining them one by one would copy the first ones again and again.
+            let more: Vec<(u32, Val)> = []
             for i in a.b[0]..a.b[1] {
                 let .Map(m) = w.st[i] else { continue }
                 if i == a.b[0] && a.b[1] - a.b[0] == 1 {
                     w.push(.Map(m))
                     return
                 }
-                let list = w.map_entries(m)
-                for e in list {
-                    let x = w.entries[e]
-                    let old = w.map_find(r, x.key)
-                    if old == NONE {
-                        let _ = w.map_set(r, x.key, x.val, fresh)
-                        continue
-                    }
+                // Most are of one entry, which needs no list.
+                let v = w.maps[m]
+                let list: Vec<u32> = if v.n == 1 && v.first != NONE { [] } else { w.map_entries(m) }
+                for k in 0..v.n.to_u64() {
+                    let x = w.entries[if list.len() == 0 { v.first } else { list[k] }]
+                    let old = w.map_add(r, x.key, x.val)
+                    if old == NONE { continue }
                     match how {
                         "reject" => { fail err("FOJS0003", "the key ${show_short(w.atom_str(x.key))} is in two maps") },
-                        "use-last" => { let _ = w.map_set(r, x.key, x.val, fresh) },
-                        "combine" => {
-                            let b = w.st.len()
-                            let v = w.entries[old].val
-                            w.load(v)
-                            w.load(x.val)
-                            let both = w.keep(b)
-                            let k = w.entries[old].key
-                            let _ = w.map_set(r, k, both, fresh)
-                        },
+                        "use-last" => w.change_entry(old, x.key, x.val),
+                        "combine" => more.push((old, x.val)),
                         _ => {},
                     }
                 }
+            }
+            // Values of one entry come together and stay in order.
+            more.sort_by { a, b => a.0.cmp(b.0) }
+            let k: u64 = 0
+            while k < more.len() {
+                let e = more[k].0
+                let b = w.st.len()
+                let v = w.entries[e].val
+                w.load(v)
+                while k < more.len() && more[k].0 == e {
+                    w.load(more[k].1)
+                    k += 1
+                }
+                let all = w.keep(b)
+                w.entries[e].val = all
             }
             w.push(.Map(r))
         },

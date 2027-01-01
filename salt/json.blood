@@ -220,7 +220,6 @@ fn World.json_value(mut w: World, mut j: Json) needs { Outside } fails { Err } {
     if c == '{' {
         j.i += 1
         let m = w.new_map()
-        let fresh = w.fresh()
         j.ws()
         if j.peek() == '}' { j.i += 1 } else {
             while true {
@@ -235,9 +234,9 @@ fn World.json_value(mut w: World, mut j: Json) needs { Outside } fails { Err } {
                 let b = w.st.len()
                 w.json_value(mut j)?
                 let v = w.keep(b)
-                let old = w.map_find(m, key)
+                let old = w.map_add(m, key, v)
                 if old != NONE && j.opts.dups == "reject" { fail err("FOJS0003", "the key ${show_short(k)} appears twice") }
-                if old == NONE || j.opts.dups == "use-last" { let _ = w.map_set(m, key, v, fresh) }
+                if old != NONE && j.opts.dups == "use-last" { w.entries[old].val = v }
                 j.ws()
                 if j.peek() == ',' {
                     j.i += 1

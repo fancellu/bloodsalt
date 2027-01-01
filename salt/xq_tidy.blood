@@ -20,7 +20,7 @@ fn World.looks_at(w: World, e: u32, slot: u32, mut left: u32) -> bool {
         .Local(s) => s == slot,
         .Path { a, b } | .Bang { a, b } | .And { a, b } | .Or { a, b } | .Is { a, b } | .Before { a, b } | .To { a, b } | .Union { a, b } | .Inter { a, b } | .Except { a, b } => w.looks_at(a, slot, mut left) || w.looks_at(b, slot, mut left),
         .General { a, b, .. } | .Value { a, b, .. } | .Arith { a, b, .. } => w.looks_at(a, slot, mut left) || w.looks_at(b, slot, mut left),
-        .Filter { e: a, p } => w.looks_at(a, slot, mut left) || w.looks_at(p, slot, mut left),
+        .Filter { e: a, p, .. } => w.looks_at(a, slot, mut left) || w.looks_at(p, slot, mut left),
         .Nth { e: a, .. } | .Sorted(a) | .Neg { a, .. } | .InstOf { e: a, .. } | .Treat { e: a, .. } | .Check { e: a, .. } | .Castable { e: a, .. } | .Cast { e: a, .. } | .Convert { e: a, .. } | .Curly(a) => w.looks_at(a, slot, mut left),
         .If { c, t, e: f } => w.looks_at(c, slot, mut left) || w.looks_at(t, slot, mut left) || w.looks_at(f, slot, mut left),
         .For { e: a, body, .. } | .Let { e: a, body, .. } | .Some { e: a, body, .. } | .Every { e: a, body, .. } => w.looks_at(a, slot, mut left) || w.looks_at(body, slot, mut left),
@@ -109,7 +109,7 @@ fn World.is_simple(w: World, e: u32) -> bool {
     match w.ops[e] {
         .Nil | .Lit(_) | .Local(_) | .Global(_) | .Ctx | .Root | .Step { .. } => true,
         .Path { a, b } | .Bang { a, b } | .Union { a, b } | .Arith { a, b, .. } => w.is_simple(a) && w.is_simple(b),
-        .Filter { e: a, p } => w.is_simple(a) && (w.is_simple(p) || w.ops[p] is .General { a: x, b: y, .. } | .Value { a: x, b: y, .. } && w.is_simple(x) && w.is_simple(y)),
+        .Filter { e: a, p, .. } => w.is_simple(a) && (w.is_simple(p) || w.ops[p] is .General { a: x, b: y, .. } | .Value { a: x, b: y, .. } && w.is_simple(x) && w.is_simple(y)),
         .Nth { e: a, .. } | .Sorted(a) | .Cast { e: a, .. } | .Convert { e: a, .. } | .Check { e: a, .. } => w.is_simple(a),
         .Lookup { e: a, key } => w.is_simple(a) && (key == NONE || w.is_simple(key)),
         .Concat { at, n } | .Fn { at, n, .. } | .Seq { at, n } => {
@@ -125,7 +125,7 @@ fn World.is_fixed(w: World, e: u32) -> bool {
     match w.ops[e] {
         .Local(_) | .Global(_) | .Ctx | .Root | .Step { .. } | .Lit(_) => true,
         .Path { a, b } => w.is_fixed(a) && w.is_fixed(b),
-        .Filter { e: a, p } => w.is_fixed(a) && w.is_fixed_test(p),
+        .Filter { e: a, p, .. } => w.is_fixed(a) && w.is_fixed_test(p),
         .Nth { e: a, .. } | .Sorted(a) | .Check { e: a, .. } | .Convert { e: a, .. } => w.is_fixed(a),
         .To { a, b } | .Union { a, b } | .Inter { a, b } | .Except { a, b } => w.is_fixed(a) && w.is_fixed(b),
         .Fn { f, at, n, .. } if w.builtins[f].f is .Doc | .Collection | .Subsequence | .Head | .Tail | .Reverse | .Remove | .InsertBefore | .DistinctValues | .Data | .RootFn | .IdFn | .Tokenize | .UnparsedTextLines => {

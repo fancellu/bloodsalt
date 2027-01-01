@@ -41,7 +41,8 @@ enum Op {
     Path { a: u32, b: u32 }
     /// `a!b`.
     Bang { a: u32, b: u32 }
-    Filter { e: u32, p: u32 }
+    /// `plain`: the predicate does not ask for a position or `last()`, so it can be tried on one item before the next is there.
+    Filter { e: u32, p: u32, plain: bool }
     /// `e[i]` for a literal `i`.
     Nth { e: u32, i: u32 }
     /// Nodes in document order, without duplicates.

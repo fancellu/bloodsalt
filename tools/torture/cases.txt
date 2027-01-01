@@ -241,6 +241,7 @@ XPDY0130: matches('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa!', '(a+)+b|x{1001}')
 XPDY0130: matches('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa!', '(a+)+b|(x)\1')
 ok: matches(string-join((1 to 1000000) ! 'a'), '(a+)+b')
 FOFD1340: format-date(xs:date('2020-01-01'), '[Y,999999999-999999999]')
+ok: map:size(map:merge((1 to 1000000) ! map { . mod 2: . }, map { 'duplicates': 'combine' }))
 ok: deep-equal(1 to 10000000000, 1 to 10000000000)
 XPDY0130: every $x in 1 to 10000000000 satisfies $x > 0
 ok: xs:dayTimeDuration('P' || string-join((1 to 1000000) ! '0') || '1D')
@@ -285,6 +286,8 @@ for $a in 1 to 20 for $b in 1 to 20 where $b = local:g($a) return 1
 XQDY0054: $gl
 
 [xquery nest]
+<a/> ! exists(descendant-or-self::*[~])
+<a/> ! not(descendant-or-self::*[~][a])
 <a>~</a>
 <a>{~}</a>
 <a b="{~}"/>
@@ -324,6 +327,7 @@ try {error()} ~catch a {1} ~catch * {1}
 
 # These have to be quick.
 [xquery]
+ok: let $t := <a>{(1 to 40000) ! <b>{.}</b>}</a> return count(for $i in 1 to 9 return $t/b/following-sibling::b[. > 0][$i])
 count(for $i in 1 to 300000 order by -$i return $i)
 count(for $i in 1 to 300000 group by $k := $i mod 1000 return count($i))
 count(<r>{for $i in 1 to 300000 return <a n="{$i}">{$i}</a>}</r>/a)

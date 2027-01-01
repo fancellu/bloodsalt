@@ -89,6 +89,9 @@ every file, and [docs/XQUERY.md](docs/XQUERY.md#how-it-works) says how XQueries 
   took 60 ns for one addition. What runs millions of times keeps small integers in registers (`small_int`), uses a variable
   where it lies (`ready_arg`), and only falls back on `Item`. Look at `blood build --emit ir`, and measure: two of our three
   guesses about what was slow were wrong.
+* **Ask for no more than is needed.** A step with a position, or in a question like `exists` or `not`, goes from node to node and stops (`World.nth_node`). It used to collect the whole axis first, so `following-sibling::b[$i]` for each `b` was quadratic.
+  `Filter.plain` says that a predicate does not ask for a position. A reverse axis is in a `Sorted`, which only yes or no questions may look into (`any_of`).
+* **Joining one by one is quadratic too.** `map:merge` with `combine` copied all earlier values for each new one, and took 40 GB for 500,000. Collect, and join once.
 * **No quadratic surprises.** `base_uri`, `root_of` and `path_of` walk up the tree. Calling one for each node made the
   identity transform quadratic in depth once.
 

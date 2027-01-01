@@ -56,7 +56,7 @@ fn World.map_of(mut w: World, list: [(str, Val)]) -> Val {
     let m = w.new_map()
     for e in list {
         let k = w.str(e.0)
-        let _ = w.map_set(m, k, e.1, w.fresh())
+        w.map_set(m, k, e.1)
     }
     w.keep_one(.Map(m))
 }

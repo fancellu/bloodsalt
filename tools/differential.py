@@ -66,7 +66,7 @@ def tidy(text):
     """Takes out what may differ: generated IDs, times, the product's version, and the order of namespace declarations."""
     text = re.sub(r"\bd\d+e\d+\b", "dNeN", text)
     text = re.sub(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?", "TIME", text)
-    for name in ("SAXON HE 13.1", "HE 13.1", "Bloodsalt 0.12.1", "0.12.1"):
+    for name in ("SAXON HE 13.1", "HE 13.1", "Bloodsalt 0.12.2", "0.12.2"):
         text = text.replace(name, "VERSION")
     text = text.replace("file:///", "file:/")
     # Saxon writes one before each of several results.

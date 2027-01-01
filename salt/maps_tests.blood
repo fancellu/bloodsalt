@@ -1,0 +1,84 @@
+namespace salt
+
+// Maps against a plain list that does the same.
+
+/// A map and what has to be in it, in this order.
+struct Twin { m: u32, list: Vec<(i64, i64)> }
+
+fn place(list: Vec<(i64, i64)>, key: i64) -> Option<u64> {
+    for i in 0..list.len() { if list[i].0 == key { return .Some(i) } }
+    .None
+}
+
+/// Nothing, or what is wrong.
+fn compare(w: World, t: Twin, keys: i64) -> str {
+    let list = w.map_entries(t.m)
+    if list.len() != t.list.len() || w.maps[t.m].n.to_u64() != list.len() { return "${list.len()} entries and not ${t.list.len()}" }
+    for i in 0..list.len() {
+        let e = w.entries[list[i]]
+        if !(e.key is .Int { v, .. } && v == t.list[i].0) { return "another key at $i" }
+        if !(w.val_at(e.val, 0) is .Int { v, .. } && v == t.list[i].1) { return "another value at $i" }
+    }
+    for k in 0..keys {
+        let found = w.map_find(t.m, int(k))
+        if (found == NONE) != place(t.list, k).is_none() { return "key $k" }
+        if found != NONE && !(w.entries[found].key is .Int { v, .. } && v == k) { return "the wrong entry for $k" }
+    }
+    ""
+}
+
+test "xpath: maps do what a plain list does, and old ones stay as they were" {
+    // With few keys there are many replacements and small maps. With many keys they get a hash table, and then a tree.
+    for keys in [6i64, 20, 300] {
+        let w = World.new()
+        let r = mix(keys.to_u64())
+        let old: Vec<Twin> = []
+        let t = Twin { m: w.new_map(), list: [] }
+        for step in 0i64..1500 {
+            r = mix(r ^ step.to_u64())
+            let key = (r % keys.to_u64()).to_i64()
+            let at = place(t.list, key)
+            let v = w.keep_one(int(step))
+            // Now and then a new one is made in one go, out of what is there.
+            if step % 97 == 0 {
+                let m = w.new_map()
+                for p in t.list {
+                    let x = w.keep_one(int(p.1))
+                    w.map_set(m, int(p.0), x)
+                }
+                t.m = m
+            }
+            if r >> 40 & 3 == 0 {
+                t.m = w.map_del(t.m, int(key))
+                if at is .Some(i) { let _ = t.list.remove(i)? }
+            } else {
+                t.m = w.map_put(t.m, int(key), v)
+                if at is .Some(i) { t.list[i] = (key, step) } else { t.list.push((key, step)) }
+            }
+            if step % 50 < 3 { old.push(t.clone()) }
+        }
+        for o in old { assert compare(w, o, keys) == "" }
+        assert compare(w, t, keys) == ""
+    }
+}
+
+/// The items of a result with spaces in between, or the code of an error.
+fn in_a_row(text: str) -> str { xpath("string-join(($text) ! string(), ' ')").replace("\"", "") }
+
+test "xpath: merging maps" {
+    let many = "(1 to 40) ! map { . mod 20: . }"
+    assert in_a_row("let $$m := map:merge($many) return (map:size($$m), $$m(3), $$m(0), map:keys($$m)[position() > 18])") == "20 3 20 19 0"
+    assert in_a_row("map:merge($many, map { 'duplicates': 'use-last' })(3)") == "23"
+    assert in_a_row("map:merge(reverse(1 to 9) ! map { . mod 2: (., -.) }, map { 'duplicates': 'combine' })(1)") == "9 -9 7 -7 5 -5 3 -3 1 -1"
+    assert in_a_row("map:merge((map { 1: () }, map { 1: 'a' }, map { 1: () }, map { 1: 'b' }), map { 'duplicates': 'combine' })(1)") == "a b"
+    assert in_a_row("map:keys(map:merge((map { 3: 'a' }, map { xs:float(3): 'b' }), map { 'duplicates': 'use-last' })) instance of xs:float") == "true"
+    assert in_a_row("map:keys(map:put(map { 3: 'a' }, xs:float(3), 'b')) instance of xs:float") == "true"
+    assert in_a_row("map:merge($many, map { 'duplicates': 'reject' })").contains("FOJS0003")
+    // Joining them one by one would copy the first ones 50,000 times, which took 40 GB.
+    assert in_a_row("count(map:merge((1 to 100000) ! map { . mod 2: . }, map { 'duplicates': 'combine' })(1))") == "50000"
+}
+
+test "xpath: a big map that changes" {
+    assert in_a_row("let $$a := map:merge((1 to 1000) ! map { .: . }), $$b := map:remove($$a, 7), $$c := map:put($$a, 7, 'x') return ($$a(7), count($$b(7)), $$c(7), map:size($$a), map:size($$b), map:size($$c), map:keys($$c)[7], map:keys($$b)[7])") == "7 0 x 1000 999 1000 7 8"
+    assert in_a_row("let $$a := map:merge((1 to 1000) ! map { .: . }), $$b := map:put(map:remove($$a, 1), 1, 1) return (map:keys($$b)[last()], deep-equal($$a, $$b))") == "1 true"
+}

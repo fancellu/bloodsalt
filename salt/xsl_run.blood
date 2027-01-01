@@ -491,13 +491,11 @@ fn World.map_op(mut w: World, at: u32) needs { Outside } fails { Err } {
     let r = w.new_map()
     let list: Vec<Item> = [w.st[i] for i in b..w.st.len()]
     w.st.truncate(b)
-    let fresh = w.fresh()
     for y in list {
         let .Map(m) = y else { fail err("XTTE3375", "xsl:map holds ${w.show_kind(y)}, not a map") }
         for q in w.map_entries(m) {
             let z = w.entries[q]
-            if w.map_find(r, z.key) != NONE { fail err("XTDE3365", "the key ${show_short(w.atom_str(z.key))} is in the map twice") }
-            let _ = w.map_set(r, z.key, z.val, fresh)
+            if w.map_add(r, z.key, z.val) != NONE { fail err("XTDE3365", "the key ${show_short(w.atom_str(z.key))} is in the map twice") }
         }
     }
     w.st.push(.Map(r))
@@ -649,8 +647,7 @@ fn World.eval_do_more(mut w: World, k: I, at: u32, n: u32, x: u32) needs { Outsi
             w.expand(b)?
             let v = w.keep(b)
             let r = w.new_map()
-            let fresh = w.fresh()
-            let _ = w.map_set(r, key, v, fresh)
+            w.map_set(r, key, v)
             w.st.push(.Map(r))
             w.emit(b)?
         },

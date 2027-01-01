@@ -367,6 +367,7 @@ fn World.nth_of(mut w: World, e: u32, need: u64) -> u64 needs { Outside } fails 
         return left
     }
     if w.ops[e] is .For { slot, e: source, body } { return w.nth_in(slot, source, body, need)? }
+    if w.ops[e] is .Step { .. } | .Filter { .. } && w.nth_node(e, need)? is .Some(left) { return left }
     w.eval(e)?
     let k = w.count_from(base)
     if k < need {
@@ -377,6 +378,88 @@ fn World.nth_of(mut w: World, e: u32, need: u64) -> u64 needs { Outside } fails 
     w.st.truncate(base)
     w.st.push(x)
     0
+}
+
+/// Is this a step, maybe with predicates that do not ask for positions?
+fn World.is_walk(w: World, e: u32) -> bool {
+    let e = e
+    while w.ops[e] is .Filter { e: inner, plain: true, .. } { e = inner }
+    w.ops[e] is .Step { ax: .Child | .FollowSib | .PrecSib | .Desc | .DescSelf | .Ancestor | .AncSelf, .. }
+}
+
+/// The step in `e` when it only matters whether it finds anything, and not in which order. Nothing when it is no such step.
+fn World.any_of(w: World, e: u32) -> Option<u32> {
+    let e = if w.ops[e] is .Sorted(inner) { inner } else { e }
+    if w.is_walk(e) { .Some(e) } else { .None }
+}
+
+/// The same for such a step: it goes from node to node, and no further than it has to. Nothing when `e` is something else.
+@inline(never)
+fn World.nth_node(mut w: World, e: u32, need: u64) -> Option<u64> needs { Outside } fails { Err } {
+    if !(w.cx.has && w.is_walk(e)) { return .None }
+    let .Node(n) = w.cx.it else { return .None }
+    // The outermost one comes first here, and is asked last.
+    let preds: Vec<u32> = []
+    let s = e
+    while w.ops[s] is .Filter { e: inner, p, .. } {
+        preds.push(p)
+        s = inner
+    }
+    let .Step { ax, nt } = w.ops[s] else { return .None }
+    w.deeper()?
+    let old = w.cx
+    let left = need
+    let i = if ax == .DescSelf || ax == .AncSelf { n } else { w.walk(n, ax, n) }
+    while i != NONE {
+        if w.node_is(i, nt) {
+            let good = for k in 0..preds.len() {
+                w.cx = Focus { it: .Node(i), has: true, pos: 1, last: 1 }
+                if !w.holds(preds[preds.len() - 1 - k])? { break false }
+            } else {
+                true
+            }
+            if good { left -= 1 }
+            if left == 0 { break }
+        }
+        i = w.walk(n, ax, i)
+    }
+    w.cx = old
+    w.depth -= 1
+    if left == 0 { w.st.push(.Node(i)) }
+    .Some(left)
+}
+
+/// The node after `i` on an axis of `n`, or [[NONE]]. It starts from `n` itself.
+fn World.walk(w: World, n: u32, ax: Axis, i: u32) -> u32 {
+    let x = w.nodes[i]
+    match ax {
+        .Child => if i == n { w.first_child(n) } else if x.end < w.nodes[n].end { x.end } else { NONE },
+        .FollowSib => w.next_sibling(i),
+        .PrecSib => if x.kind is .Attr | .Ns { NONE } else { x.prev },
+        .Ancestor | .AncSelf => x.parent,
+        _ => {
+            let end = w.nodes[n].end
+            let k = i + 1
+            while k < end && w.nodes[k].kind is .Attr { k += 1 }
+            if k < end { k } else { NONE }
+        },
+    }
+}
+
+/// The position that a predicate asks for, if that is known before there is anything to look at: `[$$i]`, `[$$i + 1]` and `[position() = $$i]`.
+fn World.asked_for(w: World, p: u32) -> Option<i64> {
+    if w.ops[p] is .General { op: .Eq, a, b, .. } | .Value { op: .Eq, a, b, .. } {
+        return if w.is_position(a) { w.known_int(b) } else if w.is_position(b) { w.known_int(a) } else { .None }
+    }
+    w.known_int(p)
+}
+
+fn World.is_position(w: World, e: u32) -> bool { w.ops[e] is .Fn { f, .. } && w.builtins[f].f is .Position }
+
+fn World.known_int(w: World, e: u32) -> Option<i64> {
+    // Not what starts from the context item, which is another one in the predicate.
+    if !(w.ops[e] is .Local(_) | .Lit(_) || w.ops[e] is .Arith { a, b, .. } && w.ops[a] is .Local(_) | .Lit(_) && w.ops[b] is .Local(_) | .Lit(_)) { return .None }
+    w.small_int(e, 1)
 }
 
 /// The same for a loop: it ends when there is enough.
@@ -439,7 +522,7 @@ fn World.eval_op(mut w: World, e: u32, op: Op) needs { Outside } fails { Err } {
             }
         },
         .Path { a, b } => w.eval_path(a, b)?,
-        .Filter { e, p } => w.eval_filter(e, p)?,
+        .Filter { e, p, .. } => w.eval_filter(e, p)?,
         .Fn { f, at, n, sc } => w.eval_fn(f, at, n, sc)?,
         .Convert { e, ty, role } => {
             let whole = w.takes_int(ty)
@@ -702,7 +785,6 @@ fn World.eval_more(mut w: World, op: Op) needs { Outside } fails { Err } {
         },
         .MapOf { at, n } => {
             let m = w.new_map()
-            let fresh = w.fresh()
             for i in 0u32..n / 2 {
                 let k = w.kids[at + i * 2]
                 let v = w.kids[at + i * 2 + 1]
@@ -712,9 +794,7 @@ fn World.eval_more(mut w: World, op: Op) needs { Outside } fails { Err } {
                 w.eval(v)?
                 w.expand(base)?
                 let val = w.keep(base)
-                // Nested constructors may have added entries of their own, but never below `fresh` for this map.
-                if w.map_find(m, key) != NONE { fail err("XQDY0137", "the key ${show_short(w.atom_str(key))} is in the map twice") }
-                let _ = w.map_set(m, key, val, fresh)
+                if w.map_add(m, key, val) != NONE { fail err("XQDY0137", "the key ${show_short(w.atom_str(key))} is in the map twice") }
             }
             w.st.push(.Map(m))
         },
@@ -1093,6 +1173,10 @@ fn World.eval_path(mut w: World, a: u32, b: u32, more: bool = false) needs { Out
 
 fn World.eval_filter(mut w: World, e: u32, p: u32) needs { Outside } fails { Err } {
     let base = w.st.len()
+    if w.asked_for(p) is .Some(k) {
+        if k > 0 { let _ = w.eval_nth(e, k.to_u64())? }
+        return
+    }
     w.eval(e)?
     let end = w.st.len()
     let n = w.count_from(base)
@@ -1145,6 +1229,7 @@ fn World.eval_filter(mut w: World, e: u32, p: u32) needs { Outside } fails { Err
 fn World.passes(mut w: World, p: u32) -> bool needs { Outside } fails { Err } {
     match w.ops[p] {
         .General { .. } | .And { .. } | .Or { .. } => { return w.holds(p)? },
+        .Step { .. } | .Filter { .. } | .Sorted(_) => { if w.any_of(p) is .Some(_) { return w.holds(p)? } },
         _ => {},
     }
     let base = w.st.len()
@@ -1195,6 +1280,11 @@ fn World.holds(mut w: World, e: u32) -> bool needs { Outside } fails { Err } {
         .Every { slot, e, body } => w.quantified(slot, e, body, false)?,
         _ => {
             let base = w.st.len()
+            // One node is enough.
+            if w.any_of(e) is .Some(s) && w.nth_node(s, 1)? is .Some(left) {
+                w.st.truncate(base)
+                return left == 0
+            }
             w.eval(e)?
             let r = w.ebv(base)?
             w.st.truncate(base)
@@ -1709,7 +1799,8 @@ fn World.eval_fn(mut w: World, f: u32, at: u32, n: u32, sc: u32) needs { Outside
     let a = Args { b: [base; 7], n }
     for i in 0..n {
         let k = w.kids[at + i]
-        if n == 1 && w.ops[k] is .Seq { .. } | .For { .. } | .Let { .. } | .If { .. } && w.builtins[f].f is .Head | .Exists | .Empty { let _ = w.eval_nth(k, 1)? } else { w.eval(k)? }
+        if n == 1 && w.ops[k] is .Seq { .. } | .For { .. } | .Let { .. } | .If { .. } && w.builtins[f].f is .Head | .Exists | .Empty { let _ = w.eval_nth(k, 1)? } else if n == 1
+            && w.ops[k] is .Step { .. } | .Filter { .. } | .Sorted(_) && w.builtins[f].f is .Exists | .Empty | .NotFn | .Boolean && w.any_of(k) is .Some(s) { let _ = w.eval_nth(s, 1)? } else { w.eval(k)? }
         a.b[i + 1] = w.st.len()
     }
     let end = w.st.len()

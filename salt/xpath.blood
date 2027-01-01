@@ -782,7 +782,7 @@ fn World.child_to_desc(mut w: World, e: u32) -> bool {
             w.ops[e] = .Step { ax: .Desc, nt }
             true
         },
-        .Filter { e: inner, p } => {
+        .Filter { e: inner, p, .. } => {
             if w.maybe_number(p) { return false }
             w.child_to_desc(inner)
         },
@@ -1032,14 +1032,18 @@ fn World.predicates(mut w: World, mut c: Comp, e: u32) -> u32 fails { Err } {
 
 fn World.predicate(mut w: World, mut c: Comp, e: u32) -> u32 fails { Err } {
     c.need("[")?
+    let old = c.saw_pos
+    c.saw_pos = false
     let p = w.expr(mut c)?
+    let plain = !c.saw_pos && !w.maybe_number(p)
+    c.saw_pos = old || c.saw_pos
     c.need("]")?
     if w.ops[p] is .Lit(x) && x is .Int { v, .. } {
         c.saw_pos = true
         if v >= 1 && v < 4_000_000_000 { return w.op(.Nth { e, i: v.to_u32() }) }
         if v < 1 { return w.op(.Nil) }
     }
-    w.op(.Filter { e, p })
+    w.op(.Filter { e, p, plain })
 }
 
 // ---- Primary expressions --------------------------------------------------------------------------------------------

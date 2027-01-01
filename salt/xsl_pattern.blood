@@ -178,7 +178,7 @@ fn World.pattern_path(mut w: World, mut c: Comp, base: u32) -> u32 fails { Err }
         let (at, n, _) = w.pattern_preds(mut c)?
         for i in 0..n {
             let p = w.kids[at + i]
-            e = w.op(.Filter { e, p })
+            e = w.op(.Filter { e, p, plain: false })
         }
         let a = w.pat(.Among(e))
         c.ws()?
