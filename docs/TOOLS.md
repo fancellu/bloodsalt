@@ -1,12 +1,13 @@
 # tools: scripts for working on it
 
-Building and testing need only a shell and Blood. Python 3 is for the scripts that compare with Saxon, write tables or draw pictures. All
+Building and testing need only a shell and Blood. Python 3 is for the scripts that build for Linux, compare with Saxon, write tables or draw pictures. All
 of them can be started from anywhere.
 
 | Script | What it does | Time |
 | --- | --- | --- |
 | `sh tools/build.sh` | builds the [command line program](CLI.md): `build/bloodsalt` | 5 s |
-| `sh tools/dev.sh` | builds everything, then runs both [W3C suites](SUITE.md) and the unit tests | 15 s |
+| `sh tools/build.sh --target linux-x64` | the same program for Linux, on Windows: [see below](#for-linux-on-windows-crosspy) | 10 s, then 3 s |
+| `sh tools/dev.sh` | builds everything, then runs all three [W3C suites](SUITE.md) and the unit tests | 15 s |
 | `sh tools/cellar.sh test cellar` | tests the [cellar](CELLAR.md) with the engine as it is here, and not at the commit in its `package.lock`. `run cellar.main` instead starts it | 8 s |
 | `python tools/differential.py` | runs the same transformations and XQueries with Bloodsalt and Saxon | 20 s |
 | `blood run torture.main` | tries to break the program: endless recursion, deep nesting, explosions | 10 s |
@@ -24,6 +25,61 @@ of them can be started from anywhere.
 
 It runs what does not depend on each other at the same time. What it is given goes to all suites, so
 `sh tools/dev.sh --save` raises the floor. The logs are in `suite/out/`.
+
+## For Linux, on Windows: `cross.py`
+
+```sh
+sh tools/build.sh --target linux-x64
+sh tools/build.sh --target musl
+```
+
+| Target | Runs on | Blood's name for it |
+| --- | --- | --- |
+| `linux-x64` | Linux with glibc 2.31 or later: Debian 11, Ubuntu 20.04, and what came after them | `linux-x64` |
+| `musl` | any Linux, also Alpine and a container with nothing else in it: all it needs is in the program | `x86_64-unknown-linux-musl` |
+
+Both are for 64-bit Intel and AMD processors with AVX2, which is what Blood makes by default. Take `linux-x64` if you don't know, and `musl` when the
+first one says `not found` although it is there.
+
+The first was tried on Debian 11 and on Ubuntu 20.04, 24.04 and 26.04, the second on Alpine, Debian 11, Ubuntu 26.04 and in an empty container. The W3C suites and the
+torture cases pass with both: on Debian 11 and Ubuntu 20.04 for the first, and on Alpine for the second. To read `http:` and `https:`, either needs `curl` on the system, as everywhere.
+
+Windows does not know that a file can be run, so on Linux it needs `chmod +x bloodsalt` once.
+
+### A program of your own
+
+The script also takes an entry and a name: `python tools/cross.py suite.main -o build/suite-linux`. For a program in another folder, set what it says, and `blood build` does
+the rest. In Bash:
+
+```sh
+export $(python tools/cross.py --env)
+blood build examples.hello.main --target linux-x64 -o build/linux-x64/hello
+```
+
+In PowerShell:
+
+```powershell
+python tools/cross.py --env | ForEach-Object { $name, $value = $_ -split '=', 2; Set-Item "env:$name" $value }
+blood build examples.hello.main --target linux-x64 -o build/linux-x64/hello
+```
+
+`examples.hello.main` is one of the [examples](EXAMPLES.md) here. In your own folder it is the entry of your program: its namespace, and `.main`.
+
+Builds for Windows stay as they are while these are set. For musl it is `--env --target musl`, and then `--target x86_64-unknown-linux-musl`.
+
+### What it does
+
+Blood and Clang make code for Linux on any system. Without this script the last step fails, with `ld.lld: error: cannot open Scrt1.o`: every
+program for Linux is linked with a few files of its C library, which Windows does not have.
+
+* **The files** come from packages of Debian 11, 7 MB, from an archive that keeps each version for good. The script has their checksums and refuses anything else. They are
+  unpacked into `build/cross`, nothing is installed, and deleting that folder undoes it all. An old Debian is on purpose: a program runs with the glibc that it was linked with or a
+  newer one, never with an older one.
+* **Finding them.** For musl, Blood asks for a folder in `BLOOD_MUSL_SYSROOT`. For glibc it has no such setting, and wants a `clang` of ours in `BLOOD_CC` that adds the folder.
+  On Windows that has to be a real program, as Blood starts no scripts there. So [`cross/main.blood`](../tools/cross/main.blood) is one, in Blood: it calls
+  the real `clang`, and adds something only when the target is Linux.
+
+Linux on ARM would need the same packages for `arm64`, and nobody has tried. A program that compiles C code of its own also needs the headers, which the script leaves out.
 
 ## Trying to break it: `torture/`
 

@@ -8,6 +8,7 @@ how it is built and why. This file is about working on it, and what we learned t
 ```sh
 sh tools/dev.sh                      # build, the W3C suites, unit tests, cellar, command line program: about 15 s
 sh tools/dev.sh --save               # the same, and raise the floor
+sh tools/build.sh --target linux-x64 # the command line program for Linux, also on Windows: build/linux-x64/bloodsalt
 build/suite xslt --fails             # what fails, with the reason (also in suite/out/xslt-fails.tsv)
 build/suite qt3 'fn-*' -t '*round*'  # some sets, some tests; build/suite alone lists the options
 build/suite xquery 'prod-*'          # the same suite as XQuery
@@ -185,6 +186,8 @@ There are two: this folder, and `examples/cellar`. [docs/CELLAR.md](docs/CELLAR.
 * `blood test` runs only the tests that a change can reach. After a change in `world.blood` that is all of them.
 * **`std.perf.rss_bytes()` cannot be called from a layer on Linux**, and on Windows it can. Blood then says that the layer is not provided in `main`, which is not the reason. A plain function can call it.
   So try on Linux what uses a new part of `std`: Docker, `ubuntu:24.04`, `clang`, `lld` and the archive of Blood's release are enough.
+* **A build for Linux needs no Linux**: `sh tools/build.sh --target linux-x64`, and [TOOLS.md](docs/TOOLS.md#for-linux-on-windows-crosspy) says how. To test one, `python tools/cross.py suite.main` and a container
+  with nothing installed. `BLOOD_CC` has to be an `.exe` on Windows, a script is refused, and Blood takes `CCC_OVERRIDE_OPTIONS` out of the environment of clang. The `suite` starts itself again as `build/suite`, so that is where it has to be.
 
 ## Versions
 

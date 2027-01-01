@@ -1,0 +1,5 @@
+Package {
+    name: "cross"
+    src: "."
+    entry: "cross.main"
+}

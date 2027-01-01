@@ -1,0 +1,51 @@
+/// `clang` that also knows where the files of Linux are, for `blood build --target linux-x64` on another system. Blood starts what
+/// `BLOOD_CC` names, and on Windows that has to be a program: a script is refused. `tools/cross.py` builds this one and sets both variables.
+///
+/// Without a target of Linux among the arguments it is clang and nothing else, so `BLOOD_CC` can stay set.
+namespace cross
+
+const TARGET: str = "x86_64-unknown-linux-gnu"
+
+/// The arguments for the real clang. `sysroot` is the folder with the files of Linux.
+fn with_sysroot(args: Vec<str>, sysroot: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let linux = false
+    for i in 0..args.len() {
+        if args[i] == "--target=$TARGET" || args[i] == TARGET && i > 0 && (args[i - 1] == "-target" || args[i - 1] == "--target") { linux = true }
+    }
+    // They come first, as the last argument may be one that waits for another.
+    if linux && !sysroot.is_empty() {
+        out.push("--sysroot=$sysroot")
+        out.push("--gcc-toolchain=$sysroot/usr")
+    }
+    for a in args { out.push(a.clone()) }
+    out
+}
+
+pub fn main() -> u8 fails { std.sys.IoError } {
+    provide { std.sys.Host } {
+        let argv: Vec<std.bytes.Bytes> = []
+        // Found in the path, where this one is not.
+        argv.push(bytes("clang"))
+        for a in with_sysroot(std.os.args(), std.sys.Env.var("LINUX_SYSROOT") ?? "") { argv.push(bytes(a)) }
+        match std.sys.run_raw_inherit(std.sys.RawCommand.new(move argv), std.sys.SpawnOptions { stdin: .Inherit, stdout: .Inherit, stderr: .Inherit, own_group: false, reset_sigpipe: false })? {
+            .Code { code } => code
+            .Signal { .. } | .Unknown => 1
+        }
+    }
+}
+
+fn bytes(s: str) -> std.bytes.Bytes {
+    let b = std.bytes.Bytes.new()
+    b.push_str(s)
+    b
+}
+
+test "cross: only a build for Linux gets the files of Linux" {
+    let linux = with_sysroot(["--target=x86_64-unknown-linux-gnu", "a.o"], "C:/root")
+    assert std.text.join(linux, " ") == "--sysroot=C:/root --gcc-toolchain=C:/root/usr --target=x86_64-unknown-linux-gnu a.o"
+    assert with_sysroot(["-target", "x86_64-unknown-linux-gnu"], "/r").len() == 4
+    assert with_sysroot(["--target=x86_64-pc-windows-msvc", "a.o"], "C:/root").len() == 2
+    assert with_sysroot(["--target=x86_64-unknown-linux-gnu"], "").len() == 1
+    assert with_sysroot(["--version"], "C:/root").len() == 1
+}

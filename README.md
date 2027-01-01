@@ -107,6 +107,16 @@ sh tools/dev.sh            # and all tests, when the W3C suites are next to this
 Windows is where this was made. On Linux (Ubuntu 24.04, x86-64) it builds with the same script and passes the same tests. Nobody
 has tried macOS yet.
 
+### For Linux, on Windows
+
+```sh
+sh tools/build.sh --target linux-x64      # build/linux-x64/bloodsalt
+sh tools/build.sh --target musl           # build/musl/bloodsalt, which also runs on Alpine and in an empty container
+```
+
+That takes no Linux, no Docker and no installation, only Python 3 besides Blood and Clang. [How it works](docs/TOOLS.md#for-linux-on-windows-crosspy), and how to do
+it with a program of your own.
+
 ### Build time
 
 <img src="docs/build-time.png" width="100%" alt="Build times of the Windows program. tools/build.sh with nothing cached: 8.5 s. Clean debug build: 5.1 s. Release after one edit: 3.4 s, 2.5 times faster than a clean one. Debug after one edit: 1.3 s, 4 times faster. Debug with nothing changed: 0.39 s, 13 times faster.">
