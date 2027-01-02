@@ -114,8 +114,8 @@ On Debian and Ubuntu there is a package, which also runs on every processor:
 
 ```sh
 cd /tmp
-curl -LO https://github.com/fancellu/bloodsalt/releases/download/v0.14.3/bloodsalt_0.14.3_amd64.deb
-sudo apt install ./bloodsalt_0.14.3_amd64.deb      # and sudo apt remove bloodsalt takes it off again
+curl -LO https://github.com/fancellu/bloodsalt/releases/download/v0.14.4/bloodsalt_0.14.4_amd64.deb
+sudo apt install ./bloodsalt_0.14.4_amd64.deb      # and sudo apt remove bloodsalt takes it off again
 cd /usr/share/bloodsalt                             # the folder examples is here
 bloodpath "count(//book)" examples/data/books.xml
 ```
