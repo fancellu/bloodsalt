@@ -78,11 +78,35 @@ pub fn write(uri: salt.DestinationUri, bytes: Vec<u8>) needs { std.sys.Fs } fail
     if (try std.path.parent(path)).ok() is .Some(dir) && !dir.is_empty() {
         std.sys.Fs.make_dir_all(dir) catch { std.sys.IoError { .. } => { fail salt.err("SENR0001", "cannot make the folder $dir") } }
     }
-    std.sys.Fs.write(path, bytes) catch { std.sys.IoError { .. } => { fail salt.err("SENR0001", "cannot write $path") } }
+    // Not with `Fs.write`: that makes another file and renames it, which nobody else may read on Linux then, and which puts a file where a link or `/dev/stdout` was.
+    try {
+        let f = std.sys.Fs.open(path, .Truncate)?
+        let r = try std.sys.Fs.write_all(f, bytes)
+        std.sys.Fs.close(move f)?
+        r?
+    } catch { std.sys.IoError { .. } => { fail salt.err("SENR0001", "cannot write $path") } }
 }
 
 /// What is in a file.
 pub fn read(uri: salt.SourceUri) -> Vec<u8> needs { std.sys.Fs } fails { salt.Err } {
     let .Some(path) = from_uri(uri) else { fail salt.err("FODC0002", "cannot read $uri: only files can be read") }
     std.sys.Fs.read(path) catch { std.sys.IoError { .. } => { fail salt.err("FODC0002", "cannot read $path") } }
+}
+
+test "writing makes folders, and leaves nothing of what was there" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("bloodsalt")?
+        let top = source(dir.path().replace("\\", "/")).text()
+        let got = written_twice(salt.DestinationUri.of("$top/a/b.txt")) catch { e => e.msg }
+        // A folder cannot be written to.
+        let folder = try write(salt.DestinationUri.of("$top/a"), [])
+        std.r#test.TempDir.close(move dir)?
+        assert got == "short" && folder is .Err(e) && e.code == "SENR0001"
+    }
+}
+
+fn written_twice(to: salt.DestinationUri) -> str needs { std.sys.Fs } fails { salt.Err } {
+    write(to, std.bytes.of_str("a long text"))?
+    write(to, std.bytes.of_str("short"))?
+    salt.decode(read(salt.SourceUri.of(to.text()))?, "")?
 }
