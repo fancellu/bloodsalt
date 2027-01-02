@@ -110,6 +110,16 @@ folder `examples` is there too. To try it, go to where you have unpacked it:
 | Windows | `bloodsalt-VERSION-windows-x64.zip` | `bloodsalt-VERSION-windows-x64-no-avx2.zip` |
 | Linux, any distribution | `bloodsalt-VERSION-linux-x64.tar.gz` | `bloodsalt-VERSION-linux-x64-no-avx2.tar.gz` |
 
+On Debian and Ubuntu there is a package, which also runs on every processor. Download `bloodsalt_VERSION_amd64.deb`, and install it from where it is:
+
+```sh
+sudo apt install ./bloodsalt_VERSION_amd64.deb      # and sudo apt remove bloodsalt takes it off again
+cd /usr/share/bloodsalt                             # the folder examples is here
+bloodpath "count(//book)" examples/data/books.xml
+```
+
+It does not update itself: a new version is a new download.
+
 A program that stops at once, with an "illegal instruction" on Linux, wants the one on the right. That runs everywhere, and is hardly slower.
 
 **`VCRUNTIME140.dll` was not found?** The programs for Windows need the C++ runtime of Microsoft, which most computers have already. If yours does not, install the

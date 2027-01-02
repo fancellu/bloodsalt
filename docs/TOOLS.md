@@ -124,7 +124,8 @@ python tools/release.py            # the real ones: everything has to be committ
 ```
 
 It builds the three programs for Windows and for Linux, each with and without AVX2, and packs them with the licences of all that is inside, as Blood's library and musl want to be named. Then it unpacks each archive and asks every program something, those for
-Linux in an empty Alpine without a network. The files come into `build/release/VERSION`, with `SHA256SUMS.txt` and `notes.md`, the text for the release. It needs Windows, Docker and `llvm-objdump`, and puts nothing on GitHub: it prints the command that makes a draft
+Linux in an empty Alpine without a network. The package for Debian and Ubuntu is installed, asked and removed in Debian 11, Ubuntu 20.04 and 24.04. It has the programs without AVX2, as apt cannot choose by processor, and is
+written by the script itself, without the tools of Debian. The files come into `build/release/VERSION`, with `SHA256SUMS.txt` and `notes.md`, the text for the release. It needs Windows, Docker and `llvm-objdump`, and puts nothing on GitHub: it prints the command that makes a draft
 there, which nobody else sees until you publish it.
 
 **Without AVX2.** Blood makes programs for `x86-64-v3`, which is Intel since Haswell and AMD since Zen. `BLOOD_CPU=generic` makes them for every x86-64 processor, and the script looks that no newer instruction is left. On an emulated Core 2 the normal program for Linux

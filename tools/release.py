@@ -4,11 +4,13 @@
     python tools/release.py --try    as things are, to look at the files
 
 There are four archives, for Windows and for Linux, each also for processors without AVX2. All have the three programs, the examples, the licences, and a README.txt. They come into
-build/release/VERSION. It has to run on Windows, as only that can build for both, with Docker for trying those for Linux, and with llvm-objdump.
+build/release/VERSION. There is a package for Debian and Ubuntu too, with
+the programs without AVX2, as apt cannot choose by processor. It has to run on Windows, as only that can build for both, with Docker for trying those for Linux, and with llvm-objdump.
 """
 import argparse
 import gzip
 import hashlib
+import io
 import os
 import re
 import shutil
@@ -125,16 +127,73 @@ def pack(folder, name, windows, files, when):
                 z.writestr(entry, data.replace(b"\r\n", b"\n").replace(b"\n", b"\r\n") if to.endswith(".txt") else data)
         return path
     path = folder / f"{name}.tar.gz"
-    with gzip.GzipFile(path, "wb", compresslevel=9, mtime=0) as g, tarfile.open(fileobj=g, mode="w") as t:
-        for to, data in files.items():
-            info = tarfile.TarInfo(f"{name}/{to}")
-            info.mtime = when
-            info.size, info.mode = len(data), 0o755 if to in PROGRAMS else 0o644
-            with tempfile.TemporaryFile() as f:
-                f.write(data)
-                f.seek(0)
-                t.addfile(info, f)
+    path.write_bytes(tar({f"{name}/{to}": data for to, data in files.items()}, when))
     return path
+
+
+def tar(files, when):
+    """Like `tar cz`, where everything belongs to root. Folders have to be there for dpkg, and come before what is in them."""
+    out = io.BytesIO()
+    start = "./" if all(f.startswith("./") for f in files) else ""
+    folders = [start + p for p in sorted({p.as_posix() for f in files for p in Path(f).parents} - {"."})]
+    with gzip.GzipFile(fileobj=out, mode="wb", compresslevel=9, mtime=0) as g, tarfile.open(fileobj=g, mode="w", format=tarfile.GNU_FORMAT) as t:
+        for to in folders:
+            info = tarfile.TarInfo(to)
+            info.type, info.mode, info.mtime, info.uname, info.gname = tarfile.DIRTYPE, 0o755, when, "root", "root"
+            t.addfile(info)
+        for to, data in files.items():
+            info = tarfile.TarInfo(to)
+            info.size, info.mode, info.mtime, info.uname, info.gname = len(data), 0o755 if to.rsplit("/", 1)[-1] in PROGRAMS else 0o644, when, "root", "root"
+            t.addfile(info, io.BytesIO(data))
+    return out.getvalue()
+
+
+def debian(folder, version, files, when):
+    """The package for Debian and Ubuntu: an archive of `ar` with two of tar in it, what dpkg has to know and what it installs."""
+    to = {}
+    for name, data in files.items():
+        if name in PROGRAMS:
+            to[f"./usr/bin/{name}"] = data
+        elif name.startswith("examples/"):
+            # Not with the documentation, as small systems leave that out.
+            to[f"./usr/share/bloodsalt/{name}"] = data
+        elif name.startswith("licences/"):
+            to[f"./usr/share/doc/bloodsalt/{name}"] = data
+    to["./usr/share/doc/bloodsalt/copyright"] = b"Source: https://github.com/fancellu/bloodsalt\nWhat is built in has the licences in the folder licences. Bloodsalt itself has this one:\n\n" + files["LICENSE.txt"]
+    control = f"""Package: bloodsalt
+Version: {version}
+Architecture: amd64
+Maintainer: Dino Fancellu <fancellu@users.noreply.github.com>
+Installed-Size: {sum(map(len, to.values())) // 1024 + 1}
+Section: text
+Priority: optional
+Homepage: https://github.com/fancellu/bloodsalt
+Description: XSLT 3.0, XQuery 3.1 and XPath 3.1 without a JVM
+ Three programs: bloodsalt for all three languages, bloodquery for XQuery and
+ XPath, and bloodpath for XPath alone. They are modelled on Saxon-HE.
+ .
+ There are examples in /usr/share/bloodsalt. This is alpha software.
+"""
+    sums = "".join(f"{hashlib.md5(data).hexdigest()}  {name[2:]}\n" for name, data in to.items())
+    path = folder / f"bloodsalt_{version}_amd64.deb"
+    with open(path, "wb") as f:
+        f.write(b"!<arch>\n")
+        for name, data in (("debian-binary", b"2.0\n"), ("control.tar.gz", tar({"./control": control.encode(), "./md5sums": sums.encode()}, when)), ("data.tar.gz", tar(to, when))):
+            f.write(f"{name:<16}{when:<12}{0:<6}{0:<6}{'100644':<8}{len(data):<10}`\n".encode() + data + b"\n" * (len(data) % 2))
+    return path
+
+
+def tried_debian(path, version, system):
+    """Installs it, asks each program, and takes it off again: nothing may be left."""
+    lines = ["set -e", f"apt-get install -y /{path.name} >/tmp/log 2>&1 || {{ cat /tmp/log; exit 1; }}", "dpkg --verify bloodsalt | grep -v /usr/share/doc/ || true", "cd /usr/share/bloodsalt"]
+    for program, (options, _) in QUESTIONS.items():
+        lines += [f"{program} -version", f"{program} " + " ".join("'" + o + "'" for o in options)]
+    lines += ["cd /", "apt-get remove -y bloodsalt >/dev/null 2>&1", "! command -v bloodsalt", "test ! -e /usr/share/bloodsalt", "echo gone"]
+    r = subprocess.run(["docker", "run", "--rm", "--network", "none", "-v", f"{path.as_posix()}:/{path.name}:ro", system, "sh", "-c", "\n".join(lines)], capture_output=True, timeout=120)
+    said = (r.stdout + r.stderr).decode("utf-8", "replace")
+    wanted = [w for _, w in QUESTIONS.values()] + [f"{p.capitalize()} {version} (" for p in PROGRAMS] + ["gone"]
+    if r.returncode != 0 or not all(w in said for w in wanted):
+        sys.exit(f"{path.name} on {system}, status {r.returncode}:\n{said[:1500]}")
 
 
 def tried(path, name, windows, version):
@@ -182,17 +241,21 @@ def main():
         files["README.txt"] = readme(version, commit, windows, cpu == "generic").encode()
         files |= {n: d for n, d in given.items() if not (windows and "musl" in n)}
         archives.append((pack(folder, name, windows, files, when), name, windows))
+        if not windows and cpu == "generic":
+            package = debian(folder, version, files, when)
     with ThreadPoolExecutor(4) as pool:
         list(pool.map(lambda x: tried(*x, version), archives))
+        list(pool.map(lambda x: tried_debian(package, version, x), ["debian:11-slim", "ubuntu:20.04", "ubuntu:24.04"]))
     shutil.rmtree(folder / "programs")
-    (folder / "SHA256SUMS.txt").write_text("".join(f"{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.name}\n" for p, _, _ in archives), encoding="utf-8", newline="\n")
+    made = [p for p, _, _ in archives] + [package]
+    (folder / "SHA256SUMS.txt").write_text("".join(f"{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.name}\n" for p in made), encoding="utf-8", newline="\n")
     (folder / "notes.md").write_text(notes(version), encoding="utf-8", newline="\n")
     for f in sorted(folder.iterdir()):
         print(f"{f.stat().st_size:>10,}  {f.relative_to(HERE).as_posix()}")
     print("\nAll programs in them run." + (" This was only a try, so do not publish it." if a.trying else f""" Read notes.md. Then this makes a draft that only you can see, and GitHub has the button to publish it:
 
 cd {folder.relative_to(HERE).as_posix()}
-gh release create v{version} --draft --target {commit} --title "Bloodsalt {version}" --notes-file notes.md SHA256SUMS.txt {' '.join(p.name for p, _, _ in archives)}"""))
+gh release create v{version} --draft --target {commit} --title "Bloodsalt {version}" --notes-file notes.md SHA256SUMS.txt {' '.join(p.name for p in made)}"""))
     return 0
 
 
@@ -204,7 +267,9 @@ def notes(version):
 | **Windows** 10 and 11 | `bloodsalt-{version}-windows-x64.zip` | `bloodsalt-{version}-windows-x64-no-avx2.zip` |
 | **Linux**, any x86-64 one | `bloodsalt-{version}-linux-x64.tar.gz` | `bloodsalt-{version}-linux-x64-no-avx2.tar.gz` |
 
-Not sure? Those with `no-avx2` run everywhere, and are hardly slower. Each has three programs: `bloodsalt` for all three languages, `bloodquery` without XSLT, and `bloodpath` for XPath alone. They are single files, so there is nothing to install. To try one, go to where you have unpacked it:
+**Debian and Ubuntu:** download `bloodsalt_{version}_amd64.deb`, then `sudo apt install ./bloodsalt_{version}_amd64.deb`. It runs on every x86-64 processor, and `sudo apt remove bloodsalt` takes it off again. It does not update itself.
+
+Not sure? Those with `no-avx2` run everywhere, and are hardly slower. Each archive has three programs: `bloodsalt` for all three languages, `bloodquery` without XSLT, and `bloodpath` for XPath alone. They are single files, so there is nothing to install. To try one, go to where you have unpacked it:
 
 ```sh
 ./bloodpath "count(//book)" examples/data/books.xml
