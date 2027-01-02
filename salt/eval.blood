@@ -504,11 +504,15 @@ fn World.eval_op(mut w: World, me: u32, todo: Op) needs { Outside } fails { Err 
                 w.expand(base)?
             }
         },
-        .Do { k, at, n, x } => w.eval_do(k, at, n, x) catch {
-            q => {
-                if q.line != 0 { fail q }
-                fail w.placed(q, me)
-            },
+        .Do { k, at, n, x } => {
+            // Only the compilers for XSLT and XQuery make these.
+            if Outside.languages() is .XPath { fail no_xslt() }
+            w.eval_do(k, at, n, x) catch {
+                q => {
+                    if q.line != 0 { fail q }
+                    fail w.placed(q, me)
+                },
+            }
         },
         .Step { ax, nt } => {
             w.need_cx()?

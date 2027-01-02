@@ -221,6 +221,25 @@ fn with_hint(e: salt.Err, texts: Vec<str>) -> salt.Err {
     e.clone()
 }
 
+/// Git Bash on Windows takes `//book` for a path and makes `/book` of it, which finds nothing, and of `/books` the folder that it has there. Says so when an
+/// expression may be one of those. `found` is what it gave.
+fn path_hint(text: str, found: str) needs { salt.Outside, std.sys.Stdio } {
+    if salt.Outside.env("MSYSTEM") is .None || salt.Outside.env("MSYS_NO_PATHCONV") is .Some(_) || !looks_like_path(text, found) { return }
+    std.sys.Stdio.eprintln("Is that what you asked? This came in: $text\n  Git Bash changes what begins with / or // as if it were a path. Put a space before it, or set MSYS_NO_PATHCONV=1.")
+}
+
+fn looks_like_path(text: str, found: str) -> bool {
+    let t: str = text.clone()
+    while t.starts_with("(") { t = salt.own(t[1..]) }
+    let b: [u8] = t
+    b.len() > 2 && b[1] == ':' && b[2] == '/' || found.is_empty() && t.starts_with("/") && !t.starts_with("//")
+}
+
+test "cli: expressions that Git Bash took for a path" {
+    assert looks_like_path("/book", "") && looks_like_path("(/book) ! 1", "") && looks_like_path("C:/msys64/books", "x")
+    assert !looks_like_path("/book", "x") && !looks_like_path("//book", "") && !looks_like_path(" /book", "") && !looks_like_path("a", "")
+}
+
 /// Does an expression look as if the shell took its variables away, as in `for  in 1 to 3 return  * `?
 fn lost_names(text: str) -> bool {
     // What is in quotes says nothing.
@@ -250,7 +269,16 @@ fn run(o: Options, stack: u64) needs { salt.Outside, std.sys.FsSys, std.sys.Stdi
     let how = salt.Setup { stack, external: o.external, xinclude: o.xinclude, assertions: o.assertions, base: source("x")?, packages: [source(l)? for l in o.libs] }
     let piped_in = o.source == "-"
     let at = if o.source.is_empty() || piped_in { salt.SourceUri.NONE } else { source(o.source)? }
-    if o.xpath is .Some(text) { return print("${ask(text, at, piped_in, how) catch { e => { fail with_hint(e, [text.clone()]) } }}\n")? }
+    if o.xpath is .Some(text) {
+        let found = ask(text, at, piped_in, how) catch {
+            e => {
+                path_hint(text, "an error")
+                fail with_hint(e, [text.clone()])
+            },
+        }
+        path_hint(text, found)
+        return print("$found\n")?
+    }
 
     let output: Vec<(str, str)> = []
     for p in o.params {

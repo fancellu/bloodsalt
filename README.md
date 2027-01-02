@@ -29,8 +29,8 @@ An XSLT 3.0, XQuery 3.1 and XPath 3.1 processor written in [Blood](https://githu
 [Saxon-HE](https://github.com/Saxonica/Saxon-HE) 13.1. It is one program without dependencies: no JVM, no libxml.
 
 ```
-bloodsalt -xsl:books.xsl -s:books.xml -o:books.html title="My books"
-bloodsalt -q:cheap.xq    -s:books.xml -o:cheap.html max=10
+build/bloodsalt -xsl:examples/sheets/books.xsl -s:examples/data/books.xml -o:build/books.html title="My books"
+build/bloodsalt -q:examples/xqueries/invoices.xq -s:examples/data/books.xml -o:build/invoices.html free-from=20
 ```
 
 > [!WARNING]
@@ -136,13 +136,22 @@ rm -r "$BLOOD_CACHE_DIR"; unset BLOOD_CACHE_DIR
 
 ## Using it
 
-The options are Saxon's.
+The options are Saxon's. These work as they are, from the top of this folder:
 
 ```sh
-bloodsalt -xsl:books.xsl -s:books.xml -o:books.html title="My books"
-bloodsalt -xsl:report.xsl -it                          # no source: start with xsl:initial-template
-bloodsalt -s:books.xml -xpath:'count(//book)'          # only an XPath expression
+build/bloodsalt -xsl:examples/sheets/books.xsl -s:examples/data/books.xml -o:build/books.html title="My books"
+build/bloodsalt -xsl:examples/sheets/sales.xsl -it                      # no source: start with xsl:initial-template
+build/bloodsalt -s:examples/data/books.xml -xpath:'count(//book)'      # only an XPath expression
 ```
+
+Two smaller programs have no XSLT inside. `sh tools/build.sh bloodquery` and `sh tools/build.sh bloodpath` make them:
+
+```sh
+build/bloodquery 'for $b in //book order by $b/year return $b/title' examples/data/books.xml   # XQuery and XPath: 2.6 MB instead of 3.4
+build/bloodpath '//book[year > $after]/title' examples/data/books.xml after=1950               # XPath alone: 2.3 MB
+```
+
+[More about them](docs/CLI.md#smaller-programs-bloodquery-and-bloodpath).
 
 [docs/CLI.md](docs/CLI.md) has all options, parameters, and how to quote expressions in each shell.
 
@@ -156,8 +165,8 @@ web is off until you allow it. [More about that](docs/CLI.md#stylesheets-are-pro
 | [`salt/`](salt) | the engine, a library that you can use in your own programs | [SALT.md](docs/SALT.md) |
 | [`examples/`](examples) | small programs to copy: HTML, JSON, CSV, XQueries, FpML, DocBook, and the same in Java with Saxon | [EXAMPLES.md](docs/EXAMPLES.md) |
 | [`examples/cellar/`](examples/cellar) | a web server with a database, whose pages and drawings are XSLT | [CELLAR.md](docs/CELLAR.md) |
-| [`files/`](files) | files, URIs and the web, for the two programs | [FILES.md](docs/FILES.md) |
-| [`cli/`](cli) | the command line program | [CLI.md](docs/CLI.md) |
+| [`files/`](files) | files, URIs and the web, for our programs | [FILES.md](docs/FILES.md) |
+| [`cli/`](cli) | the command line programs, `bloodsalt`, `bloodquery` and `bloodpath` | [CLI.md](docs/CLI.md) |
 | [`suite/`](suite) | runs the W3C test suites | [SUITE.md](docs/SUITE.md) |
 | [`tools/`](tools) | scripts to build, test and compare | [TOOLS.md](docs/TOOLS.md) |
 

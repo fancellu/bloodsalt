@@ -1,0 +1,204 @@
+/// The third program here: `bloodquery 'for $$b in //book order by $$b/year return $$b/title' examples/data/books.xml`. XQuery and XPath, and no XSLT inside.
+namespace bloodsalt.bloodquery
+
+const USAGE: str = """
+Usage: bloodquery XQUERY [FILE] [name=value]... [options]
+       bloodquery -q:FILE.xq [FILE] [name=value]... [options]
+
+  XQUERY            an XQuery, in single quotes, as shells replace $$name in double
+                    quotes (cmd.exe is the exception: there it has to be double quotes)
+  -q:FILE.xq        an XQuery in a file
+  FILE              the XML document that it is about (- for standard input)
+  name=value        an external variable. An XQuery without a prolog need not declare it
+
+  -o:FILE           where the result goes; standard output without it
+  -as:METHOD        how the result is written: xml, html, xhtml, text, json or adaptive.
+                    Without it, one in a file is written as it says itself, and one
+                    written here as adaptive: each item on a line, texts in quotes
+  !name=value       another serialization parameter, such as !indent=yes
+  -external:off     do not read external entities and DTDs of documents
+  -net:on           read http: and https: URIs, with curl, and files on other computers
+  -xi:on            expand xi:include in documents
+  -t                show how long it takes
+  -version          show the version
+"""
+
+struct Options {
+    /// Where the XQuery is, or what it says.
+    at: str = ""
+    text: str = ""
+    source: str = ""
+    out: str = ""
+    output: Vec<(str, str)> = []
+    variables: Vec<(str, str)> = []
+    external: bool = true
+    xinclude: bool = false
+    net: bool = false
+    timing: bool = false
+}
+
+/// What an XQuery may use. `languages` is what makes the program small.
+layer Querying: salt.Outside needs { salt.Outside } {
+    fn fetch(uri: salt.SourceUri) -> Vec<u8> fails { salt.Err } { salt.Outside.fetch(uri)? }
+    fn collection(uri: salt.SourceUri) -> Vec<salt.SourceUri> fails { salt.Err } { salt.Outside.collection(uri)? }
+    fn store(uri: salt.DestinationUri, bytes: Vec<u8>) -> () fails { salt.Err } { salt.Outside.store(uri, bytes)? }
+    fn message(text: str) -> () { salt.Outside.message(text) }
+    fn env(name: str) -> Option<str> { salt.Outside.env(name) }
+    fn env_names() -> Vec<str> { salt.Outside.env_names() }
+    fn now() -> i64 { salt.Outside.now() }
+    fn languages() -> salt.Languages { .XQuery }
+}
+
+pub fn main() -> u8 needs { std.sys.Threads } {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        if args.len() == 0 || args[0] == "-?" || args[0] == "-help" || args[0] == "--help" {
+            std.sys.Stdio.eprintln(salt.trim_ws(USAGE))
+            return if args.len() == 0 { 2 } else { 0 }
+        }
+        if args[0] == "-version" || args[0] == "--version" {
+            std.sys.Stdio.eprintln("Bloodquery ${salt.VERSION} (XQuery 3.1, XPath 3.1)")
+            return 0
+        }
+        let o = read_options(args) catch {
+            salt.Err { msg, .. } => {
+                std.sys.Stdio.eprintln("$msg\nUse -? for help.")
+                return 2
+            },
+        }
+        let vars = provide { std.sys.ProcSys } { std.sys.inherited_env() }
+        provide { std.sys.FsSys } {
+            // As in `bloodsalt`: deep recursion needs a deep stack.
+            for size in [1024 * bloodsalt.MB, 256 * bloodsalt.MB, 64 * bloodsalt.MB] {
+                match std.sys.Thread.spawn((o.clone(), vars.clone(), size), std.sys.Thread.Options { stack_bytes: .Some(size) }, { move a => perform(a.0, a.1, a.2) }) {
+                    .Ok(t) => { return std.sys.Thread.join(move t) },
+                    .Err(_) => {},
+                }
+            }
+            perform(o, vars, 8 * bloodsalt.MB)
+        }
+    }
+}
+
+/// Runs it, on a stack of `stack` bytes. The answer is the exit status.
+fn perform(o: Options, vars: Vec<str>, stack: u64) -> u8 needs { std.sys.Fs, std.sys.FsSys, std.sys.Process, std.sys.Clock, std.sys.Stdio } {
+    let from = std.sys.Clock.wall().ns
+    try {
+        // Who names a file on another computer may read others there too.
+        let shares = o.net || files.is_remote(bloodsalt.source("x")?)
+        for p in [o.at.clone(), o.source.clone(), o.out.clone()] { if !p.is_empty() && files.is_remote(bloodsalt.source(p)?) { shares = true } }
+        provide { bloodsalt.Disk(o.net, shares, vars.clone()), Querying } { run(o, stack)? }
+    } catch {
+        e => {
+            bloodsalt.tell(e)
+            return 1
+        },
+    }
+    if o.timing { std.sys.Stdio.eprintln("${(std.sys.Clock.wall().ns - from) / 1_000_000} ms") }
+    0
+}
+
+fn read_options(args: Vec<str>) -> Options fails { salt.Err } {
+    let o = Options {}
+    // With `-q:` there is no other XQuery, wherever it stands.
+    let asked = args.any { a => a.starts_with("-q:") }
+    for a in args {
+        if !is_option(a) && (!asked || a == "-" || !a.starts_with("-")) {
+            if !asked {
+                o.text = a.clone()
+                asked = true
+            } else if bloodsalt.bloodpath.variable(a) is .Some(v) { o.variables.push(v) } else if o.source.is_empty() { o.source = a.clone() } else {
+                fail salt.err("", "one document at a time: ${o.source} or $a")
+            }
+            continue
+        }
+        if a.starts_with("!") {
+            let k = bloodsalt.equals_at(a) ?? { fail salt.err("", "$a needs a value, as in !indent=yes") }
+            o.output.push((salt.own(a[1..k]), salt.own(a[k + 1..])))
+            continue
+        }
+        let (name, value): (str, str) = match (try a.find(":")).ok() { .Some(i) => (salt.own(a[1..i]), salt.own(a[i + 1..])), .None => (salt.own(a[1..]), "") }
+        match name {
+            "q" => {
+                if !o.at.is_empty() { fail salt.err("", "one XQuery at a time: ${o.at} or $value") }
+                o.at = value
+            },
+            "o" => { o.out = value },
+            "as" => o.output.push(("method", value)),
+            "t" => { o.timing = true },
+            "external" | "xi" | "net" => {
+                if value != "on" && value != "off" { fail salt.err("", "-$name is on or off") }
+                let on = value == "on"
+                if name == "external" { o.external = on } else if name == "xi" { o.xinclude = on } else { o.net = on }
+            },
+            _ => { fail salt.err("", "there is no option $a") },
+        }
+    }
+    if o.at.is_empty() && o.text.is_empty() { fail salt.err("", "the XQuery is missing") }
+    o
+}
+
+/// Before the XQuery, everything else that starts with `-` belongs to it, as in `-1`.
+fn is_option(a: str) -> bool {
+    for o in ["-q:", "-o:", "-as:", "-external:", "-xi:", "-net:", "!"] { if a.starts_with(o) { return true } }
+    a == "-t"
+}
+
+fn run(o: Options, stack: u64) needs { salt.Outside, std.sys.FsSys, std.sys.Stdio } fails { salt.Err } {
+    let how = salt.Setup { stack, external: o.external, xinclude: o.xinclude, base: bloodsalt.source("x")?, params: [(v.0.clone(), .Text(v.1.clone())) for v in o.variables] }
+    let text: Option<str> = if o.source == "-" { .Some(bloodsalt.piped()?) } else { .None }
+    let at = if o.source.is_empty() || o.source == "-" { salt.SourceUri.NONE } else { bloodsalt.source(o.source)? }
+    let bytes = result(o, how, at, move text) catch {
+        e => {
+            if o.at.is_empty() { bloodsalt.path_hint(o.text, "an error") }
+            fail bloodsalt.with_hint(e, [o.text.clone()])
+        },
+    }
+    if !o.out.is_empty() { return salt.Outside.store(bloodsalt.destination(o.out)?, bytes)? }
+    if o.at.is_empty() {
+        bloodsalt.path_hint(o.text, if bytes.len() == 0 { "" } else { "something" })
+        // For people, so the next prompt gets a line of its own.
+        if bytes.len() > 0 && bytes[bytes.len() - 1] != '\n' { bytes.push('\n') }
+    }
+    bloodsalt.print(bytes)?
+}
+
+fn result(o: Options, how: salt.Setup, at: salt.SourceUri, move text: Option<str>) -> Vec<u8> needs { salt.Outside, std.sys.FsSys } fails { salt.Err } {
+    if !o.at.is_empty() { return salt.XQuery.load(bloodsalt.source(o.at)?, how)?.bytes(at, salt.Ask { output: o.output.clone(), text })? }
+    let output: Vec<(str, str)> = [("method", "adaptive"), ("omit-xml-declaration", "yes")]
+    for p in o.output { output.push(p.clone()) }
+    salt.XQuery.parse(declared(o.text, o.variables), salt.SourceUri.NONE, how)?.bytes(at, salt.Ask { output, text })?
+}
+
+/// An XQuery without a prolog, with one that declares the variables. All on one line, so that errors name the right one.
+fn declared(text: str, variables: Vec<(str, str)>) -> str {
+    let t = salt.trim_ws(text)
+    for word in ["xquery ", "declare ", "import ", "module "] { if t.starts_with(word) { return text.clone() } }
+    let out: str = ""
+    for v in variables { out.push("declare variable $$${v.0} external; ") }
+    out.push(text)
+    out
+}
+
+test "cli: what bloodquery is asked" {
+    let o = read_options(["-1", "a.xml", "max=3", "-as:json", "!indent=yes", "-o:x.json"])?
+    assert o.text == "-1" && o.source == "a.xml" && o.variables == [("max", "3")] && o.output == [("method", "json"), ("indent", "yes")] && o.out == "x.json"
+    let p = read_options(["a.xml", "-q:b.xq"])?
+    assert p.at == "b.xq" && p.source == "a.xml" && p.text.is_empty()
+    assert (try read_options(["-t"])).is_err() && (try read_options(["-q:a", "-q:b"])).is_err() && (try read_options(["1", "-x"])).is_err()
+}
+
+test "cli: what bloodquery answers" {
+    provide { salt.Outside.Nothing, Querying } { provide { std.sys.FsSys } {
+        let doc: str = "<a><b y='2'>x</b><b y='1'>z</b></a>"
+        let o = Options { text: "for $$b in //b where $$b/@y < $$max order by $$b/@y return <c>{$$b/text()}</c>", variables: [("max", "3")] }
+        let how = salt.Setup { params: [("max", .Text("3"))] }
+        assert std.text.from_utf8(result(o, how, salt.SourceUri.NONE, .Some(doc))?)? == "<c>z</c>\n<c>x</c>"
+        // What the XQuery says itself can only be at its beginning, so nothing comes before that.
+        let p = Options { text: "declare variable $$n external; $$n + 1", variables: [("n", "2")], output: [("method", "text")] }
+        assert std.text.from_utf8(result(p, salt.Setup { params: [("n", .Text("2"))] }, salt.SourceUri.NONE, .None)?)? == "3"
+        // There is no XSLT here.
+        let t = Options { text: "transform(map { 'stylesheet-text': '<a/>' })" }
+        assert (try result(t, salt.Setup {}, salt.SourceUri.NONE, .None)) is .Err(e) && e.code == "FOXT0001"
+    } }
+}

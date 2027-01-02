@@ -38,6 +38,18 @@ layer Memory(move files: Vec<(salt.SourceUri, str)>): salt.Outside {
 | `message(text)` | nothing: it shows a line to the user, from `xsl:message`, `fn:trace` or a warning. `attempt` has those of `xsl:message` after the run |
 | `env(name)`, `env_names()` | environment variables |
 | `now()` | the time, in nanoseconds since 1970: `std.sys.Clock.wall().ns`. Without it, `current-dateTime()` says 1970 |
+| `languages()` | what the program is for: `.XQuery` or `.XPath` leaves XSLT out of it, see [below](#without-xslt). Without it, all is there |
+
+### Without XSLT
+
+A program that never touches `salt.Stylesheet` still has all of XSLT inside, because `fn:transform` is a function of XPath and XQuery. One line in the layer changes that:
+
+```blood
+    fn languages() -> salt.Languages { .XQuery }
+```
+
+Say `.XQuery` when you use `salt.XQuery`, with or without `salt.XPath`, and `.XPath` when that is all you use. Then `fn:transform` fails with `FOXT0001`, and everything else is as it was. Blood wires services when it compiles,
+so what is behind them does not get into the program. It has to be the plain word for that. [`bloodquery` and `bloodpath`](CLI.md#smaller-programs-bloodquery-and-bloodpath) do it, and are 2.6 and 2.3 MB where `bloodsalt` is 3.4.
 
 ### Texts and places
 

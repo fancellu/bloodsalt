@@ -1,6 +1,6 @@
-# cli: the command line program
+# cli: the command line programs
 
-`cli/` is the program `bloodsalt`. The options are those of Saxon's `Transform` and `Query`, as far as they are there. It gives the
+`cli/` is the program `bloodsalt`, and there are two [smaller ones](#smaller-programs-bloodquery-and-bloodpath): `bloodquery` without XSLT, and `bloodpath` for XPath alone. The options are those of Saxon's `Transform` and `Query`, as far as they are there. It gives the
 [engine](SALT.md) its files with the help of [files](FILES.md), and writes the results. It uses `salt.Stylesheet`, `salt.XQuery` and `salt.XPath` like any other program: `run` in
 [main.blood](../cli/main.blood) is a longer example of all three.
 
@@ -42,7 +42,7 @@ Saxon does not have these. They are short names for what comes after them:
 
 They are in [`cli/aliases.blood`](../cli/aliases.blood). To have one of your own, add a line there and build: `-?` lists it too. What you write out yourself counts more.
 
-Files can be paths or URIs. A path is relative to the working directory.
+Files can be paths or URIs. A path is relative to the working directory. The examples on this page are for the top folder of the repository.
 
 ## Parameters
 
@@ -56,21 +56,21 @@ Files can be paths or URIs. A path is relative to the working directory.
 A name in a namespace is `Q{uri}local`. Static parameters are given in the same way.
 
 ```sh
-bloodsalt -xsl:books.xsl -s:books.xml -o:books.html title="My books" '?years=2020 to 2026' '!indent=no'
+build/bloodsalt -xsl:examples/sheets/books.xsl -s:examples/data/books.xml -o:build/books.html title="My books" '?genres="horror", "science"' '!indent=no'
 ```
 
 ## XQuery
 
 ```sh
-bloodsalt -q:report.xq -s:books.xml -o:report.html max=30
-bloodsalt -s:books.xml '-qs:for $b in //book order by $b/year return <b>{$b/title, $b/year}</b>'
+build/bloodsalt -q:examples/xqueries/invoices.xq -s:examples/data/books.xml -o:build/invoices.html free-from=20
+build/bloodsalt -s:examples/data/books.xml '-qs:for $b in //book order by $b/year return <b>{$b/title, $b/year}</b>'
 ```
 
-`-s`, `-o`, `-external`, `-net`, `-xi` and `-t` are as above, and the source is the context item. Parameters are the external variables of the XQuery: `declare variable $max as xs:decimal external;`. What the
+`-s`, `-o`, `-external`, `-net`, `-xi` and `-t` are as above, and the source is the context item. Parameters are the external variables of the XQuery: `declare variable $free-from as xs:decimal external := 50;`. What the
 result looks like is for the XQuery to say, `declare option output:method "html";`, or for you, `!method=html`. Otherwise it is XML, with an XML declaration: `-omit` leaves that out. To look at results, `-pretty` is the best:
 
 ```
-$ bloodsalt '-qs:for $i in 1 to 3 let $x := $i * 2 where $x gt 2 order by -$x return <n>{$x}</n>' -pretty
+$ build/bloodsalt '-qs:for $i in 1 to 3 let $x := $i * 2 where $x gt 2 order by -$x return <n>{$x}</n>' -pretty
 <n>6</n>
 <n>4</n>
 ```
@@ -80,11 +80,12 @@ $ bloodsalt '-qs:for $i in 1 to 3 let $x := $i * 2 where $x gt 2 order by -$x re
 ## XPath on its own
 
 ```
-$ bloodsalt -xpath:'for $i in 1 to 3 return $i * $i'
+$ build/bloodsalt -xpath:'for $i in 1 to 3 return $i * $i'
 1
 4
 9
-$ bloodsalt -s:books.xml -xpath:'count(//book)'
+$ build/bloodsalt -s:examples/data/books.xml -xpath:'count(//book)'
+5
 ```
 
 The prefixes `fn`, `xs`, `math`, `map`, `array` and `err` are declared. The result is written with the `adaptive` method:
@@ -102,6 +103,85 @@ Shells have their own idea of `$`:
 
 In double quotes, Bash and PowerShell put the value of their own variable `$i` there, which is usually nothing. When an
 expression looks as if that has happened, the error says so.
+
+Git Bash on Windows also changes an argument that begins with `/`, as it takes it for a path: `'//book'` arrives as `/book` and finds nothing. Put a space before it, `' //book'`, or `export MSYS_NO_PATHCONV=1`. When
+nothing is found for such a question, a line on standard error says so.
+
+## Smaller programs: `bloodquery` and `bloodpath`
+
+For when there is no stylesheet. They have no XSLT inside, and take what you ask without an option before it. `sh tools/build.sh bloodquery` and `sh tools/build.sh bloodpath` build them.
+
+### `bloodpath`: only XPath
+
+```
+bloodpath EXPR [FILE] [name=value]... [options]
+```
+
+```
+$ build/bloodpath 'count(//book)' examples/data/books.xml
+5
+$ build/bloodpath '//book[year > $after]/title' examples/data/books.xml after=1950
+Salt & Smoke
+$ build/bloodpath '//book[year < 1880] ! map { "title": string(title), "year": number(year) }' examples/data/books.xml -as:json
+{"title":"Carmilla","year":1872}
+{"title":"On the Motion of the Heart and Blood","year":1628}
+$ curl -s https://example.com/feed.xml | build/bloodpath '//a:entry/a:title' - -ns:a=http://www.w3.org/2005/Atom
+```
+
+| | |
+| --- | --- |
+| `EXPR` | the question. It comes first, and may begin with `-`, as in `-(2 + 3)` |
+| `FILE` | the XML document that it is about, `-` for standard input. JSON is read by a function: `json-doc("examples/data/orders.json")?*` |
+| `name=value` | a variable, which is that text: `number($max)` makes a number of it. A file with `=` in its name is `./a=b.xml` |
+| `-ns:PREFIX=URI` | a prefix. `-ns:=URI` is for elements without one |
+| `-as:text` | each item on a line, as what it says. Maps and arrays say nothing, so they are shown as with `adaptive`. You get this without `-as` |
+| `-as:adaptive` | each item as what it is: nodes as XML, strings with quotes. This is how `bloodsalt -xpath:` writes |
+| `-as:json` | each item as JSON |
+| `-external`, `-net`, `-xi`, `-t`, `-version` | as [above](#options) |
+
+### `bloodquery`: XQuery and XPath
+
+```
+bloodquery XQUERY [FILE] [name=value]... [options]
+bloodquery -q:FILE.xq [FILE] [name=value]... [options]
+```
+
+```
+$ build/bloodquery 'for $b in //book order by $b/year return $b/title' examples/data/books.xml
+<title>On the Motion of the Heart and Blood</title>
+<title>Carmilla</title>
+<title>Dracula</title>
+<title>The Jewel of Seven Stars</title>
+<title>Salt &amp; Smoke</title>
+$ build/bloodquery '//book[year > $after]/title' examples/data/books.xml after=1950
+<title>Salt &amp; Smoke</title>
+$ build/bloodquery -q:examples/xqueries/invoices.xq examples/data/books.xml free-from=20 -o:build/invoices.html
+```
+
+| | |
+| --- | --- |
+| `XQUERY` | an XQuery, written here. It comes first |
+| `-q:FILE` | or one in a file |
+| `FILE` | the XML document that it is about, `-` for standard input |
+| `name=value` | an external variable. One that is written here and has no prolog need not declare it. A prolog has to, as in `declare variable $after external;` |
+| `-o:FILE` | where the result goes |
+| `-as:METHOD` | how it is written: `xml`, `html`, `xhtml`, `text`, `json` or `adaptive`. Without it, an XQuery in a file is written as it says itself, and one that is written here as `adaptive`, which is good to look at |
+| `!name=value` | another [serialization parameter](#parameters) |
+| `-external`, `-net`, `-xi`, `-t`, `-version` | as [above](#options) |
+
+### What is inside
+
+Both have all of their language but `fn:transform`. With the W3C suites, `bloodquery` passes 30,011 of the 30,116 tests for XQuery, and `bloodpath` 21,899 of the 22,001 for XPath. All others are about that function.
+How big they are on Windows, built with the same options:
+
+| | Languages | Program |
+| --- | --- | --- |
+| `bloodsalt` | XSLT, XQuery, XPath | 3.40 MB |
+| `bloodquery` | XQuery, XPath | 2.61 MB |
+| `bloodpath` | XPath | 2.33 MB |
+
+What they share is the engine for expressions, reading and writing XML, HTML and JSON, regular expressions, dates and Unicode. `bloodpath` also has about 80 KB with the grammar of XQuery, which shares a parser with XPath, and
+never uses it. `blood build bloodsalt.bloodpath.main --opt z --lto thin` gives 1.54 MB, and is a fifth slower.
 
 ## Results and errors
 
@@ -127,5 +207,6 @@ source, output or package that you name is on a share, or you work in a folder o
 | File | What |
 | --- | --- |
 | `main` | options, parameters, running, and writing results |
+| `bloodpath`, `bloodquery` | the smaller programs |
 | `aliases` | short names for options: add yours |
 | `disk` | the layer for `salt.Outside`: what may be read, and from where |

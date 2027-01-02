@@ -51,7 +51,16 @@ pub fn Err.show(e: Err) -> str {
 pub fn err(code: str, msg: str) -> Err { Err { code: code.clone(), msg: msg.clone() } }
 
 /// What `system-property('xsl:product-version')` and `bloodsalt -version` say. The same as in every `package.blood`.
-pub const VERSION: str = "0.12.4"
+pub const VERSION: str = "0.13.0"
+
+/// What a program can be for: see [[Outside]]. Each has those after it.
+@derive(Copy)
+pub enum Languages {
+    /// XSLT, XQuery and XPath.
+    All
+    XQuery
+    XPath
+}
 
 /// Everything outside the engine.
 pub service Outside {
@@ -70,6 +79,9 @@ pub service Outside {
     fn env_names() -> Vec<str>;
     /// Nanoseconds since 1970, or 0 when that is not known.
     fn now() -> i64 { 0 }
+    /// The languages that the program is for. One that only asks an [[XPath]] can say `.XPath`, and one that only runs an [[XQuery]] `.XQuery`. Then the compiler leaves out what
+    /// the others need, and `fn:transform` is an error. This has to be the plain word, as the compiler looks at it, and not something that is found out when the program runs.
+    fn languages() -> Languages { .All }
 }
 
 /// Nothing outside: for tests and closed programs.

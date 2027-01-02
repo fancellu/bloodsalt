@@ -6,6 +6,7 @@ of them can be started from anywhere.
 | Script | What it does | Time |
 | --- | --- | --- |
 | `sh tools/build.sh` | builds the [command line program](CLI.md): `build/bloodsalt` | 5 s |
+| `sh tools/build.sh bloodpath`, or `bloodquery` | builds one of the [smaller ones](CLI.md#smaller-programs-bloodquery-and-bloodpath): `build/bloodpath`. `--target` works after that too | 4 s |
 | `sh tools/build.sh --target linux-x64` | the same program for Linux, on Windows: [see below](#for-linux-on-windows-crosspy) | 10 s, then 3 s |
 | `sh tools/dev.sh` | builds everything, then runs all three [W3C suites](SUITE.md) and the unit tests | 15 s |
 | `sh tools/cellar.sh test cellar` | tests the [cellar](CELLAR.md) with the engine as it is here, and not at the commit in its `package.lock`. `run cellar.main` instead starts it | 8 s |

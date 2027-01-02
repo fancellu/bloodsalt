@@ -35,6 +35,9 @@ pub enum Input {
     Document(SourceUri),
 }
 
+/// The error of a program that has left XSLT out: see [[Outside]].
+fn no_xslt() -> Err { err("FOXT0001", "there is no XSLT in this program") }
+
 /// A world that is set up like that.
 fn World.with(how: Setup) -> World needs { Outside } fails { Err } {
     let w = World.new()
@@ -45,7 +48,7 @@ fn World.with(how: Setup) -> World needs { Outside } fails { Err } {
     w.tz = how.tz
     w.language = how.language.clone()
     w.set_clock()
-    for p in how.packages { w.add_package(p)? }
+    if Outside.languages() is .All { for p in how.packages { w.add_package(p)? } }
     for p in how.params {
         let v: Val = match p.1 {
             .Text(t) => w.untyped(t),

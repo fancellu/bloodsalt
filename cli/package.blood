@@ -1,6 +1,6 @@
 Package {
     name: "bloodsalt"
-    version: "0.12.4"
+    version: "0.13.0"
     src: "."
     entry: "bloodsalt.main"
     deps: [Dep { name: "salt" }, Dep { name: "files" }]

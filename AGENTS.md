@@ -8,6 +8,7 @@ how it is built and why. This file is about working on it, and what we learned t
 ```sh
 sh tools/dev.sh                      # build, the W3C suites, unit tests, cellar, command line program: about 15 s
 sh tools/dev.sh --save               # the same, and raise the floor
+sh tools/build.sh bloodpath          # one of the smaller programs: this one for XPath, or bloodquery
 sh tools/build.sh --target linux-x64 # the command line program for Linux, also on Windows: build/linux-x64/bloodsalt
 build/suite xslt --fails             # what fails, with the reason (also in suite/out/xslt-fails.tsv)
 build/suite qt3 'fn-*' -t '*round*'  # some sets, some tests; build/suite alone lists the options
@@ -43,7 +44,7 @@ end, and that has to be 0. The first guess about who is to blame was wrong twice
 | `salt/` | the engine. `world` and `build` are the data, `xpath` the compiler, `eval` the evaluator, `fn_*` the functions, `xsl_*` everything about stylesheets, `xq_*` about XQueries |
 | `examples/` | programs for people to copy, with their stylesheets and data. Helpers are in `examples/tools`: `page` writes them into `docs/EXAMPLES.md` and `docs/CELLAR.md`, and its test fails when these are old. `examples/cellar` has a [workspace of its own](#workspaces), as it needs `http` and `sql` |
 | `files/` | files, URIs and the web, for the two programs below |
-| `cli/` | the command line program |
+| `cli/` | the command line programs: `bloodsalt`, and two without XSLT inside: `bloodquery` and `bloodpath`, each in a file of that name |
 | `suite/` | the driver for the W3C suites |
 | `tools/` | scripts around them. `make_unicode.py` and `make_zones.py` write `salt/unicode_data.blood` and `salt/zones_data.blood` |
 
@@ -102,6 +103,9 @@ every file, and [docs/XQUERY.md](docs/XQUERY.md#how-it-works) says how XQueries 
 * **A function item can outlive the stylesheet that made it**, when `fn:transform` gives one back. So each knows its `prog`, and calling it makes that one run again (`World.switch_prog`). Make them with `w.add_fun`, and put what belongs to one
   stylesheet into `Prog` or `Idle`, never elsewhere in `World`.
 * **While `w.tree` is on, a constructor writes at once and a value waits.** So what is in braces in an XQuery is an `I.Enclosed`, which is worked out with `tree` off. No new operation may evaluate a part with `tree` still on.
+* **What only XSLT has is behind `Outside.languages()`** where XPath or XQuery could reach it: instructions, `fn:transform`, packages. Services are wired when Blood compiles, so a layer that says `.XQuery` or `.XPath` keeps it out of
+  `bloodquery` and `bloodpath`, and `tools/dev.sh` says when it is back. An instruction that XQuery makes belongs in `eval_do` or `eval_do_more`, and one that only XSLT has in `eval_sheet`. To see that nothing is missing, let `suite/disk.blood` say
+  `.XQuery` once: only tests with `fn:transform` may fail. A table of functions cannot do all this: stored functions have no `needs`, and no type may hold a function that takes the same type.
 * **Leaving out work must not leave out an error that has to be there.** `xq_tidy` only does what is safe without knowing more, and `World.mentions` says yes to everything that it does not know. Teach it a new operation, or it gets slower, never wrong.
   A join that cannot tell, or fails, goes back to comparing all with the `where` as it was written. A float next to a decimal gave no rows once, and no W3C test saw it: `tools/xqueries.txt` has such cases.
 

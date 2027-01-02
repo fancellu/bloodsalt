@@ -1,5 +1,5 @@
 #!/bin/sh
-# The inner loop: builds the driver, then runs the W3C suites: XPath, XQuery and XSLT. The unit tests and the command line program, which need
+# The inner loop: builds the driver, then runs the W3C suites: XPath, XQuery and XSLT. The unit tests and the command line programs, which need
 # nothing from that build, run at the same time, and so does `blood lint`. So do the tests of examples/cellar, which has a workspace of its own. Arguments
 # go to all of them, for example: sh tools/dev.sh --save
 cd "$(dirname "$0")/.." || exit 1
@@ -10,7 +10,12 @@ t0=$(date +%s)
 { blood test > suite/out/unit.log 2>&1; echo "unit tests: $(($(date +%s) - t0)) s" >> suite/out/unit.log; } &
 { blood lint > suite/out/lint.log 2>&1 || echo "lint: these have to go" >> suite/out/lint.log; } &
 { sh tools/cellar.sh test cellar > suite/out/cellar.log 2>&1; echo "cellar: $(($(date +%s) - t0)) s" >> suite/out/cellar.log; } &
-{ sh tools/build.sh > suite/out/cli.log 2>&1 || echo failed >> suite/out/cli.log; } &
+{ sh tools/build.sh > suite/out/cli.log 2>&1 || echo failed >> suite/out/cli.log
+  for small in bloodpath bloodquery; do
+    sh tools/build.sh $small >> suite/out/cli.log 2>&1 || echo failed >> suite/out/cli.log
+    # They are small because they have no XSLT, and nobody would see that come back. This is from an error of `xsl:result-document`.
+    ! grep -q XTDE1480 "build/$small${suite#build/suite}" || echo "$small: XSLT is inside again, see Outside.languages" >> suite/out/cli.log
+  done; } &
 if ! blood build suite.main --lto thin -o "$suite" > suite/out/build.log 2>&1; then
   head -60 suite/out/build.log
   wait

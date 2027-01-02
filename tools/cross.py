@@ -126,7 +126,7 @@ def main():
             # Without the `\r` of Windows, which Bash would take as part of the value.
             sys.stdout.buffer.write(f"{name}={value}\n".encode())
         return 0
-    out = Path(a.out) if a.out else HERE / "build" / a.target / a.entry.split(".")[0]
+    out = Path(a.out) if a.out else HERE / "build" / a.target / a.entry.removesuffix(".main").split(".")[-1]
     out.parent.mkdir(parents=True, exist_ok=True)
     return subprocess.run(["blood", "build", a.entry, "--lto", "thin", "--target", TRIPLE[a.target], "-o", str(out)], cwd=HERE, env={**os.environ, **env}).returncode
 

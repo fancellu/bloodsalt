@@ -12,8 +12,8 @@ return <year n="{$year}" books="{count($b)}">{$b/title}</year>
 ```
 
 ```sh
-bloodsalt -q:books.xq -s:books.xml -o:books.html max=30
-bloodsalt -qs:'for $i in 1 to 3 return <n>{$i}</n>' -pretty
+build/bloodsalt -q:examples/xqueries/invoices.xq -s:examples/data/books.xml -o:build/invoices.html free-from=20
+build/bloodsalt -qs:'for $i in 1 to 3 return <n>{$i}</n>' -pretty
 ```
 
 [CLI.md](CLI.md#xquery) has the options, [SALT.md](SALT.md#an-xquery) says how to use it in a program, and [EXAMPLES.md](EXAMPLES.md#xquery-answers-from-an-xquery) has two that run. This page says what is

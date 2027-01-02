@@ -186,7 +186,10 @@ fn World.builtin_on(mut w: World, g: Builtin, sc: u32, a: Args) needs { Outside 
             | .ArrPut | .ArrAppend | .ArrSubarray | .ArrRemove | .ArrInsert | .ArrHead | .ArrTail | .ArrReverse | .ArrJoin | .ArrFlatten => w.fn_maps(g, a)?,
         .MathPi | .MathExp | .MathExp10 | .MathLog | .MathLog10 | .MathPow | .MathSqrt | .MathSin | .MathCos | .MathTan | .MathAsin
             | .MathAcos | .MathAtan | .MathAtan2 => w.fn_math(g.f, a),
-        _ => w.fn_xslt(g, sc, a)?,
+        _ => {
+            if !(Outside.languages() is .All) { fail no_xslt() }
+            w.fn_xslt(g, sc, a)?
+        },
     }
 }
 

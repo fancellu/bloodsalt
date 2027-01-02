@@ -414,7 +414,10 @@ fn World.eval_do(mut w: World, k: I, at: u32, n: u32, x: u32) needs { Outside } 
             w.make_elem(s.name, s.pfx, s.nsm, s, e)?
         },
         .Attr => {
-            if x == NONE { return w.run_set(at)? }
+            if x == NONE {
+                if !(Outside.languages() is .All) { fail no_xslt() }
+                return w.run_set(at)?
+            }
             let s = w.specs[x]
             let e = w.kids[at]
             let (p, m) = w.str_op(e)?
@@ -425,10 +428,17 @@ fn World.eval_do(mut w: World, k: I, at: u32, n: u32, x: u32) needs { Outside } 
             if w.pr.xq && !is_ncname(w.view(p, m)) { flags = 0 }
             if w.tree { w.put_attr(s.name, s.pfx, p, m, flags)? } else { w.lone(.Attr, s.name, s.pfx, p, m, flags) }
         },
-        .ForEach => w.for_each(at)?,
-        .Apply => w.apply_op(at, x)?,
-        .Call | .CallTail => w.call_op(k, at, x)?,
-        _ => w.eval_do_more(k, at, n, x)?,
+        .DynElem | .DynAttr | .Ns | .Comment | .Pi | .Try | .Enclosed | .TextOf | .Case | .ForX | .Count | .Save | .Rows | .Window | .HashJoin | .Indexed => w.eval_do_more(k, at, n, x)?,
+        _ => {
+            // The rest is not for XQuery.
+            if !(Outside.languages() is .All) { fail no_xslt() }
+            match k {
+                .ForEach => w.for_each(at)?,
+                .Apply => w.apply_op(at, x)?,
+                .Call | .CallTail => w.call_op(k, at, x)?,
+                _ => w.eval_sheet(k, at, n, x)?,
+            }
+        },
     }
 }
 
@@ -582,6 +592,16 @@ fn World.eval_do_more(mut w: World, k: I, at: u32, n: u32, x: u32) needs { Outsi
             w.text.push(v)
             if w.tree { w.add_leaf(.Pi, name, p, v.len().to_u32()) } else { w.lone(.Pi, name, 0, p, v.len().to_u32(), 0) }
         },
+        .Try => w.try_run(at, x)?,
+        .Enclosed | .TextOf | .Case | .ForX | .Count | .Save | .Rows | .Window | .HashJoin | .Indexed => w.eval_xquery(k, at, x)?,
+        _ => {},
+    }
+}
+
+/// What only XSLT has.
+@inline(never)
+fn World.eval_sheet(mut w: World, k: I, at: u32, n: u32, x: u32) needs { Outside } fails { Err } {
+    match k {
         .Copy => w.copy_op(at, x)?,
         .CopyOf => {
             let b = w.st.len()
@@ -607,7 +627,6 @@ fn World.eval_do_more(mut w: World, k: I, at: u32, n: u32, x: u32) needs { Outsi
         },
         .Merge => w.merge_op(x, w.kids[at])?,
         .Analyze => w.analyze_op(at)?,
-        .Try => w.try_run(at, x)?,
         .Message => w.message_op(at, x)?,
         .Assert => w.assert_op(at, x)?,
         .Result => w.result_op(at, n, x)?,
@@ -652,7 +671,6 @@ fn World.eval_do_more(mut w: World, k: I, at: u32, n: u32, x: u32) needs { Outsi
             w.emit(b)?
         },
         .Evaluate => w.evaluate_op(at, x)?,
-        .Enclosed | .TextOf | .Case | .ForX | .Count | .Save | .Rows | .Window | .HashJoin | .Indexed => w.eval_xquery(k, at, x)?,
         .WherePopulated => {
             let b = w.st.len()
             let e = w.kids[at]
