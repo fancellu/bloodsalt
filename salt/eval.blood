@@ -1343,11 +1343,15 @@ fn World.compare(w: World, op: Cmp, a: Item, b: Item, coll: u32) -> bool fails {
 }
 
 /// Compares two values as `=` and its relatives do: untyped values take the other's type.
+fn World.is_nan_item(w: World, x: Item) -> bool { rounds(x) && w.to_dbl(x).is_nan() }
+
 fn World.compare_loose(mut w: World, op: Cmp, a: Item, b: Item, coll: u32) -> bool fails { Err } {
     let p = a
     let q = b
     let ua = type_of(a) is .Untyped
     let ub = type_of(b) is .Untyped
+    // No text is equal to NaN, so Saxon does not ask whether it is a number.
+    if w.saxon && ua != ub && w.is_nan_item(if ua { b } else { a }) { return op is .Ne }
     if ua && ub {
         p = w.typed(a)
         q = w.typed(b)

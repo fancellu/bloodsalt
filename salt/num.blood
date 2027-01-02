@@ -262,6 +262,8 @@ fn World.num_cmp(w: World, a: Item, b: Item) -> Option<Ordering> {
     if a is .Int { v: p, .. } && b is .Int { v: q, .. } { return .Some(p.cmp(q)) }
     let ka = num_kind(a)
     let kb = num_kind(b)
+    // The specification rounds an integer to a float. Saxon makes a double of it when it is on the left.
+    if w.saxon && ka is .Int && kb is .Flt { return f_cmp(w.to_dbl(a), w.to_dbl(b)) }
     if ka == .Dbl || kb == .Dbl {
         return f_cmp(w.to_dbl(a), w.to_dbl(b))
     }

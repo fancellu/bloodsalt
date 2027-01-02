@@ -74,11 +74,13 @@ fn World.fn_maps(mut w: World, g: Builtin, a: Args) fails { Err } {
                 }
                 // Most are of one entry, which needs no list.
                 let v = w.maps[m]
-                let list: Vec<u32> = if v.n == 1 && v.first != NONE { [] } else { w.map_entries(m) }
+                let list: Vec<u32> = if v.n == 1 && v.top == NONE { [] } else { w.map_entries(m) }
                 for k in 0..v.n.to_u64() {
                     let x = w.entries[if list.len() == 0 { v.first } else { list[k] }]
                     let old = w.map_add(r, x.key, x.val)
                     if old == NONE { continue }
+                    // The last of the equal keys is the one that stays, also when the first value does.
+                    if w.saxon { w.entries[old].key = x.key }
                     match how {
                         "reject" => { fail err("FOJS0003", "the key ${show_short(w.atom_str(x.key))} is in two maps") },
                         "use-last" => w.change_entry(old, x.key, x.val),

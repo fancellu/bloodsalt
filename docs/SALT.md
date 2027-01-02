@@ -51,6 +51,10 @@ A program that never touches `salt.Stylesheet` still has all of XSLT inside, bec
 Say `.XQuery` when you use `salt.XQuery`, with or without `salt.XPath`, and `.XPath` when that is all you use. Then `fn:transform` fails with `FOXT0001`, and everything else is as it was. Blood wires services when it compiles,
 so what is behind them does not get into the program. It has to be the plain word for that. [`bloodquery` and `bloodpath`](CLI.md#smaller-programs-bloodquery-and-bloodpath) do it, and are 2.6 and 2.3 MB where `bloodsalt` is 3.4.
 
+### Like Saxon
+
+`salt.Stylesheet.load(SHEET, saxon: true)` is for stylesheets and XQueries that were made for Saxon and count on what it does where the specification says something else. [SAXON.md](SAXON.md) has the list.
+
 ### Texts and places
 
 A text is a `str`. A place is a type that says what it is for, and none can be taken for another:

@@ -92,7 +92,7 @@ Version 1.0 behaviour of XSLT is there too, with `exsl:node-set`. XInclude works
 * The full Unicode Collation Algorithm. `http://www.w3.org/2013/collation/UCA` compares by base letter, accent and case,
   without the tailoring for languages. With `fallback=no`, which asks for the exact algorithm, it is an error, as in
   Saxon-HE.
-* Local time: the implicit time zone is UTC.
+* Local time: the implicit time zone is UTC, unless you say [`-saxon`](docs/SAXON.md).
 
 ## Building
 
@@ -154,6 +154,8 @@ build/bloodpath '//book[year > number($after)]/title' examples/data/books.xml af
 [More about them](docs/CLI.md#smaller-programs-bloodquery-and-bloodpath).
 
 [docs/CLI.md](docs/CLI.md) has all options, parameters, and how to quote expressions in each shell.
+
+**Old stylesheets that count on Saxon** can have it: `-saxon` does as Saxon does in the few places where it is not as the specification says, and answers `SAXON` when they ask who runs them. [What it changes](docs/SAXON.md).
 
 **Stylesheets are programs.** One that you do not trust can read any file that you can, and write files. Reading from the
 web is off until you allow it. [More about that](docs/CLI.md#stylesheets-are-programs).

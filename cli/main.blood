@@ -18,6 +18,7 @@ Usage: bloodsalt -xsl:STYLESHEET [-s:SOURCE] [options] [parameters]
   -net:on           read http: and https: URIs, with curl, and files on other computers
   -xi:on            expand xi:include in documents
   -ea:on            check xsl:assert
+  -saxon            do as Saxon does, also where the specification says something else
   -t                show how long it takes
   -xpath:EXPR       evaluate an XPath expression, with the source as the context item;
                     in single quotes, as shells replace $$name in double quotes
@@ -49,6 +50,9 @@ struct Options {
     xinclude: bool = false
     net: bool = false
     assertions: bool = false
+    saxon: bool = false
+    /// The time zone of the computer, in minutes, when `saxon` wants it.
+    tz: i16 = 0
     params: Vec<(u8, str, str)> = []
 }
 
@@ -87,7 +91,8 @@ pub fn main() -> u8 needs { std.sys.Threads } {
 const MB: u64 = 1024 * 1024
 
 /// Does what the options say, on a stack of `stack` bytes. The answer is the exit status.
-fn perform(o: Options, vars: Vec<str>, stack: u64) -> u8 needs { std.sys.Fs, std.sys.FsSys, std.sys.Process, std.sys.Clock, std.sys.Stdio } {
+fn perform(asked: Options, vars: Vec<str>, stack: u64) -> u8 needs { std.sys.Fs, std.sys.FsSys, std.sys.Process, std.sys.Clock, std.sys.Stdio } {
+    let o = Options { tz: if asked.saxon { local_zone() } else { 0 }, ..asked.clone() }
     let shares = try { o.net || on_share(o)? } catch {
         e => {
             tell(e)
@@ -106,6 +111,9 @@ fn perform(o: Options, vars: Vec<str>, stack: u64) -> u8 needs { std.sys.Fs, std
         0
     }
 }
+
+/// How far the clock on the wall is from UTC now, in minutes, or 0 when the system does not say.
+fn local_zone() -> i16 needs { std.sys.Clock } { ((std.sys.Clock.zone_offset(std.sys.Clock.wall()) ?? 0) / 60).to_i16() }
 
 /// A time for people, always in milliseconds: as exact as the clock of Windows, which has steps of 100 ns, and shorter when that is no longer worth anything.
 fn took(ns: u64) -> str {
@@ -154,6 +162,7 @@ fn read_options(args: Vec<str>) -> Options fails { salt.Err } {
             "q" => { o.xquery = value },
             "qs" => { o.xquery_text = .Some(value) },
             "t" => { o.timing = true },
+            "saxon" => { o.saxon = true },
             "external" | "xi" | "ea" | "net" => {
                 if value != "on" && value != "off" { fail salt.err("", "-$name is on or off") }
                 let on = value == "on"
@@ -282,7 +291,7 @@ test "cli: variables that the shell took away" {
 }
 
 fn run(o: Options, stack: u64) needs { salt.Outside, std.sys.FsSys, std.sys.Stdio } fails { salt.Err } {
-    let how = salt.Setup { stack, external: o.external, xinclude: o.xinclude, assertions: o.assertions, base: source("x")?, packages: [source(l)? for l in o.libs] }
+    let how = salt.Setup { stack, external: o.external, xinclude: o.xinclude, assertions: o.assertions, saxon: o.saxon, tz: o.tz, base: source("x")?, packages: [source(l)? for l in o.libs] }
     let piped_in = o.source == "-"
     let at = if o.source.is_empty() || piped_in { salt.SourceUri.NONE } else { source(o.source)? }
     if o.xpath is .Some(text) {

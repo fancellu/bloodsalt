@@ -461,8 +461,10 @@ pub fn set_clock(mut w: salt.World) needs { std.sys.Clock } {
 }
 
 /// Runs the test cases of one set that are wanted, and prints a line for each.
-pub fn run_qt3(root: str, set: str, wanted: Set<str>, xquery: bool) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio } fails { salt.Err, std.sys.IoError } {
+pub fn run_qt3(root: str, set: str, wanted: Set<str>, kind: str, saxon: bool) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio } fails { salt.Err, std.sys.IoError } {
+    let xquery = kind == "xquery"
     let top = engine()
+    top.saxon = saxon
     let main = std.path.join(root, "catalog.xml")
     let d = read_catalog(mut top, main)?
     let croot = root_elem(top, d)

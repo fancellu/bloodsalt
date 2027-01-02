@@ -51,7 +51,7 @@ pub fn Err.show(e: Err) -> str {
 pub fn err(code: str, msg: str) -> Err { Err { code: code.clone(), msg: msg.clone() } }
 
 /// What `system-property('xsl:product-version')` and `bloodsalt -version` say. The same as in every `package.blood`.
-pub const VERSION: str = "0.13.2"
+pub const VERSION: str = "0.14.0"
 
 /// What a program can be for: see [[Outside]]. Each has those after it.
 @derive(Copy)
@@ -443,6 +443,8 @@ struct World {
     xi_bytes: u64 = 0
     /// Check `xsl:assert`.
     assertions: bool = true
+    /// Do as Saxon does, also where the specification says something else. Without it, the specification counts. Everything that asks for this is in the table in `docs/SAXON.md`.
+    saxon: bool = false
     /// All static errors that were found in the stylesheet, the first one first.
     reported: Vec<Err> = []
     /// Namespaces for untyped values that are compared with a QName.

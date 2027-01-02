@@ -11,6 +11,7 @@ of them can be started from anywhere.
 | `sh tools/dev.sh` | builds everything, then runs all three [W3C suites](SUITE.md) and the unit tests | 15 s |
 | `sh tools/cellar.sh test cellar` | tests the [cellar](CELLAR.md) with the engine as it is here, and not at the commit in its `package.lock`. `run cellar.main` instead starts it | 8 s |
 | `python tools/differential.py` | runs the same transformations and XQueries with Bloodsalt and Saxon | 20 s |
+| `python tools/differential.py saxon.` | whether `-saxon` keeps [what it promises](SAXON.md#how-we-know). With `--saxon` instead, everything is compared with that on | 3 s |
 | `blood run torture.main` | tries to break the program: endless recursion, deep nesting, explosions | 10 s |
 | `blood run examples.page.main` | puts the code and output of the examples into [EXAMPLES.md](EXAMPLES.md) and [CELLAR.md](CELLAR.md) | 2 s |
 | `blood run examples.java.main` | compares the examples in Java, with Saxon, to those in Blood | 5 s |

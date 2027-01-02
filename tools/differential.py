@@ -23,6 +23,8 @@ BESIDE = HERE.parent
 JARS = BESIDE / "saxon-he" / "work" / "bin"
 SAXON = ["java", "-XX:TieredStopAtLevel=1", "-Xshare:auto", "-cp", os.pathsep.join(str(p) for p in [
     JARS / "saxon-he-13.1.jar", JARS / "lib" / "xmlresolver-6.1.0.jar", JARS / "lib" / "xmlresolver-6.1.0-data.jar"])]
+LIKE_SAXON = ["-saxon"]
+EVERYWHERE = False
 OURS = [str(HERE / "build" / ("bloodsalt.exe" if sys.platform == "win32" else "bloodsalt"))]
 DOCBOOK = BESIDE / "xslt30-test" / "tests" / "misc" / "docbook"
 
@@ -48,6 +50,9 @@ def cases():
     samples = BESIDE / "saxon-he" / "work" / "res" / "samples"
     for q in ["books.xq", "books-to-html.xq", "tour.xq"]:
         yield f"samples/{q}", [f"-q:{samples / 'query' / q}", f"-s:{samples / 'data' / 'books.xml'}"]
+    # Ours gets -saxon for these: see compare.
+    yield "saxon.xq", [f"-q:{HERE / 'tools' / 'saxon.xq'}"]
+    yield "saxon.xsl", [f"-xsl:{HERE / 'tools' / 'saxon.xsl'}", "-it"]
     if DOCBOOK.exists():
         yield "docbook/fo", [f"-xsl:{DOCBOOK / 'docbook-xsl-1.79.1/fo/docbook.xsl'}", f"-s:{DOCBOOK / 'prague2016mhk.xml'}"]
         yield "docbook/html", [f"-xsl:{DOCBOOK / 'docbook-xsl-1.79.1/html/docbook.xsl'}", f"-s:{DOCBOOK / 'prague2016mhk.xml'}"]
@@ -66,7 +71,7 @@ def tidy(text):
     """Takes out what may differ: generated IDs, times, the product's version, and the order of namespace declarations."""
     text = re.sub(r"\bd\d+e\d+\b", "dNeN", text)
     text = re.sub(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?", "TIME", text)
-    for name in ("SAXON HE 13.1", "HE 13.1", "Bloodsalt 0.13.2", "0.13.2"):
+    for name in ("SAXON HE 13.1", "HE 13.1", "Bloodsalt 0.14.0", "0.14.0"):
         text = text.replace(name, "VERSION")
     text = text.replace("file:///", "file:/")
     # Saxon writes one before each of several results.
@@ -78,7 +83,7 @@ def compare(case):
     name, options = case
     main_class = "net.sf.saxon.Query" if any(o.startswith("-q") for o in options) else "net.sf.saxon.Transform"
     a_status, a, a_code = run([*SAXON, main_class, *options])
-    b_status, b, b_code = run(OURS + options)
+    b_status, b, b_code = run(OURS + (LIKE_SAXON if name.startswith("saxon.") or EVERYWHERE else []) + options)
     if a_status == 0 and b_status == 0:
         if tidy(a) == tidy(b):
             return name, "same", ""
@@ -93,7 +98,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("text", nargs="?", default="")
     parser.add_argument("-v", action="store_true")
+    parser.add_argument("--saxon", action="store_true", help="ours does as Saxon does in all of them")
     a = parser.parse_args()
+    global EVERYWHERE
+    EVERYWHERE = a.saxon
     sys.stdout.reconfigure(encoding="utf-8")
     todo = [c for c in cases() if a.text in c[0]]
     counts = {}

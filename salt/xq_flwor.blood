@@ -536,7 +536,7 @@ fn World.same_group(w: World, r: RowSet, a: u64, b: u64, keys: Vec<RowKey>) -> b
     for j in 0..keys.len() {
         let same = match r.first(a + j) {
             .None => r.first(b + j) is .None,
-            .Some(x) => match r.first(b + j) { .None => false, .Some(y) => { let x = w.typed(x); let y = w.typed(y); (if num_kind(x) is .Not || num_kind(y) is .Not { w.equal_atoms(x, y, keys[j].coll) } else { w.same_key(x, y) }) } },
+            .Some(x) => match r.first(b + j) { .None => false, .Some(y) => { let x = w.typed(x); let y = w.typed(y); (if num_kind(x) is .Not || num_kind(y) is .Not { w.equal_atoms(x, y, keys[j].coll) || w.saxon && w.same_bytes(x, y) } else { w.same_key(x, y) }) } },
         }
         if !same { return false }
     }

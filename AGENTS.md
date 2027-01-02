@@ -13,6 +13,7 @@ sh tools/build.sh --target linux-x64 # the command line program for Linux, also 
 build/suite xslt --fails             # what fails, with the reason (also in suite/out/xslt-fails.tsv)
 build/suite qt3 'fn-*' -t '*round*'  # some sets, some tests; build/suite alone lists the options
 build/suite xquery 'prod-*'          # the same suite as XQuery
+build/suite xslt --saxon             # with the engine doing as Saxon does where that is not the specification
 python tools/show.py match-266       # a W3C test with its stylesheet
 python tools/differential.py -v      # the command line program against Saxon: about 20 s
 blood test -k xquery                 # the unit tests with that in their name: --list shows them
@@ -108,6 +109,8 @@ every file, and [docs/XQUERY.md](docs/XQUERY.md#how-it-works) says how XQueries 
 * **What only XSLT has is behind `Outside.languages()`** where XPath or XQuery could reach it: instructions, `fn:transform`, packages. Services are wired when Blood compiles, so a layer that says `.XQuery` or `.XPath` keeps it out of
   `bloodquery` and `bloodpath`, and `tools/dev.sh` says when it is back. An instruction that XQuery makes belongs in `eval_do` or `eval_do_more`, and one that only XSLT has in `eval_sheet`. To see that nothing is missing, let `suite/disk.blood` say
   `.XQuery` once: only tests with `fn:transform` may fail. A table of functions cannot do all this: stored functions have no `needs`, and no type may hold a function that takes the same type.
+* **Law or Saxon? Ask `w.saxon`.** Where the specification leaves room, do as Saxon does, always. Where Saxon breaks it, follow the specification, and Saxon when `w.saxon` is on. Then it goes into the table in [docs/SAXON.md](docs/SAXON.md), into
+  `salt/saxon_tests.blood` with both answers, and into `tools/saxon.xq` or `saxon.xsl`, which compare with Saxon itself. Do not copy what Saxon does only half, and nothing that depends on Java: that is listed there too. `build/suite KIND --saxon` may lose no test.
 * **Leaving out work must not leave out an error that has to be there.** `xq_tidy` only does what is safe without knowing more, and `World.mentions` says yes to everything that it does not know. Teach it a new operation, or it gets slower, never wrong.
   A join that cannot tell, or fails, goes back to comparing all with the `where` as it was written. A float next to a decimal gave no rows once, and no W3C test saw it: `tools/xqueries.txt` has such cases.
 

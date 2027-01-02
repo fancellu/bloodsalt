@@ -332,7 +332,7 @@ fn check_xslt(cat: salt.World, n: u32, dir: str, set_uri: salt.SourceUri, mut w:
     }
 }
 
-pub fn run_xslt(root: str, set: str, wanted: Set<str>) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio } fails { salt.Err, std.sys.IoError } {
+pub fn run_xslt(root: str, set: str, wanted: Set<str>, saxon: bool) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio } fails { salt.Err, std.sys.IoError } {
     let top = engine()
     let main = std.path.join(root, "catalog.xml")
     let d = read_catalog(mut top, main)?
@@ -342,6 +342,8 @@ pub fn run_xslt(root: str, set: str, wanted: Set<str>) needs { std.sys.Fs, std.s
         let file = std.path.join(root, attr(top, s, "file") ?? "")
         let dir = dir_of(file)
         let cat = engine()
+        // Each test does as its catalog does.
+        cat.saxon = saxon
         let doc = read_catalog(mut cat, file)?
         let r = root_elem(cat, doc)
         for t in elems(cat, r, "test-case") {
@@ -366,6 +368,7 @@ fn run_sheet_case(cat: salt.World, t: u32, env: u32, dir: str, set_uri: salt.Sou
     let places = xslt_places(cat, q, env, dir)
     provide { Disk(move places) } {
         let w = engine()
+        w.saxon = cat.saxon
         for d in elems(cat, elem(cat, t, "dependencies"), "feature") {
             if (attr(cat, d, "value") ?? "") == "XSD_1.1" && (attr(cat, d, "satisfied") ?? "true") == "false" { w.xsd10 = true }
             if (attr(cat, d, "value") ?? "") == "XML_1.1" && (attr(cat, d, "satisfied") ?? "true") == "true" { w.xml11 = true }

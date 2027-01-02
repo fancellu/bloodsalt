@@ -150,6 +150,23 @@ fn World.key_eq(w: World, a: Val, b: Val, coll: u32) -> bool {
     true
 }
 
+/// For a `group-by` with one key, Saxon already has the rules of version 4.0: numbers are compared exactly, and bytes are bytes.
+fn World.key_eq_saxon(w: World, a: Val, b: Val, coll: u32) -> bool {
+    let x = w.typed(w.val_at(a, 0))
+    let y = w.typed(w.val_at(b, 0))
+    if num_kind(x) is .Not || num_kind(y) is .Not { w.equal_atoms(x, y, coll) || w.same_bytes(x, y) } else { w.same_key(x, y) }
+}
+
+/// Are these the same bytes, as `xs:hexBinary` or `xs:base64Binary`?
+fn World.same_bytes(w: World, a: Item, b: Item) -> bool {
+    if a is .Bin { at: p, n: i, .. } && b is .Bin { at: q, n: j, .. } {
+        if i != j { return false }
+        for k in 0..i.to_u64() { if w.bin[p + k] != w.bin[q + k] { return false } }
+        return true
+    }
+    false
+}
+
 /// The hash of a key of a group, which can have several values.
 fn World.group_key(w: World, v: Val, coll: u32, exact: bool) -> u64 {
     let h: u64 = 3
@@ -225,7 +242,7 @@ fn World.group_op(mut w: World, at: u32, x: u32) needs { Outside } fails { Err }
         }
         let mine: Vec<u32> = []
         for v in vals {
-            if exact && w.any_rounds(v) {
+            if exact && !(w.saxon && !composite) && w.any_rounds(v) {
                 // From here on the groups so far can be equal to others too.
                 exact = false
                 index = Map.new()
@@ -233,7 +250,7 @@ fn World.group_op(mut w: World, at: u32, x: u32) needs { Outside } fails { Err }
             }
             let h = w.group_key(v, coll, exact)
             let found = NONE
-            if index.get_view(h) is .Some(l) { for g in l { if w.key_eq(groups[g].key, v, coll) { found = g } } }
+            if index.get_view(h) is .Some(l) { for g in l { if (if w.saxon && !composite { w.key_eq_saxon(groups[g].key, v, coll) } else { w.key_eq(groups[g].key, v, coll) }) { found = g } } }
             if found == NONE {
                 found = groups.len().to_u32()
                 groups.push(Grp { key: v, items: [] })

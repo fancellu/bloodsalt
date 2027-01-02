@@ -6,7 +6,7 @@ namespace suite
 pub fn main() -> u8 needs { std.sys.Threads } {
     provide { std.sys.Host } {
         let args = std.os.args()
-        let one = args.len() == 4 && args[0] == "set"
+        let one = args.len() == 4 && (args[0] == "set" || args[0] == "set-saxon")
         if one || args.len() > 1 && (args[0] == "xpath" || args[0] == "xq") {
             // The engine needs a big stack: see `perform` of the command line program.
             return match std.sys.Thread.spawn(args.clone(), std.sys.Thread.Options { stack_bytes: .Some(STACK) }, { move a => run_here(a) }) {
@@ -46,7 +46,8 @@ fn run_here(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.C
     try {
         let wanted: Set<str> = Set.new()
         for x in std.sys.Stdio.read_all_bytes(std.u64.MAX)?.to_str()?.lines() { if !x.is_empty() { let _ = wanted.insert(x.clone()) } }
-        if args[1] != "xslt" { run_qt3(args[2], args[3], wanted, args[1] == "xquery")? } else { run_xslt(args[2], args[3], wanted)? }
+        let saxon = args[0] == "set-saxon"
+        if args[1] != "xslt" { run_qt3(args[2], args[3], wanted, args[1], saxon)? } else { run_xslt(args[2], args[3], wanted, saxon)? }
         0
     } catch {
         salt.Err { code, msg, .. } => {

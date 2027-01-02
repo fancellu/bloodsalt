@@ -152,17 +152,33 @@ fn World.fn_sequence(mut w: World, g: Builtin, sc: u32, a: Args) fails { Err } {
             let vals: Vec<Item> = []
             let kind: NumKind = .Int
             let nan = false
+            // With Saxon a NaN is the answer as soon as it comes, and the rest is not looked at. What is wrong before that comes first.
+            let late: Option<Err> = .None
             for i in from..from + n {
                 let x = w.st[i]
-                let y = if type_of(x) is .Untyped { w.cast(x, .Dbl, 0)? } else { x }
+                let y = if type_of(x) is .Untyped {
+                    w.cast(x, .Dbl, 0) catch {
+                        e => {
+                            if !w.saxon { fail e }
+                            late = .Some(e)
+                            break
+                        },
+                    }
+                } else { x }
                 match num_kind(y) {
                     .Dbl => { kind = .Dbl },
                     .Flt => { if kind != .Dbl { kind = .Flt } },
                     .Dec => { if kind == .Int { kind = .Dec } },
                     _ => {},
                 }
-                if num_kind(y) is .Dbl | .Flt && w.to_dbl(y).is_nan() { nan = true }
+                if w.is_nan_item(y) { nan = true }
+                // A NaN that is a float waits for a double, which makes it one too.
+                if w.saxon && nan && num_kind(y) is .Dbl { break }
                 vals.push(y)
+            }
+            if vals.len() == 0 {
+                if late is .Some(e) { fail e }
+                return w.push(.Dbl(std.f64.NAN))
             }
             let best = vals[0]
             if !(num_kind(best) != .Not || best is .Str { .. } | .Bool(_) | .Dur { .. } | .Bin { .. } || best is .Dt { t, .. } && t.prim() is .DateTime | .Date | .Time)
@@ -171,11 +187,18 @@ fn World.fn_sequence(mut w: World, g: Builtin, sc: u32, a: Args) fails { Err } {
             }
             for i in 1..vals.len() {
                 let y = vals[i]
+                if w.saxon && w.is_nan_item(y) {
+                    best = y
+                    continue
+                }
                 if (num_kind(y) == .Not) != (num_kind(best) == .Not) { fail err("FORG0006", "cannot compare ${w.show_kind(best)} with ${w.show_kind(y)}") }
                 let o = w.atom_cmp(y, best, coll, false) catch { Err { .. } => { fail err("FORG0006", "cannot compare ${w.show_kind(best)} with ${w.show_kind(y)}") } }
                 if o is .Some(.Greater) && max || o is .Some(.Less) && !max { best = y }
             }
-            let r: Item = if num_kind(best) == .Not {
+            if late is .Some(e) { fail e }
+            let r: Item = if w.saxon && nan {
+                if kind is .Dbl { .Dbl(std.f64.NAN) } else { .Flt(std.f64.NAN.to_f32()) }
+            } else if num_kind(best) == .Not {
                 // A URI among strings counts as a string.
                 if best is .Str { t, n: m, at } && t is .Uri {
                     let all = true

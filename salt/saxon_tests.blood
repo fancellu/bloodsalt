@@ -1,0 +1,50 @@
+namespace salt
+
+// `Setup.saxon`: each thing that it changes, without it and with it. `tools/saxon.xq` and `tools/saxon.xsl` compare many more with Saxon itself.
+
+/// What an expression gives by the specification, and what it gives with Saxon.
+fn both(text: str) -> str { "${answer(text, false)} | ${answer(text, true)}" }
+
+fn answer(text: str, saxon: bool) -> str {
+    provide { Outside.Nothing } {
+        try {
+            let x = XPath.none(Setup { saxon })?
+            x.text("string-join(($text) ! string(), ' ')")?
+        } catch { e => e.code }
+    }
+}
+
+test "library: numbers as with Saxon" {
+    assert both("16777217 = xs:float(16777216), xs:float(16777216) = 16777217, 16777217.0 = xs:float(16777216)") == "true true true | false true true"
+    assert both("xs:untypedAtomic('a') = xs:double('NaN')") == "FORG0001 | false"
+    assert both("xs:untypedAtomic('a') != xs:double('NaN')") == "FORG0001 | true"
+    assert both("max(('a', xs:double('NaN')))") == "FORG0006 | NaN" && both("max((xs:float('NaN'), 'a'))") == "FORG0006 | FORG0006" && both("min((3, 2))") == "2 | 2"
+}
+
+test "library: maps as with Saxon" {
+    assert both("map:keys(map:put(map { 1: 'a', 2: 'b' }, 1e0, 'c')) ! (. instance of xs:double)") == "true false | false false"
+    assert both("map:keys(map:put(map { 1: 'a' }, 1e0, 'c')) ! (. instance of xs:double)") == "true | true"
+    assert both("map:keys(map:put(map:remove(map { 1: 1, 2: 2, 3: 3 }, 1), 1, 0))") == "2 3 1 | 1 2 3"
+    assert both("map:keys(map:merge((map { 1: 1 }, map { 1e0: 2 }))) ! (. instance of xs:double)") == "false | true"
+    // A map that was emptied is not new. Merging one that has one entry left must not take the first of its list.
+    assert both("let $$m := map:remove(map { 1: 1, 2: 2, 3: 3 }, (1, 2)) return (map:size($$m), map:keys(map:merge(($$m, map { 4: 4 }))))") == "1 3 4 | 1 3 4"
+    assert both("let $$m := map:remove((map { 1: 1, 2: 2 }), (1, 2)) return (map:size($$m), map:keys(map:put(map:put($$m, 2, 0), 1, 0)))") == "0 2 1 | 0 1 2"
+}
+
+test "library: a stylesheet that asks for Saxon" {
+    provide { Outside.Nothing } {
+        let sheet = "<xsl:stylesheet version='3.0' xmlns:xsl='http://www.w3.org/1999/XSL/Transform'><xsl:output method='text'/><xsl:template match='/'><xsl:value-of select=\"system-property('xsl:product-name'), contains(system-property('xsl:vendor'), 'Saxon')\"/>
+            <xsl:text>:</xsl:text><xsl:for-each-group select='0.1, 0.1e0, 1, 1e0' group-by='.'><xsl:value-of select='count(current-group())'/></xsl:for-each-group></xsl:template></xsl:stylesheet>"
+        assert Stylesheet.parse(sheet)?.transform_text("<a/>")? == "Bloodsalt false:22"
+        assert Stylesheet.parse(sheet, SourceUri.NONE, saxon: true)?.transform_text("<a/>")? == "SAXON true:112"
+    }
+}
+
+test "library: the short way to ask for it" {
+    provide { Outside.Nothing } {
+        // There is no such file, so this is only about what can be written.
+        assert (try Stylesheet.load(SourceUri.of("file:///a.xsl"), saxon: true)).is_err() && (try XQuery.load(SourceUri.of("file:///a.xq"), saxon: true)).is_err()
+        let x = XPath.none(saxon: true)?
+        assert x.holds("map:keys(map:put(map { 1: 1, 2: 2 }, 1e0, 0))[1] instance of xs:integer")?
+    }
+}

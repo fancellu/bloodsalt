@@ -412,6 +412,12 @@ const PROPERTIES: [(str, str); 12] = [
     ("supports-streaming", "no"), ("supports-dynamic-evaluation", "yes"), ("supports-higher-order-functions", "yes"),
 ]
 
+/// A system property, without its prefix. Stylesheets look here for Saxon before they use what they know of it.
+fn World.property(w: World, name: str, ours: str) -> str {
+    if w.saxon { for p in [("vendor", "Saxonica"), ("vendor-url", "https://www.saxonica.com/"), ("product-name", "SAXON"), ("product-version", "HE 13.1")] { if p.0 == name { return own(p.1) } } }
+    own(ours)
+}
+
 @inline(never)
 fn World.fn_xslt(mut w: World, g: Builtin, sc: u32, a: Args) needs { Outside } fails { Err } {
     match g.f {
@@ -487,7 +493,7 @@ fn World.fn_xslt(mut w: World, g: Builtin, sc: u32, a: Args) needs { Outside } f
             let q = w.eq_or_qname(s, w.scs[sc].nsm, false) catch { Err { .. } => { fail err("XTDE1390", "${show_short(s)} is not a name") } }
             let r: str = ""
             if w.uri(q) == NS_XSL {
-                for p in PROPERTIES { if p.0 == w.local(q) { r = own(p.1) } }
+                for p in PROPERTIES { if p.0 == w.local(q) { r = w.property(p.0, p.1) } }
                 if w.local(q) == "xpath-version" { r = "3.1" }
                 if w.local(q) == "xsd-version" { r = "1.1" }
             }

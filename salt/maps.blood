@@ -428,9 +428,12 @@ priv fn World.copy_few(mut w: World, m: u32, but: u32) -> u32 {
     (w.maps.len() - 1).to_u32()
 }
 
+/// Is a change to this map a change to a copy of it? With Saxon only a map of one entry is, and all others remember what was in them.
+priv fn World.is_copied(w: World, m: u32) -> bool { if w.saxon { w.maps[m].n <= 1 && w.maps[m].top == NONE } else { w.maps[m].n <= FEW } }
+
 /// `map:put`: a new map.
 fn World.map_put(mut w: World, m: u32, key: Item, val: Val) -> u32 {
-    if w.maps[m].n <= FEW {
+    if w.is_copied(m) {
         let r = w.copy_few(m, NONE)
         let old = w.map_add(r, key, val)
         if old != NONE { w.change_entry(old, key, val) }
@@ -444,12 +447,18 @@ fn World.map_put(mut w: World, m: u32, key: Item, val: Val) -> u32 {
     let there = if old == NONE { hides != NONE } else { !w.entries[old].gone }
     // What is replaced keeps its place.
     let ord = if !there { v.next } else if old == NONE { hides } else { w.entries[old].ord }
+    let mine = key
+    if w.saxon && (there || hides != NONE) {
+        // The key that was there first stays, and one that was removed comes back to its place.
+        mine = w.entries[if hides == NONE { old } else { w.listed(v, key, h) }].key
+        if hides != NONE { ord = hides }
+    }
     let e = w.entries.len().to_u32()
-    w.entries.push(Entry { key, val, hash: h, ord, hides })
+    w.entries.push(Entry { key: mine, val, hash: h, ord, hides })
     v.top = w.with_change(v.top, 0, e, old)
     if !there {
         v.n += 1
-        v.next += 1
+        if ord == v.next { v.next += 1 }
     }
     w.maps.push(v)
     (w.maps.len() - 1).to_u32()
@@ -464,7 +473,7 @@ priv fn World.hidden_by(w: World, v: MapVal, old: u32, key: Item, h: u64) -> u32
 
 /// When most of the list is gone, the map gets a new one. Otherwise going through a small map that had been big would take as long as it did then.
 priv fn World.slim(mut w: World, m: u32) {
-    if w.maps[m].listed / 4 <= w.maps[m].n { return }
+    if w.maps[m].listed / 4 <= w.maps[m].n || w.saxon && w.maps[m].listed < 1000 { return }
     let r = w.new_map()
     for i in w.map_entries(m) {
         let e = w.entries[i]
@@ -477,7 +486,7 @@ priv fn World.slim(mut w: World, m: u32) {
 fn World.map_del(mut w: World, m: u32, key: Item) -> u32 {
     let gone = w.map_find(m, key)
     if gone == NONE { return m }
-    if w.maps[m].n <= FEW {
+    if w.is_copied(m) {
         return w.copy_few(m, gone)
     }
     w.slim(m)

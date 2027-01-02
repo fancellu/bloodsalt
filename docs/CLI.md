@@ -28,6 +28,7 @@ bloodsalt -q:XQUERY [-s:SOURCE] [options] [parameters]
 | `-net:on` | read `http:` and `https:` URIs, with `curl`, and files on other computers |
 | `-xi:on` | expand `xi:include` in documents |
 | `-ea:on` | check `xsl:assert`, which is ignored otherwise, as with Saxon |
+| `-saxon` | do as Saxon does, also where the specification says something else, and say that this is Saxon: [what that changes](SAXON.md) |
 | `-t` | show how long it takes, from reading to writing, but without the start of the program |
 | `-xpath:EXPR` | no stylesheet: evaluate an expression, with the source as context |
 | `-version` | show the version |
@@ -137,7 +138,7 @@ $ curl -s https://example.com/feed.xml | build/bloodpath '//a:entry/a:title' - -
 | `-as:text` | each item on a line, as what it says. Maps and arrays say nothing, so they are shown as with `adaptive`. You get this without `-as` |
 | `-as:adaptive` | each item as what it is: nodes as XML, strings with quotes. This is how `bloodsalt -xpath:` writes |
 | `-as:json` | each item as JSON |
-| `-external`, `-net`, `-xi`, `-t`, `-version` | as [above](#options) |
+| `-external`, `-net`, `-xi`, `-saxon`, `-t`, `-version` | as [above](#options) |
 
 ### `bloodquery`: XQuery and XPath
 
@@ -167,7 +168,7 @@ $ build/bloodquery -q:examples/xqueries/invoices.xq examples/data/books.xml free
 | `-o:FILE` | where the result goes |
 | `-as:METHOD` | how it is written: `xml`, `html`, `xhtml`, `text`, `json` or `adaptive`. Without it, `declare option output:method` counts. When the XQuery does not say anything, one in a file is written as `xml`, and one that is written here as `adaptive`, which is good to look at |
 | `!name=value` | another [serialization parameter](#parameters) |
-| `-external`, `-net`, `-xi`, `-t`, `-version` | as [above](#options) |
+| `-external`, `-net`, `-xi`, `-saxon`, `-t`, `-version` | as [above](#options) |
 
 ### Texts and numbers
 
@@ -190,7 +191,7 @@ How big they are on Windows, built with the same options:
 | | Languages | Program |
 | --- | --- | --- |
 | `bloodsalt` | XSLT, XQuery, XPath | 3.41 MB |
-| `bloodquery` | XQuery, XPath | 2.62 MB |
+| `bloodquery` | XQuery, XPath | 2.63 MB |
 | `bloodpath` | XPath | 2.35 MB |
 
 What they share is the engine for expressions, reading and writing XML, HTML and JSON, regular expressions, dates and Unicode. `bloodpath` also has about 80 KB with the grammar of XQuery, which shares a parser with XPath, and

@@ -21,6 +21,9 @@ pub struct Setup {
     pub external: bool = true
     /// The implicit time zone, in minutes.
     pub tz: i16 = 0
+    /// For stylesheets and XQueries that were made for Saxon: do as Saxon-HE 13.1 does, also in the few places where the specification wants something else, and say that this is
+    /// Saxon when somebody asks. Saxon takes the time zone of the computer, so set `tz` too. `docs/SAXON.md` has the list.
+    pub saxon: bool = false
     /// What `default-language()` says.
     pub language: str = "en"
 }
@@ -46,6 +49,7 @@ fn World.with(how: Setup) -> World needs { Outside } fails { Err } {
     w.xinclude = how.xinclude
     w.external = how.external
     w.tz = how.tz
+    w.saxon = how.saxon
     w.language = how.language.clone()
     w.set_clock()
     if Outside.languages() is .All { for p in how.packages { w.add_package(p)? } }

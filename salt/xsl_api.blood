@@ -361,7 +361,7 @@ fn World.fn_transform(mut w: World, sc: u32, a: Args) needs { Outside } fails { 
             if z.key is .QName { name, .. } && w.uri(name) == NS_XSL && z.val.n == 1 {
                 let want = w.atom_str(w.val_at(z.val, 0))
                 if want == "true" { want = "yes" } else if want == "false" { want = "no" }
-                for q in PROPERTIES { if q.0 == w.local(name) && q.1 != want && !in_list(q.0, ["vendor", "vendor-url", "product-version"]) { fail err("FOXT0001", "no processor has the property ${q.0} = $want") } }
+                for q in PROPERTIES { if q.0 == w.local(name) && w.property(q.0, q.1) != want && !in_list(q.0, ["vendor", "vendor-url", "product-version"]) { fail err("FOXT0001", "no processor has the property ${q.0} = $want") } }
             }
         }
     }

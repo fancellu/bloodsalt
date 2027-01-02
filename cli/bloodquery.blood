@@ -20,6 +20,7 @@ Usage: bloodquery XQUERY [FILE] [name=value]... [options]
   -external:off     do not read external entities and DTDs of documents
   -net:on           read http: and https: URIs, with curl, and files on other computers
   -xi:on            expand xi:include in documents
+  -saxon            do as Saxon does, also where the specification says something else
   -t                show how long it takes
   -version          show the version
 """
@@ -36,6 +37,8 @@ struct Options {
     xinclude: bool = false
     net: bool = false
     timing: bool = false
+    saxon: bool = false
+    tz: i16 = 0
 }
 
 /// What an XQuery may use. `languages` is what makes the program small.
@@ -82,8 +85,9 @@ pub fn main() -> u8 needs { std.sys.Threads } {
 }
 
 /// Runs it, on a stack of `stack` bytes. The answer is the exit status.
-fn perform(o: Options, vars: Vec<str>, stack: u64) -> u8 needs { std.sys.Fs, std.sys.FsSys, std.sys.Process, std.sys.Clock, std.sys.Stdio } {
+fn perform(asked: Options, vars: Vec<str>, stack: u64) -> u8 needs { std.sys.Fs, std.sys.FsSys, std.sys.Process, std.sys.Clock, std.sys.Stdio } {
     let from = std.sys.Clock.now()
+    let o = Options { tz: if asked.saxon { bloodsalt.local_zone() } else { 0 }, ..asked.clone() }
     try {
         // Who names a file on another computer may read others there too.
         let shares = o.net || files.is_remote(bloodsalt.source("x")?)
@@ -136,6 +140,7 @@ fn read_options(args: Vec<str>) -> Options fails { salt.Err } {
                 o.output.push(("method", value))
             },
             "t" => { o.timing = true },
+            "saxon" => { o.saxon = true },
             "external" | "xi" | "net" => {
                 if value != "on" && value != "off" { fail salt.err("", "-$name is on or off") }
                 let on = value == "on"
@@ -151,11 +156,11 @@ fn read_options(args: Vec<str>) -> Options fails { salt.Err } {
 /// Before the XQuery, everything else that starts with `-` belongs to it, as in `-1`.
 fn is_option(a: str) -> bool {
     for o in ["-q:", "-o:", "-as:", "-external:", "-xi:", "-net:", "!"] { if a.starts_with(o) { return true } }
-    a == "-t"
+    a == "-t" || a == "-saxon"
 }
 
 fn run(o: Options, stack: u64) needs { salt.Outside, std.sys.FsSys, std.sys.Stdio } fails { salt.Err } {
-    let how = salt.Setup { stack, external: o.external, xinclude: o.xinclude, base: bloodsalt.source("x")?, params: [(v.0.clone(), .Text(v.1.clone())) for v in o.variables] }
+    let how = salt.Setup { stack, external: o.external, xinclude: o.xinclude, saxon: o.saxon, tz: o.tz, base: bloodsalt.source("x")?, params: [(v.0.clone(), .Text(v.1.clone())) for v in o.variables] }
     let text: Option<str> = if o.source == "-" { .Some(bloodsalt.piped()?) } else { .None }
     let at = if o.source.is_empty() || o.source == "-" { salt.SourceUri.NONE } else { bloodsalt.source(o.source)? }
     let bytes = result(o, how, at, move text) catch {

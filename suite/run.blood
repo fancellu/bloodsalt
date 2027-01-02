@@ -11,6 +11,7 @@ suite qt3|xquery|xslt [SETS] [options]    runs test sets; without SETS all of th
   --fails       show every test that fails; they are always in suite/out/*-fails.tsv
   --save        keep the results as the new floor, unless that would lower it
   --force       with --save: lower it all the same
+  --saxon       with the engine doing as Saxon does, which may lose none of them either
   --jobs N      how many sets at once; without it one for each processor
   --limit SECS  how long a test may be silent before it counts as hung: 20
 
@@ -36,6 +37,7 @@ struct Plan {
     fails: bool = false
     save: bool = false
     force: bool = false
+    saxon: bool = false
     jobs: u64 = 0
     limit: u64 = 20
 }
@@ -59,6 +61,7 @@ fn read_plan(args: Vec<str>) -> Option<Plan> {
             "--fails" => { p.fails = true },
             "--save" => { p.save = true },
             "--force" => { p.force = true },
+            "--saxon" => { p.saxon = true },
             "-t" | "--test" | "--jobs" | "--limit" => {
                 if i >= args.len() { return .None }
                 let v = args[i].clone()
@@ -92,7 +95,8 @@ fn run_suite(p: Plan) -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Clock, 
     let from = std.sys.Clock.wall().ns
     let jobs = if p.jobs > 0 { p.jobs } else { std.tasks.Tasks.width() }
     let limit = p.limit * SECOND
-    let ran: Vec<Batch> = std.tasks.for_n_bounded(order.len(), jobs) { i => run_set(kind, root, todo[order[i]], limit) }
+    let saxon = p.saxon
+    let ran: Vec<Batch> = std.tasks.for_n_bounded(order.len(), jobs) { i => run_set(kind, root, todo[order[i]], limit, saxon) }
     let seconds = (std.sys.Clock.wall().ns - from).to_f64() / 1e9
     // Back in the order of the catalog.
     let done: Vec<Batch> = todo.clone()
@@ -204,12 +208,12 @@ fn Heard.take(mut h: Heard, b: [u8]) {
 enum End { Hung, Exit(str) }
 
 /// Runs a set, starting again after each crash.
-fn run_set(kind: str, root: str, b: Batch, limit: u64) -> Batch needs { std.sys.Process } {
+fn run_set(kind: str, root: str, b: Batch, limit: u64, saxon: bool) -> Batch needs { std.sys.Process } {
     let out = Batch { name: b.name.clone() }
     let left: Vec<str> = [t.0.clone() for t in b.tests]
     while left.len() > 0 {
         let h = Heard {}
-        let end: Result<End, std.sys.IoError> = try { one_process(kind, root, b.name, left, limit, mut h)? }
+        let end: Result<End, std.sys.IoError> = try { one_process(kind, root, b.name, left, limit, saxon, mut h)? }
         for t in h.tests { out.tests.push(t.clone()) }
         for t in h.times { out.times.push(t.clone()) }
         let why: str = match end { .Ok(.Hung) => "HANG", .Ok(.Exit(s)) => s.clone(), .Err(e) => "$e" }
@@ -229,9 +233,9 @@ fn run_set(kind: str, root: str, b: Batch, limit: u64) -> Batch needs { std.sys.
     out
 }
 
-fn one_process(kind: str, root: str, set: str, tests: Vec<str>, limit: u64, mut h: Heard) -> End needs { std.sys.Process } fails { std.sys.IoError } {
+fn one_process(kind: str, root: str, set: str, tests: Vec<str>, limit: u64, saxon: bool, mut h: Heard) -> End needs { std.sys.Process } fails { std.sys.IoError } {
     let cmd = std.sys.command(if std.os.target() is .Windows { "build/suite.exe" } else { "build/suite" })
-    for a in ["set", kind.clone(), root.clone(), set.clone()] { std.sys.arg(mut cmd, a) }
+    for a in [if saxon { "set-saxon" } else { "set" }, kind.clone(), root.clone(), set.clone()] { std.sys.arg(mut cmd, a) }
     let c = std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped())?
     let r: Result<bool, std.sys.IoError> = try {
         let names: [u8] = std.text.join(tests, "\n")
@@ -299,7 +303,7 @@ test "the floor" {
 }
 
 test "the command line of the suites" {
-    assert read_plan(["qt3", "fn-*", "--limit", "5", "--save"]) is .Some(p) && p.kind == "qt3" && p.limit == 5 && p.save && p.sets == ["fn-*"]
+    assert read_plan(["qt3", "fn-*", "--limit", "5", "--save", "--saxon"]) is .Some(p) && p.kind == "qt3" && p.limit == 5 && p.save && p.saxon && p.sets == ["fn-*"]
     assert read_plan(["xslt", "--jobs"]) is .None
     assert read_plan(["xslt", "--jobs", "none"]) is .None
     assert read_plan(["xslt", "--what"]) is .None
