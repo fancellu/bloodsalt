@@ -635,9 +635,11 @@ struct Matcher {
     memo: bool = false
     base: u64 = 0
     steps: u64 = 0
+    /// How many steps a search may take that cannot remember.
+    limit: u64 = MAX_RX_STEPS
 }
 
-/// How many steps a search may take that cannot remember where it failed. Saxon has such a limit too.
+/// The limit for a search that cannot remember where it failed. Saxon has one too.
 const MAX_RX_STEPS: u64 = 100_000_000
 
 fn step_char(b: [u8], i: u64) -> (u32, u64) {
@@ -662,7 +664,7 @@ fn Regex.run(r: Regex, mut m: Matcher, s: str, at: u64, whole: bool) -> bool fai
     let bits = size * (b.len() - m.base + 1)
     let can_memo = !r.backs && bits < 1_000_000_000
     // Remembering costs time to set up, so only when there is that much to do.
-    let turn = if can_memo { std.num.max(20_000, bits / 64) } else { MAX_RX_STEPS + 100 * b.len() }
+    let turn = if can_memo { std.num.max(20_000, bits / 64) } else { m.limit + 100 * b.len() }
     while (try m.todo.pop()).ok() is .Some(u) {
         let pc: u32 = 0
         let i: u64 = 0

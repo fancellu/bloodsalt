@@ -61,13 +61,13 @@ namespace declarations. Where both fail, 14 of 155 errors have another code.
 
 ### Java against Blood
 
-<img src="docs/suites.png" width="100%" alt="Times for Bloodsalt, for Saxon-HE in a JVM that has just started, and for Saxon-HE in a warm JVM. XPath 3.1, 21,975 tests: everything 1.07 s, 3.33 s, 1.37 s. Without the 13 slowest 0.18 s, 2.34 s, 0.67 s. The test in the middle 2.8 µs, 32 µs, 14 µs. XQuery 3.1, 30,087 tests: everything 5.43 s, 7.76 s, 4.09 s. Without the 14 slowest 1.31 s, 5.02 s, 1.92 s. The test in the middle 5.4 µs, 52 µs, 21 µs. XSLT 3.0, 8,220 tests: everything 8.03 s, 28.8 s, 23.8 s. Without the 13 slowest 1.56 s, 7.47 s, 3.65 s. The test in the middle 138 µs, 566 µs, 330 µs.">
+<img src="docs/suites.png" width="100%" alt="Times for Bloodsalt, for Saxon-HE in a JVM that has just started, and for Saxon-HE in a warm JVM. XPath 3.1, 21,975 tests: everything 0.96 s, 3.31 s, 1.22 s. Without the 13 slowest 0.17 s, 2.21 s, 0.61 s. The test in the middle 2.8 µs, 31 µs, 12 µs. XQuery 3.1, 30,087 tests: everything 4.19 s, 7.81 s, 3.79 s. Without the 14 slowest 1.28 s, 5.09 s, 1.80 s. The test in the middle 5.4 µs, 51 µs, 20 µs. XSLT 3.0, 8,220 tests: everything 7.86 s, 27.6 s, 22.7 s. Without the 13 slowest 1.54 s, 7.34 s, 3.53 s. The test in the middle 137 µs, 556 µs, 321 µs.">
 
 This is work that others thought of, and both programs pass all of it. A time is for compiling and running each test on one processor, without reading the catalog and checking the results.
 A warm JVM is one that runs the whole suite for the fourth time.
 
 * **Most tests are faster here**, also when Saxon is warm: 97% of those for XPath and XQuery, and 83% of those for XSLT.
-* **A few big ones decide the sums.** In XQuery one test changes a map with 420,000 entries 840,000 times, which takes 1.7 s here and 0.5 s with Saxon. Without it, the two are even.
+* **A few big ones decide the sums.** In XQuery all 30,087 take a warm Saxon 3.8 s and Bloodsalt 4.2 s. Without the 14 slowest it is 1.8 s against 1.3 s.
   In XSLT the slowest ones read hundreds of files, and there it is the other way round.
 * **As a command**, Bloodsalt is 2 to 15 times as fast on whole jobs with 8 MB of data. Most of that is the start of the JVM: with next to nothing to do, Saxon takes half a second and Bloodsalt a
   hundredth. In a JVM that keeps running, Saxon is about even there. [These 14 jobs](docs/TOOLS.md#speed-benchmarkpy) have a picture too.

@@ -60,45 +60,59 @@ fn World.load(mut w: World, v: Val) {
 
 // ---- Maps -----------------------------------------------------------------------------------------------------------
 
-// A map is made in one go and then only read, or it is changed a little again and again. So there are two kinds.
+// A map is made in one go and then only read, or it is changed a little again and again. So a map has two parts.
 //
-// *New* ones are a list of entries in the order they were added, each with the number of the next. A few are looked through, and for more there is a hash
-// table in `slots`. This is what constructors, `map:merge` and `parse-json` make.
+// The *list* has the entries in the order they were added, each with the number of the next. A few are looked through, and for more there is a hash
+// table in `slots`. This is all there is after constructors, `map:merge` and `parse-json`.
 //
-// *Changed* ones are a treap by the hash of the key: a tree where `map:put` and `map:remove` copy one path, and share the rest. The first change to a big map
-// makes the tree out of its own entries. That leaves the list as it is, so the map itself goes on as before.
+// The *changes* are what `map:put` and `map:remove` did to a big map since then. They are notes on top of the list, which many maps can share, and say what is new, what
+// is different and what is gone. They are a tree by the hash of the key, 16 ways at each fork, so a change copies about one fork for each factor of 16 in
+// their number, and shares the rest. A single change needs no fork at all.
 
-/// So many entries are looked through one by one, and copied when one of them changes.
+/// So many entries are looked through one by one, and copied when one of them changes. A map with changes is never smaller.
 const FEW: u32 = 8
 
+@derive(Copy)
 struct Entry {
     key: Item
     val: Val
     hash: u64
-    /// When it was added. In a tree, this is all that is left of the order.
-    ord: u64
-    /// The one that was added after it, in the list.
+    /// When it was added. In the list that is its place, from 0.
+    ord: u32
+    /// The one that was added after it in the list, or another with the same hash in the changes.
     next: u32 = NONE
-    l: u32 = NONE
-    r: u32 = NONE
-    /// Another key with the same hash, in the tree.
-    chain: u32 = NONE
+    /// In the changes: the place in the list of the entry that this one is there for.
+    hides: u32 = NONE
+    /// In the changes: that one has been removed.
+    gone: bool = false
 }
 
 @derive(Copy)
 struct MapVal {
     n: u32 = 0
-    /// The list. A map without one is a tree, or empty.
+    /// The list, and how many it has.
     first: u32 = NONE
     last: u32 = NONE
-    /// The hash table: where it starts in `slots`, and its size, which is a power of 2, or 0 when there is none.
+    listed: u32 = 0
+    /// Its hash table: where it starts in `slots`, and its size, which is a power of 2, or 0 when there is none.
     table: u32 = 0
     size: u32 = 0
-    /// The tree, when it is needed.
-    root: u32 = NONE
+    /// The changes: what a [[Fork]] has in each of its places.
+    top: u32 = NONE
     /// The next `ord`.
-    next: u64 = 0
+    next: u32 = 0
 }
+
+/// For each of 16 values of four bits of the hash: nothing ([[NONE]]), an entry ([[leaf]]), or the number of the next fork.
+@derive(Copy)
+struct Fork { to: [u32; 16] }
+
+const LEAF: u32 = 0x8000_0000
+
+priv fn leaf(e: u32) -> u32 { e | LEAF }
+
+/// The entry, or [[NONE]] when this is a fork or nothing.
+priv fn leaf_entry(x: u32) -> u32 { if x == NONE || x & LEAF == 0 { NONE } else { x ^ LEAF } }
 
 @overflow(wrap)
 priv fn mix(seed: u64) -> u64 {
@@ -177,6 +191,15 @@ fn World.map_find(w: World, m: u32, key: Item) -> u32 {
 }
 
 priv fn World.entry_of(w: World, v: MapVal, key: Item, h: u64) -> u32 {
+    if v.top != NONE {
+        let i = w.changed(v.top, key, h)
+        if i != NONE { return if w.entries[i].gone { NONE } else { i } }
+    }
+    w.listed(v, key, h)
+}
+
+/// The entry in the list, also when a change hides it.
+priv fn World.listed(w: World, v: MapVal, key: Item, h: u64) -> u32 {
     if v.size > 0 {
         let k = (h & (v.size - 1).to_u64()).to_u32()
         while true {
@@ -186,19 +209,28 @@ priv fn World.entry_of(w: World, v: MapVal, key: Item, h: u64) -> u32 {
             k = k + 1 & v.size - 1
         }
     }
-    let i = v.first
+    w.in_chain(v.first, key, h)
+}
+
+priv fn World.in_chain(w: World, from: u32, key: Item, h: u64) -> u32 {
+    let i = from
     while i != NONE {
         if w.entries[i].hash == h && w.same_key(w.entries[i].key, key) { return i }
         i = w.entries[i].next
     }
-    if v.first != NONE { return NONE }
-    i = v.root
-    while i != NONE && w.entries[i].hash != h { i = if h < w.entries[i].hash { w.entries[i].l } else { w.entries[i].r } }
-    while i != NONE {
-        if w.same_key(w.entries[i].key, key) { return i }
-        i = w.entries[i].chain
-    }
     NONE
+}
+
+/// The entry in the changes, which may say that it is gone.
+priv fn World.changed(w: World, top: u32, key: Item, h: u64) -> u32 {
+    let x = top
+    let bits = h
+    while x != NONE && x & LEAF == 0 {
+        x = w.forks[x].to[bits & 15]
+        bits = bits >> 4
+    }
+    let e = leaf_entry(x)
+    if e == NONE || w.entries[e].hash != h { NONE } else { w.in_chain(e, key, h) }
 }
 
 /// What is in a slot: the upper half of a hash, to pass over most others without looking at them, and the number of the entry, plus 1.
@@ -230,6 +262,7 @@ fn World.map_add(mut w: World, m: u32, key: Item, val: Val) -> u32 {
     if v.last == NONE { v.first = e } else { w.entries[v.last].next = e }
     v.last = e
     v.n += 1
+    v.listed += 1
     v.next += 1
     if v.n > FEW {
         if v.n > v.size / 2 { w.bigger_table(mut v) } else { w.put_slot(v, h, e) }
@@ -264,101 +297,83 @@ fn World.change_entry(mut w: World, e: u32, key: Item, val: Val) {
     w.entries[e].val = val
 }
 
-/// The root of the tree of a map that has been a list until now.
-priv fn World.tree_of(mut w: World, m: u32) -> u32 {
-    let v = w.maps[m]
-    if v.root != NONE || v.n == 0 { return v.root }
-    // The hashes are in the list themselves: looking them up for each comparison took most of the time.
-    let list: Vec<(u64, u32)> = [(w.entries[i].hash, i) for i in w.map_entries(m)]
-    list.sort_by { a, b => a.0.cmp(b.0) }
-    // From left to right. The open ones are the right edge of the tree so far, each with its `mix`, and the highest goes to the top.
-    let open: Vec<(u64, u32)> = []
-    let before: (u64, u32) = (0, NONE)
-    for e in list {
-        let (h, i) = e
-        if before.1 != NONE && before.0 == h {
-            w.entries[before.1].chain = i
-            before = e
-            continue
-        }
-        before = e
-        let p = mix(h)
-        let under = NONE
-        while open.len() > 0 && open[open.len() - 1].0 < p {
-            under = open[open.len() - 1].1
-            open.truncate(open.len() - 1)
-        }
-        w.entries[i].l = under
-        if open.len() > 0 { w.entries[open[open.len() - 1].1].r = i }
-        open.push((p, i))
+/// The changes `x` with the new entry `e` among them, in place of `old`, which has the same key, or is [[NONE]]. So many bits of the hash have led here.
+priv fn World.with_change(mut w: World, x: u32, used: u64, e: u32, old: u32) -> u32 {
+    if x == NONE { return leaf(e) }
+    let h = w.entries[e].hash
+    let other = leaf_entry(x)
+    if other == NONE {
+        let f = w.forks[x]
+        let at = h >> used & 15
+        f.to[at] = w.with_change(f.to[at], used + 4, e, old)
+        return w.add_fork(f)
     }
-    w.maps[m].root = open[0].1
-    open[0].1
+    if w.entries[other].hash != h { return w.part(other, e, used) }
+    // The same key, or one of the few that have the same hash.
+    let rest = w.chain_without(other, old)
+    w.entries[e].next = rest
+    leaf(e)
 }
 
-/// Entries from `fresh` on belong to a map in the making, and may be changed in place.
-priv fn own_entry(mut w: World, i: u32, fresh: u32) -> u32 {
-    if i >= fresh { return i }
-    let e = w.entries[i]
-    w.entries.push(e)
-    (w.entries.len() - 1).to_u32()
+/// Two entries with different hashes: a fork for each four bits that they share, and one where they part.
+priv fn World.part(mut w: World, a: u32, b: u32, used: u64) -> u32 {
+    let f = Fork { to: [NONE; 16] }
+    let to_a = w.entries[a].hash >> used & 15
+    let to_b = w.entries[b].hash >> used & 15
+    if to_a == to_b { f.to[to_a] = w.part(a, b, used + 4) } else {
+        f.to[to_a] = leaf(a)
+        f.to[to_b] = leaf(b)
+    }
+    w.add_fork(f)
 }
 
-priv fn treap_put(mut w: World, top: u32, e: Entry, fresh: u32, mut old: bool) -> u32 {
-    if top == NONE {
-        w.entries.push(e.clone())
-        return (w.entries.len() - 1).to_u32()
+/// The changes without the entry `old`.
+priv fn World.without_change(mut w: World, x: u32, used: u64, old: u32) -> u32 {
+    let e = leaf_entry(x)
+    if e != NONE {
+        let rest = w.chain_without(e, old)
+        return if rest == NONE { NONE } else { leaf(rest) }
     }
-    let t = own_entry(mut w, top, fresh)
-    let x = w.entries[t]
-    if x.hash == e.hash {
-        // The same key, or one that collides: replace it in the chain, or put it at the end.
-        let i = t
-        while true {
-            let y = w.entries[i]
-            if w.same_key(y.key, e.key) {
-                old = true
-                w.entries[i].val = e.val
-                w.entries[i].key = e.key
-                return t
-            }
-            if y.chain == NONE { break }
-            let c = own_entry(mut w, y.chain, fresh)
-            w.entries[i].chain = c
-            i = c
-        }
-        let k = e
-        k.l = NONE
-        k.r = NONE
-        w.entries.push(k)
-        w.entries[i].chain = (w.entries.len() - 1).to_u32()
-        return t
-    }
-    if e.hash < x.hash {
-        let l = treap_put(mut w, x.l, e, fresh, mut old)
-        w.entries[t].l = l
-        if mix(w.entries[l].hash) > mix(x.hash) {
-            w.entries[t].l = w.entries[l].r
-            w.entries[l].r = t
-            return l
-        }
-    } else {
-        let r = treap_put(mut w, x.r, e, fresh, mut old)
-        w.entries[t].r = r
-        if mix(w.entries[r].hash) > mix(x.hash) {
-            w.entries[t].r = w.entries[r].l
-            w.entries[r].l = t
-            return r
+    let f = w.forks[x]
+    let at = w.entries[old].hash >> used & 15
+    f.to[at] = w.without_change(f.to[at], used + 4, old)
+    // A fork with only one entry left is that entry. Otherwise a map that had been big once would have to look through empty forks.
+    let only = NONE
+    let many: u32 = 0
+    for y in f.to {
+        if y != NONE {
+            only = y
+            many += 1
         }
     }
-    t
+    if many == 0 || many == 1 && leaf_entry(only) != NONE { only } else { w.add_fork(f) }
+}
+
+priv fn World.add_fork(mut w: World, f: Fork) -> u32 {
+    w.forks.push(f)
+    (w.forks.len() - 1).to_u32()
+}
+
+/// Entries with the same hash, without `old`. The ones before it are copied, as they lead to others now.
+priv fn World.chain_without(mut w: World, from: u32, old: u32) -> u32 {
+    if old == NONE { return from }
+    let rest = w.entries[old].next
+    let i = from
+    while i != old {
+        let e = w.entries[i]
+        i = e.next
+        e.next = rest
+        rest = w.entries.len().to_u32()
+        w.entries.push(e)
+    }
+    rest
 }
 
 /// A copy of a small map, without the entry `but`.
 priv fn World.copy_few(mut w: World, m: u32, but: u32) -> u32 {
     let v = w.maps[m]
-    if v.first == NONE && v.n > 0 {
-        // A tree that has become small.
+    if v.top != NONE {
+        // A big one that has become small.
         let r = w.new_map()
         for i in w.map_entries(m) {
             let e = w.entries[i]
@@ -372,14 +387,15 @@ priv fn World.copy_few(mut w: World, m: u32, but: u32) -> u32 {
         let e = w.entries[i]
         if i != but {
             let c = w.entries.len().to_u32()
-            w.entries.push(Entry { key: e.key, val: e.val, hash: e.hash, ord: r.next })
+            w.entries.push(Entry { key: e.key, val: e.val, hash: e.hash, ord: r.listed })
             if r.last == NONE { r.first = c } else { w.entries[r.last].next = c }
             r.last = c
-            r.n += 1
-            r.next += 1
+            r.listed += 1
         }
         i = e.next
     }
+    r.n = r.listed
+    r.next = r.listed
     w.maps.push(r)
     (w.maps.len() - 1).to_u32()
 }
@@ -392,63 +408,41 @@ fn World.map_put(mut w: World, m: u32, key: Item, val: Val) -> u32 {
         if old != NONE { w.change_entry(old, key, val) }
         return r
     }
-    let root = w.tree_of(m)
+    w.slim(m)
     let v = w.maps[m]
-    let old = false
     let h = w.key_hash(key)
-    let fresh = w.entries.len().to_u32()
-    let top = treap_put(mut w, root, Entry { key, val, hash: h, ord: v.next }, fresh, mut old)
-    w.maps.push(MapVal { root: top, n: if old { v.n } else { v.n + 1 }, next: v.next + 1 })
+    let old = if v.top == NONE { NONE } else { w.changed(v.top, key, h) }
+    let hides = w.hidden_by(v, old, key, h)
+    let there = if old == NONE { hides != NONE } else { !w.entries[old].gone }
+    // What is replaced keeps its place.
+    let ord = if !there { v.next } else if old == NONE { hides } else { w.entries[old].ord }
+    let e = w.entries.len().to_u32()
+    w.entries.push(Entry { key, val, hash: h, ord, hides })
+    v.top = w.with_change(v.top, 0, e, old)
+    if !there {
+        v.n += 1
+        v.next += 1
+    }
+    w.maps.push(v)
     (w.maps.len() - 1).to_u32()
 }
 
-priv fn treap_join(mut w: World, a: u32, b: u32) -> u32 {
-    if a == NONE { return b }
-    if b == NONE { return a }
-    if mix(w.entries[a].hash) > mix(w.entries[b].hash) {
-        let c = own_entry(mut w, a, NONE)
-        let r = treap_join(mut w, w.entries[c].r, b)
-        w.entries[c].r = r
-        return c
-    }
-    let c = own_entry(mut w, b, NONE)
-    let l = treap_join(mut w, a, w.entries[c].l)
-    w.entries[c].l = l
-    c
+/// The place in the list that a change for this key hides, when `old` is the change that there is already.
+priv fn World.hidden_by(w: World, v: MapVal, old: u32, key: Item, h: u64) -> u32 {
+    if old != NONE { return w.entries[old].hides }
+    let e = w.listed(v, key, h)
+    if e == NONE { NONE } else { w.entries[e].ord }
 }
 
-priv fn treap_del(mut w: World, t: u32, h: u64, key: Item) -> u32 {
-    let x = w.entries[t]
-    if x.hash == h {
-        if x.chain == NONE { return treap_join(mut w, x.l, x.r) }
-        // Copy the chain without the key.
-        let keep: Vec<u32> = []
-        let i = t
-        while i != NONE {
-            if !w.same_key(w.entries[i].key, key) { keep.push(i) }
-            i = w.entries[i].chain
-        }
-        let next = NONE
-        for k in 0..keep.len() {
-            let c = own_entry(mut w, keep[keep.len() - 1 - k], NONE)
-            w.entries[c].chain = next
-            w.entries[c].l = NONE
-            w.entries[c].r = NONE
-            next = c
-        }
-        w.entries[next].l = x.l
-        w.entries[next].r = x.r
-        return next
+/// When most of the list is gone, the map gets a new one. Otherwise going through a small map that had been big would take as long as it did then.
+priv fn World.slim(mut w: World, m: u32) {
+    if w.maps[m].listed / 4 <= w.maps[m].n { return }
+    let r = w.new_map()
+    for i in w.map_entries(m) {
+        let e = w.entries[i]
+        let _ = w.map_add(r, e.key, e.val)
     }
-    let c = own_entry(mut w, t, NONE)
-    if h < x.hash {
-        let l = treap_del(mut w, x.l, h, key)
-        w.entries[c].l = l
-    } else {
-        let r = treap_del(mut w, x.r, h, key)
-        w.entries[c].r = r
-    }
-    c
+    w.maps[m] = w.maps[r]
 }
 
 /// `map:remove` for one key.
@@ -458,45 +452,54 @@ fn World.map_del(mut w: World, m: u32, key: Item) -> u32 {
     if w.maps[m].n <= FEW {
         return w.copy_few(m, gone)
     }
-    let root = w.tree_of(m)
+    w.slim(m)
     let v = w.maps[m]
     let h = w.key_hash(key)
-    let top = treap_del(mut w, root, h, key)
-    w.maps.push(MapVal { root: top, n: v.n - 1, next: v.next })
+    let old = if v.top == NONE { NONE } else { w.changed(v.top, key, h) }
+    let hides = w.hidden_by(v, old, key, h)
+    if hides == NONE { v.top = w.without_change(v.top, 0, old) } else {
+        let e = w.entries.len().to_u32()
+        w.entries.push(Entry { key, val: Val { at: HEAP, n: 0 }, hash: h, ord: hides, hides, gone: true })
+        v.top = w.with_change(v.top, 0, e, old)
+    }
+    v.n -= 1
+    w.maps.push(v)
     (w.maps.len() - 1).to_u32()
 }
 
 /// The entries of a map in the order they were added.
 fn World.map_entries(w: World, m: u32) -> Vec<u32> {
     let v = w.maps[m]
-    let out: Vec<u32> = Vec.with_capacity(v.n.to_u64())
-    if v.first != NONE || v.n == 0 {
-        let i = v.first
-        while i != NONE {
-            out.push(i)
-            i = w.entries[i].next
-        }
-        return out
+    let out: Vec<u32> = Vec.with_capacity(v.listed.to_u64())
+    let i = v.first
+    while i != NONE {
+        out.push(i)
+        i = w.entries[i].next
     }
-    let todo: Vec<u32> = [v.root]
-    while (try todo.pop()).ok() is .Some(i) {
-        if i == NONE { continue }
-        todo.push(w.entries[i].l)
-        todo.push(w.entries[i].r)
-        let c = i
+    if v.top == NONE { return out }
+    // Changes go to the place of what they replace, and new entries to the end.
+    let added: Vec<u32> = []
+    let todo: Vec<u32> = [v.top]
+    while (try todo.pop()).ok() is .Some(x) {
+        if x == NONE { continue }
+        let c = leaf_entry(x)
+        if c == NONE { for y in w.forks[x].to { todo.push(y) } }
         while c != NONE {
-            out.push(c)
-            c = w.entries[c].chain
+            let (ord, hides, gone) = (w.entries[c].ord, w.entries[c].hides, w.entries[c].gone)
+            if hides != NONE { out[hides] = if ord == hides && !gone { c } else { NONE } }
+            if ord >= v.listed { added.push(c) }
+            c = w.entries[c].next
         }
     }
-    if v.next > v.n.to_u64() * 4 {
-        out.sort_by { a, b => w.entries[a].ord.cmp(w.entries[b].ord) }
-        return out
+    let span = (v.next - v.listed).to_u64()
+    if span > added.len() * 4 { added.sort_by { a, b => w.entries[a].ord.cmp(w.entries[b].ord) } } else {
+        // Most places are taken, so each goes to its own.
+        let places: Vec<u32> = Vec.filled(span, NONE)
+        for c in added { places[w.entries[c].ord - v.listed] = c }
+        added = places
     }
-    // Most places are taken, so each goes to its own.
-    let places: Vec<u32> = Vec.filled(v.next, NONE)
-    for i in out { places[w.entries[i].ord] = i }
-    [i for i in places if i != NONE]
+    for c in added { out.push(c) }
+    [i for i in out if i != NONE]
 }
 
 // ---- Arrays ---------------------------------------------------------------------------------------------------------

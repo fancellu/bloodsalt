@@ -59,7 +59,8 @@ test "regex: a loop that counts turns that take nothing" {
 test "regex: a search that cannot remember gives up" {
     for p in ["(a+)+b|x{1001}", "(a+)+b|(x)\\1"] {
         let r = compile_regex(p, "", false)?
-        let m = Matcher {}
+        // The real limit takes seconds on a slow machine. The torture test has that.
+        let m = Matcher { limit: 1_000_000 }
         assert (try r.find(mut m, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa!", 0)) is .Err(e) && e.code == "XPDY0130"
     }
 }

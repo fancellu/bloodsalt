@@ -28,7 +28,7 @@ fn compare(w: World, t: Twin, keys: i64) -> str {
 }
 
 test "xpath: maps do what a plain list does, and old ones stay as they were" {
-    // With few keys there are many replacements and small maps. With many keys they get a hash table, and then a tree.
+    // With few keys there are many replacements and small maps. With many keys they get a hash table, and then changes on top.
     for keys in [6i64, 20, 300] {
         let w = World.new()
         let r = mix(keys.to_u64())
@@ -40,7 +40,7 @@ test "xpath: maps do what a plain list does, and old ones stay as they were" {
             let at = place(t.list, key)
             let v = w.keep_one(int(step))
             // Now and then a new one is made in one go, out of what is there.
-            if step % 97 == 0 {
+            if step % 397 == 0 {
                 let m = w.new_map()
                 for p in t.list {
                     let x = w.keep_one(int(p.1))
@@ -48,7 +48,9 @@ test "xpath: maps do what a plain list does, and old ones stay as they were" {
                 }
                 t.m = m
             }
-            if r >> 40 & 3 == 0 {
+            // For a while most steps remove something, so that a big map gets small.
+            let few = if step / 300 % 2 == 0 { 2u64 } else { 7 }
+            if (r >> 40) % 8 < few {
                 t.m = w.map_del(t.m, int(key))
                 if at is .Some(i) { let _ = t.list.remove(i)? }
             } else {
@@ -76,6 +78,18 @@ test "xpath: merging maps" {
     assert in_a_row("map:merge($many, map { 'duplicates': 'reject' })").contains("FOJS0003")
     // Joining them one by one would copy the first ones 50,000 times, which took 40 GB.
     assert in_a_row("count(map:merge((1 to 100000) ! map { . mod 2: . }, map { 'duplicates': 'combine' })(1))") == "50000"
+}
+
+test "xpath: keys with the same hash in a map that changes" {
+    // The same moment with and without a timezone, and as a date: three keys, and one hash.
+    let setup = "let $$d := xs:dateTime('2020-01-01T00:00:00'), $$k := ($$d, adjust-dateTime-to-timezone($$d), xs:date('2020-01-01')), $$m := map:merge((1 to 20) ! map { .: . }),
+        $$all := fold-left(1 to 3, $$m, function($$x, $$i) { map:put($$x, $$k[$$i], $$i) }), $$show := function($$x) { string-join(for $$q in $$k return ($$x($$q), '-')[1]) || ' ' || map:size($$x) }"
+    assert in_a_row("$setup return $$show($$all)") == "123 23"
+    assert in_a_row("$setup return (for $$i in 1 to 3 return $$show(map:remove($$all, $$k[$$i])))") == "-23 22 1-3 22 12- 22"
+    assert in_a_row("$setup return (for $$i in 1 to 3 return $$show(map:put($$all, $$k[$$i], 'x')))") == "x23 23 1x3 23 12x 23"
+    assert in_a_row("$setup return ($$show(map:remove($$all, $$k)), deep-equal(map:remove($$all, $$k), $$m), $$show($$all))") == "--- 20 true 123 23"
+    // And when they are in the map itself.
+    assert in_a_row("$setup return let $$n := map:merge(($$all, map { 0: 0 })) return ($$show(map:remove($$n, $$k[2])), $$show(map:put($$n, $$k[3], 'x')), $$show($$n))") == "1-3 23 12x 24 123 24"
 }
 
 test "xpath: a big map that changes" {

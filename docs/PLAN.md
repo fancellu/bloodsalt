@@ -63,7 +63,7 @@ bytes -> XML parser -> nodes -+
 * **Closures** copy what they capture into the heap. References to functions that depend on the context (`position#0`,
   `current-group#0`) capture that context too.
 * **Instructions** write to the current output: a sequence (the operand stack) or a tree builder.
-* **Maps** that are made in one go are lists in an arena with a hash table. The first `map:put` on a big one makes a persistent treap of its entries, so each change is O(log n). Both keep the order of insertion. **Arrays** are
+* **Maps** that are made in one go are lists in an arena with a hash table. `map:put` and `map:remove` leave a big one as it is and put a note on top, as Saxon does. The notes are a persistent tree with 16 ways at each fork, by the hash of the key. So one change to a map of a million entries takes one entry, and a map that grows one by one copies four or five small forks each time. Both keep the order of insertion. **Arrays** are
   flat ranges.
 * **Outside world**: a service, `salt.Outside`, with `fetch(uri)`, `message(text)`, `env(name)` and so on. The library has
   `caps: []`. It also has `store(uri, bytes)` for results, and `now()`, which is asked once for each run.
