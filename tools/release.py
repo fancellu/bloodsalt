@@ -52,6 +52,8 @@ def ready(version):
     run("git", "fetch", "-q", "--tags")
     if run("git", "rev-parse", "HEAD") != run("git", "rev-parse", "origin/main"):
         sys.exit("this is not what is on GitHub: push first")
+    if f"/v{version}/bloodsalt_{version}_amd64.deb" not in (HERE / "README.md").read_text(encoding="utf-8"):
+        sys.exit(f"the README still tells people to download another version than {version}")
     if run("git", "tag", "-l", f"v{version}").strip():
         sys.exit(f"there is a v{version} already: raise the version")
 
@@ -267,7 +269,15 @@ def notes(version):
 | **Windows** 10 and 11 | `bloodsalt-{version}-windows-x64.zip` | `bloodsalt-{version}-windows-x64-no-avx2.zip` |
 | **Linux**, any x86-64 one | `bloodsalt-{version}-linux-x64.tar.gz` | `bloodsalt-{version}-linux-x64-no-avx2.tar.gz` |
 
-**Debian and Ubuntu:** download `bloodsalt_{version}_amd64.deb`, then `sudo apt install ./bloodsalt_{version}_amd64.deb`. It runs on every x86-64 processor, and `sudo apt remove bloodsalt` takes it off again. It does not update itself.
+**Debian and Ubuntu:**
+
+```sh
+cd /tmp
+curl -LO https://github.com/fancellu/bloodsalt/releases/download/v{version}/bloodsalt_{version}_amd64.deb
+sudo apt install ./bloodsalt_{version}_amd64.deb
+```
+
+It runs on every x86-64 processor, and `sudo apt remove bloodsalt` takes it off again. It does not update itself.
 
 Not sure? Those with `no-avx2` run everywhere, and are hardly slower. Each archive has three programs: `bloodsalt` for all three languages, `bloodquery` without XSLT, and `bloodpath` for XPath alone. They are single files, so there is nothing to install. To try one, go to where you have unpacked it:
 

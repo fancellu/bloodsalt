@@ -45,6 +45,13 @@ They are in [`cli/aliases.blood`](../cli/aliases.blood). To have one of your own
 
 Files can be paths or URIs. A path is relative to the working directory. The examples on this page are for the top folder of the repository. They work with a [release](../README.md#getting-it) too, which has the folder `examples`: go to where you have unpacked it, and write `./` instead of `build/`, or `.\` in `cmd.exe`, which also wants [other quotes](#quotes).
 
+With the package for Debian and Ubuntu the programs are on the path, so leave `build/` out, and the examples are in `/usr/share/bloodsalt`. Only root can write there. To try what writes a file, take a copy:
+
+```sh
+mkdir -p ~/bloodsalt && cp -r /usr/share/bloodsalt/examples ~/bloodsalt && cd ~/bloodsalt
+bloodsalt -xsl:examples/sheets/books.xsl -s:examples/data/books.xml -o:build/books.html
+```
+
 ## Parameters
 
 | Parameter | Meaning |
