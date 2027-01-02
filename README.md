@@ -148,7 +148,7 @@ Two smaller programs have no XSLT inside. `sh tools/build.sh bloodquery` and `sh
 
 ```sh
 build/bloodquery 'for $b in //book order by $b/year return $b/title' examples/data/books.xml   # XQuery and XPath: 2.6 MB instead of 3.4
-build/bloodpath '//book[year > $after]/title' examples/data/books.xml after=1950               # XPath alone: 2.3 MB
+build/bloodpath '//book[year > number($after)]/title' examples/data/books.xml after=1950               # XPath alone: 2.3 MB
 ```
 
 [More about them](docs/CLI.md#smaller-programs-bloodquery-and-bloodpath).

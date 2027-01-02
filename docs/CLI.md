@@ -28,7 +28,7 @@ bloodsalt -q:XQUERY [-s:SOURCE] [options] [parameters]
 | `-net:on` | read `http:` and `https:` URIs, with `curl`, and files on other computers |
 | `-xi:on` | expand `xi:include` in documents |
 | `-ea:on` | check `xsl:assert`, which is ignored otherwise, as with Saxon |
-| `-t` | show how long it takes |
+| `-t` | show how long it takes, from reading to writing, but without the start of the program |
 | `-xpath:EXPR` | no stylesheet: evaluate an expression, with the source as context |
 | `-version` | show the version |
 
@@ -120,7 +120,7 @@ bloodpath EXPR [FILE] [name=value]... [options]
 ```
 $ build/bloodpath 'count(//book)' examples/data/books.xml
 5
-$ build/bloodpath '//book[year > $after]/title' examples/data/books.xml after=1950
+$ build/bloodpath '//book[year > number($after)]/title' examples/data/books.xml after=1950
 Salt & Smoke
 $ build/bloodpath '//book[year < 1880] ! map { "title": string(title), "year": number(year) }' examples/data/books.xml -as:json
 {"title":"Carmilla","year":1872}
@@ -132,7 +132,7 @@ $ curl -s https://example.com/feed.xml | build/bloodpath '//a:entry/a:title' - -
 | --- | --- |
 | `EXPR` | the question. It comes first, and may begin with `-`, as in `-(2 + 3)` |
 | `FILE` | the XML document that it is about, `-` for standard input. JSON is read by a function: `json-doc("examples/data/orders.json")?*` |
-| `name=value` | a variable, which is that text: `number($max)` makes a number of it. A file with `=` in its name is `./a=b.xml` |
+| `name=value` | a variable, which is that text: `number($max)` makes a number of it. [Without that](#texts-and-numbers), texts are compared. A file with `=` in its name is `./a=b.xml` |
 | `-ns:PREFIX=URI` | a prefix. `-ns:=URI` is for elements without one |
 | `-as:text` | each item on a line, as what it says. Maps and arrays say nothing, so they are shown as with `adaptive`. You get this without `-as` |
 | `-as:adaptive` | each item as what it is: nodes as XML, strings with quotes. This is how `bloodsalt -xpath:` writes |
@@ -153,7 +153,7 @@ $ build/bloodquery 'for $b in //book order by $b/year return $b/title' examples/
 <title>Dracula</title>
 <title>The Jewel of Seven Stars</title>
 <title>Salt &amp; Smoke</title>
-$ build/bloodquery '//book[year > $after]/title' examples/data/books.xml after=1950
+$ build/bloodquery '//book[year > number($after)]/title' examples/data/books.xml after=1950
 <title>Salt &amp; Smoke</title>
 $ build/bloodquery -q:examples/xqueries/invoices.xq examples/data/books.xml free-from=20 -o:build/invoices.html
 ```
@@ -163,11 +163,24 @@ $ build/bloodquery -q:examples/xqueries/invoices.xq examples/data/books.xml free
 | `XQUERY` | an XQuery, written here. It comes first |
 | `-q:FILE` | or one in a file |
 | `FILE` | the XML document that it is about, `-` for standard input |
-| `name=value` | an external variable. One that is written here and has no prolog need not declare it. A prolog has to, as in `declare variable $after external;` |
+| `name=value` | an external variable. One that is written here and has no prolog need not declare it. A prolog has to, as in `declare variable $after as xs:integer external;`, which also makes a number of it. Otherwise it is a [text](#texts-and-numbers) |
 | `-o:FILE` | where the result goes |
 | `-as:METHOD` | how it is written: `xml`, `html`, `xhtml`, `text`, `json` or `adaptive`. Without it, an XQuery in a file is written as it says itself, and one that is written here as `adaptive`, which is good to look at |
 | `!name=value` | another [serialization parameter](#parameters) |
 | `-external`, `-net`, `-xi`, `-t`, `-version` | as [above](#options) |
+
+### Texts and numbers
+
+What comes from the command line is text, and so is what is in a document without a schema. Two texts are compared letter by letter, as XPath wants it, and Saxon does the same:
+
+```
+$ build/bloodpath 'count(//book[year > $after])' examples/data/books.xml after=900
+0
+$ build/bloodpath 'count(//book[year > number($after)])' examples/data/books.xml after=900
+5
+```
+
+`"1897"` comes before `"900"`. With `after=1950` both give the same, which makes this easy to miss.
 
 ### What is inside
 

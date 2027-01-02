@@ -95,16 +95,32 @@ fn perform(o: Options, vars: Vec<str>, stack: u64) -> u8 needs { std.sys.Fs, std
         },
     }
     provide { Disk(o.net, shares, vars.clone()) } {
-        let from = std.sys.Clock.wall().ns
+        let from = std.sys.Clock.now()
         run(o, stack) catch {
             e => {
                 tell(e)
                 return 1
             },
         }
-        if o.timing { std.sys.Stdio.eprintln("${(std.sys.Clock.wall().ns - from) / 1_000_000} ms") }
+        if o.timing { std.sys.Stdio.eprintln(took(std.sys.Clock.now() - from)) }
         0
     }
+}
+
+/// A time for people, always in milliseconds: as exact as the clock of Windows, which has steps of 100 ns, and shorter when that is no longer worth anything.
+fn took(ns: u64) -> str {
+    let (step, places): (u64, u64) = if ns < 1_000_000 { (100, 4) } else if ns < 1_000_000_000 { (10_000, 2) } else { (1_000_000, 0) }
+    let n = ns / step
+    if places == 0 { return "$n ms" }
+    let one = 1_000_000 / step
+    let part: str = "${n % one}"
+    while part.len() < places { part = "0$part" }
+    "${n / one}.$part ms"
+}
+
+test "cli: times" {
+    assert took(0) == "0.0000 ms" && took(412_345) == "0.4123 ms" && took(5_000) == "0.0050 ms"
+    assert took(1_000_000) == "1.00 ms" && took(23_056_789) == "23.05 ms" && took(1_234_567_890) == "1234 ms"
 }
 
 /// Shows an error to the user. Without a code it is only a message.

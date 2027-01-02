@@ -81,7 +81,7 @@ pub fn main() -> u8 needs { std.sys.Threads } {
 
 /// Asks, on a stack of `stack` bytes. The answer is the exit status.
 fn perform(o: Options, vars: Vec<str>, stack: u64) -> u8 needs { std.sys.Fs, std.sys.FsSys, std.sys.Process, std.sys.Clock, std.sys.Stdio } {
-    let from = std.sys.Clock.wall().ns
+    let from = std.sys.Clock.now()
     try {
         // Who names a file on another computer may read others there too.
         let shares = o.net || files.is_remote(bloodsalt.source(if o.source.is_empty() { "x" } else { o.source })?)
@@ -92,7 +92,7 @@ fn perform(o: Options, vars: Vec<str>, stack: u64) -> u8 needs { std.sys.Fs, std
             return 1
         },
     }
-    if o.timing { std.sys.Stdio.eprintln("${(std.sys.Clock.wall().ns - from) / 1_000_000} ms") }
+    if o.timing { std.sys.Stdio.eprintln(bloodsalt.took(std.sys.Clock.now() - from)) }
     0
 }
 
