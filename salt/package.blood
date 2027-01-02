@@ -1,7 +1,7 @@
 /// `salt`: an XSLT 3.0, XQuery 3.1 and XPath 3.1 processor. Pure: it reaches the outside world only through `salt.Outside`.
 Package {
     name: "salt"
-    version: "0.14.2"
+    version: "0.14.3"
     src: "."
     caps: []
 }

@@ -60,10 +60,10 @@ struct Options {
 pub fn main() -> u8 needs { std.sys.Threads } {
     provide { std.sys.Host } {
         let args = written_out(std.os.args(), aliases(ALIASES))
-        if args.len() == 0 || args[0] == "-?" || args[0] == "-h" || args[0] == "-help" || args[0] == "--help" {
+        if args.len() == 0 || has_any(args, ["-?", "-h", "-help", "--help"]) {
             return told("${salt.trim_ws(USAGE)}\n\n${aliases_help(aliases(ALIASES))}", args.len() > 0)
         }
-        if args[0] == "-version" || args[0] == "--version" {
+        if has_any(args, ["-version", "--version"]) {
             return told("Bloodsalt ${salt.VERSION} (XSLT 3.0, XQuery 3.1, XPath 3.1)", true)
         }
         let o = read_options(args) catch {
@@ -111,6 +111,12 @@ fn perform(asked: Options, vars: Vec<str>, stack: u64) -> u8 needs { std.sys.Fs,
     }
 }
 
+/// Is one of these among the arguments? Help and the version come before everything else, wherever somebody asks for them.
+fn has_any(args: Vec<str>, names: Vec<str>) -> bool {
+    for a in args { if names.contains(a) { return true } }
+    false
+}
+
 /// Help, or the version: on standard output for who asked for it, so that a pipe gets it, and with the errors for who did not. The answer is the exit status.
 fn told(text: str, asked: bool) -> u8 needs { std.sys.Stdio } {
     if !asked {
@@ -119,6 +125,12 @@ fn told(text: str, asked: bool) -> u8 needs { std.sys.Stdio } {
     }
     std.sys.Stdio.write_out("$text\n") catch { std.sys.IoError { .. } => { return 1 } }
     0
+}
+
+/// Does this look like an option, as `-bogus`, `-s:a.xml` and `--all` do? It could be `minus bogus` too, but hardly anybody begins with that. `-1` and `-(2 + 3)` do not.
+fn is_like_option(a: str) -> bool {
+    let b: [u8] = a
+    b.len() > 1 && b[0] == '-' && (std.text.is_ascii_alpha(b[1]) || b.len() > 2 && b[1] == '-' && std.text.is_ascii_alpha(b[2]))
 }
 
 /// How far the clock on the wall is from UTC now, in minutes, or 0 when the system does not say.
@@ -143,7 +155,8 @@ test "cli: times" {
 /// Shows an error to the user. Without a code it is only a message.
 fn tell(e: salt.Err) needs { std.sys.Stdio } {
     if e.code.is_empty() { return std.sys.Stdio.eprintln(e.msg) }
-    let place: str = if e.module.is_empty() { "" } else if e.line == 0 { " in ${e.module}" } else { " at line ${e.line} of ${e.module}" }
+    // An error in XML says itself where it is, with the column.
+    let place: str = if e.module.is_empty() || e.msg.contains(" at line ${e.line}, column ") { "" } else if e.line == 0 { " in ${e.module}" } else { " at line ${e.line} of ${e.module}" }
     std.sys.Stdio.eprintln("Error ${if e.ns.is_empty() || e.ns == "-" { e.code } else { "Q{${e.ns}}${e.code}" }}$place\n  ${e.msg}")
 }
 
@@ -159,6 +172,9 @@ fn read_options(args: Vec<str>) -> Options fails { salt.Err } {
             continue
         }
         let (name, value): (str, str) = match (try a.find(":")).ok() { .Some(i) => (salt.own(a[1..i]), salt.own(a[i + 1..])), .None => (salt.own(a[1..]), "") }
+        for n in [("xsl", "FILE"), ("s", "FILE"), ("o", "FILE"), ("im", "NAME"), ("lib", "FILE"), ("baseout", "URI"), ("xpath", "EXPR"), ("q", "FILE"), ("qs", "XQUERY")] {
+            if n.0 == name && value.is_empty() { fail salt.err("", "-$name needs something after a colon, without a space: -$name:${n.1}") }
+        }
         match name {
             "xsl" => { o.xsl = value },
             "s" => { o.source = value },
@@ -185,6 +201,11 @@ fn read_options(args: Vec<str>) -> Options fails { salt.Err } {
     if many == 0 { fail salt.err("", "-xsl: or -q: is missing") }
     if many > 1 { fail salt.err("", "only one of -xsl:, -q:, -qs: and -xpath: at a time") }
     o
+}
+
+test "cli: options that lack something" {
+    for bad in ["-xsl", "-o:", "-s", "-q", "-xpath:"] { assert (try read_options(["-qs:1", bad.clone()])) is .Err(e) && e.msg.contains("after a colon") }
+    assert has_any(["-xsl:a", "-?"], ["-?"]) && !has_any(["-xsl:-?"], ["-?"])
 }
 
 test "cli: one thing at a time" {
@@ -311,7 +332,8 @@ fn run(o: Options, stack: u64) needs { salt.Outside, std.sys.FsSys, std.sys.Stdi
             },
         }
         path_hint(text, found)
-        return print(if found.is_empty() { "" } else { "$found\n" })?
+        let text: str = if found.is_empty() { "" } else { "$found\n" }
+        return if o.out.is_empty() { print(text)? } else { salt.Outside.store(destination(o.out)?, std.bytes.of_str(text))? }
     }
 
     let output: Vec<(str, str)> = []

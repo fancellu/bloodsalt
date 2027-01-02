@@ -5,7 +5,7 @@ that have run with Saxon for years may count on what Saxon does. For those there
 
 ```sh
 build/bloodsalt -saxon -xsl:examples/sheets/books.xsl -s:examples/data/books.xml -o:build/books.html
-build/bloodsalt -saxon -s:examples/data/books.xml '-qs:map:keys(map:put(map { 1: "a", 2: "b" }, 1e0, "c"))' -pretty
+build/bloodsalt -saxon -s:examples/data/books.xml '-qs:map:keys(map:put(map { 1: 10, 2: 20 }, 1e0, 30))' -pretty
 ```
 
 `bloodquery` and `bloodpath` have it too, and in a program it is `salt.Stylesheet.load(SHEET, saxon: true)`, and the same for an XQuery or an XPath. Set `tz` there as well if it matters, as only the command line programs ask the computer for its time zone.

@@ -57,7 +57,7 @@ struct Comp {
 
 fn Comp.bad(c: Comp, msg: str) -> Err {
     // An XQuery is long, so its errors have a line, and show what is there.
-    let s = if c.q.on { if c.i < c.s.len() { "$msg before ${show_short(c.s[c.i..])}" } else { "$msg at the end" } } else { "$msg in ${show_short(c.s)}" }
+    let s = if c.q.on { if msg.starts_with("unexpected ") { msg.clone() } else if c.i < c.s.len() { "$msg before ${show_short(c.s[c.i..])}" } else { "$msg at the end" } } else { "$msg in ${show_short(c.s)}" }
     err("XPST0003", s)
 }
 

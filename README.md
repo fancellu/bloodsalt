@@ -158,7 +158,7 @@ rm -r "$BLOOD_CACHE_DIR"; unset BLOOD_CACHE_DIR
 
 ## Using it
 
-The options are Saxon's. These work as they are from the top of this repository, and with a release when you write `./bloodsalt` instead of `build/bloodsalt`:
+The options are Saxon's. These work as they are from the top of this repository, and with a release when you write `./` instead of `build/`:
 
 ```sh
 build/bloodsalt -xsl:examples/sheets/books.xsl -s:examples/data/books.xml -o:build/books.html title="My books"

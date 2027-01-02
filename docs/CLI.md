@@ -43,7 +43,7 @@ Saxon does not have these. They are short names for what comes after them:
 
 They are in [`cli/aliases.blood`](../cli/aliases.blood). To have one of your own, add a line there and build: `-?` lists it too. What you write out yourself counts more.
 
-Files can be paths or URIs. A path is relative to the working directory. The examples on this page are for the top folder of the repository. They work with a [release](../README.md#getting-it) too, which has the folder `examples`: go to where you have unpacked it, and write `./bloodsalt` instead of `build/bloodsalt`.
+Files can be paths or URIs. A path is relative to the working directory. The examples on this page are for the top folder of the repository. They work with a [release](../README.md#getting-it) too, which has the folder `examples`: go to where you have unpacked it, and write `./` instead of `build/`, or `.\` in `cmd.exe`, which also wants [other quotes](#quotes).
 
 ## Parameters
 
@@ -130,11 +130,11 @@ $ curl -s https://github.com/fancellu/bloodsalt/commits/main.atom | build/bloodp
 The cellar has the engine of 0.14.0
 ```
 
-The last one shows the newest commit here, so yours will be another. In Windows PowerShell 5.1 a pipe makes `?` of every letter that is not ASCII, before it gets here: let `curl -o feed.xml` write a file there. PowerShell 7 does not do that.
+The last one shows the newest commit here, so yours will be another. In Windows PowerShell 5.1 a pipe makes `?` of every letter that is not ASCII, before it gets here: let `curl.exe -o feed.xml` write a file there, as `curl` is another command in that one. PowerShell 7 does not do that.
 
 | | |
 | --- | --- |
-| `EXPR` | the question. It comes first, and may begin with `-`, as in `-(2 + 3)` |
+| `EXPR` | the question. It comes first, and may begin with `-`, as in `-(2 + 3)`, but not with what looks like an option: `-price` is `(-price)` |
 | `FILE` | the XML document that it is about, `-` for standard input. JSON is read by a function: `json-doc("examples/data/orders.json")?*` |
 | `name=value` | a variable, which is that text: `number($max)` makes a number of it. [Without that](#texts-and-numbers), texts are compared. A file with `=` in its name is `./a=b.xml`. `p:name=value` needs `-ns:p=URI`, and `Q{URI}name=value` does not |
 | `-ns:PREFIX=URI` | a prefix. `-ns:=URI` is for elements without one |
