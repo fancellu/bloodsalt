@@ -126,8 +126,11 @@ Salt & Smoke
 $ build/bloodpath '//book[year < 1880] ! map { "title": string(title), "year": number(year) }' examples/data/books.xml -as:json
 {"title":"Carmilla","year":1872}
 {"title":"On the Motion of the Heart and Blood","year":1628}
-$ curl -s https://example.com/feed.xml | build/bloodpath '//a:entry/a:title' - -ns:a=http://www.w3.org/2005/Atom
+$ curl -s https://github.com/fancellu/bloodsalt/commits/main.atom | build/bloodpath '//a:entry[1]/a:title ! normalize-space()' - -ns:a=http://www.w3.org/2005/Atom
+The cellar has the engine of 0.14.0
 ```
+
+The last one shows the newest commit here, so yours will be another. In Windows PowerShell 5.1 a pipe makes `?` of every letter that is not ASCII, before it gets here: let `curl -o feed.xml` write a file there. PowerShell 7 does not do that.
 
 | | |
 | --- | --- |

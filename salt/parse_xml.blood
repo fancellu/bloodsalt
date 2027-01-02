@@ -214,7 +214,9 @@ priv fn content(mut w: World, mut x: Reader, s: str, from: u64) needs { Outside 
                 } else if starts(b, i, "<!DOCTYPE") && x.roots == 0 && x.depth == 0 && !x.opts.fragment {
                     i = doctype(mut w, mut x, s, i + 9)?
                 } else {
-                    fail bad(x, s, i, "unexpected markup")
+                    // Mostly a page that came instead of what was asked for. In XML the word has to be in capitals.
+                    let page = i + 9 <= b.len() && std.text.ascii_lower_str(std.text.from_utf8_slice(b[i..i + 9]) ?? "") == "<!doctype"
+                    fail bad(x, s, i, if page && x.roots == 0 { "this is HTML, and not XML: it begins with ${s[i..i + 9]}" } else { "unexpected markup" })
                 }
             } else if d == '?' {
                 i = pi(mut w, mut x, s, i)?

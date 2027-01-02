@@ -101,3 +101,12 @@ test "xml: sibling links and ends describe the tree" {
         assert w.nodes[d + 6].prev == d + 5
     }
 }
+
+test "xml: a web page instead of XML" {
+    provide { Outside.Nothing } {
+        let w = World.bare()
+        for page in ["<!doctype html><html></html>", "\n<!DocType html><p>"] { assert (try w.parse_xml(page, XmlOpts {})) is .Err(e) && e.msg.contains("this is HTML, and not XML") }
+        // Anything else is not taken for one, also when it ends early or in the middle of a letter.
+        for other in ["<!doc", "<a><!doctype a></a>", "<!é<!é<!é"] { assert (try w.parse_xml(other, XmlOpts {})) is .Err(e) && !e.msg.contains("HTML") }
+    }
+}
