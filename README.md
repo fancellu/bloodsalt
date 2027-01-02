@@ -17,6 +17,7 @@
 <p align="center">
   <a href="#how-well-does-it-work">How well it works</a> ·
   <a href="#java-against-blood">Speed</a> ·
+  <a href="#getting-it">Getting it</a> ·
   <a href="#building">Building</a> ·
   <a href="#build-time">Build time</a> ·
   <a href="docs/CLI.md">Using it</a> ·
@@ -93,6 +94,21 @@ Version 1.0 behaviour of XSLT is there too, with `exsl:node-set`. XInclude works
   without the tailoring for languages. With `fallback=no`, which asks for the exact algorithm, it is an error, as in
   Saxon-HE.
 * Local time: the implicit time zone is UTC, unless you say [`-saxon`](docs/SAXON.md).
+
+## Getting it
+
+[Releases](https://github.com/fancellu/bloodsalt/releases) have the programs for Windows 10 and 11 and for Linux, on x86-64. Unpack the archive, and put them wherever you like: they are single files.
+
+| | Most computers | Processors without AVX2, from before about 2013 |
+| --- | --- | --- |
+| Windows | `windows-x64.zip` | `windows-x64-no-avx2.zip` |
+| Linux, any distribution | `linux-x64.tar.gz` | `linux-x64-no-avx2.tar.gz` |
+
+A program that stops at once, with an "illegal instruction" on Linux, wants the one on the right. That runs everywhere, and is hardly slower.
+
+**`VCRUNTIME140.dll` was not found?** The programs for Windows need the C++ runtime of Microsoft, which most computers have already. If yours does not, install the
+[Visual C++ Redistributable (x64)](https://aka.ms/vc14/vc_redist.x64.exe), or type `winget install Microsoft.VCRedist.2015+.x64`. [Microsoft's page about it](https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist)
+has more. The programs are not signed, so Windows may also warn you about an unknown publisher.
 
 ## Building
 

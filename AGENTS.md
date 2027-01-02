@@ -219,6 +219,8 @@ The cellar has the engine of the commit in its `package.lock`, so it needs a com
 
 The two cannot be one commit, as a commit cannot hold its own number. `tools/dev.sh` says when the cellar is behind.
 
+A release on GitHub is made with `python tools/release.py`, when everything is pushed: see [TOOLS.md](docs/TOOLS.md#a-release-releasepy). Publishing it is for the owner.
+
 ## The look
 
 `docs/banner.png`, `docs/suites.png`, `docs/speed.png` and `docs/build-time.png` are pictures of the web pages next to them. Edit the `.html`, never the `.png`,

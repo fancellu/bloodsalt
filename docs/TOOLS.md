@@ -18,6 +18,7 @@ of them can be started from anywhere.
 | `python tools/ranges.py` | looks for functions and instructions that forget compressed ranges | 4 s |
 | `python tools/benchmark.py` | times Bloodsalt and Saxon on the stylesheets in `benchmark/` | 150 s |
 | `python tools/suites.py` | times both on all the tests of the W3C suites | 5 min. |
+| `python tools/release.py` | makes the files of a [release](#a-release-releasepy), and tries them | 60 s |
 | `python tools/show.py NAME` | shows a test of the XSLT suite with its stylesheets | 1 s |
 | `python tools/draw_docs.py` | draws the pictures of the README from `docs/*.html`, with Chrome and Pillow | 3 s |
 | `python tools/make_golden.py` | takes Saxon's results for the W3C suites from its reports | |
@@ -114,6 +115,22 @@ The stylesheets are the samples of SaxonC and Saxon, with the documents next to 
 programs get the same command line. Generated IDs, times, version names and the order of namespace declarations may
 differ. `-v` shows the differences, and a word limits it to cases with that in the name. The exit status is 1 when a result
 differs or only one of the two fails. Failures with different codes are only listed.
+
+## A release: `release.py`
+
+```sh
+python tools/release.py --try      # to look at the files, at any time
+python tools/release.py            # the real ones: everything has to be committed and pushed
+```
+
+It builds the three programs for Windows and for Linux, each with and without AVX2, and packs them with the licences of all that is inside, as Blood's library and musl want to be named. Then it unpacks each archive and asks every program something, those for
+Linux in an empty Alpine without a network. The files come into `build/release/VERSION`, with `SHA256SUMS.txt` and `notes.md`, the text for the release. It needs Windows, Docker and `llvm-objdump`, and puts nothing on GitHub: it prints the command that makes a draft
+there, which nobody else sees until you publish it.
+
+**Without AVX2.** Blood makes programs for `x86-64-v3`, which is Intel since Haswell and AMD since Zen. `BLOOD_CPU=generic` makes them for every x86-64 processor, and the script looks that no newer instruction is left. On an emulated Core 2 the normal program for Linux
+stops at once and this one works, and its engine passes all W3C suites. In five jobs it was between 4% faster and 9% slower.
+
+**`VCRUNTIME140.dll`** is not in the archive for Windows. The [README](../README.md#getting-it) says where people get it.
 
 ## Compressed ranges: `ranges.py`
 
