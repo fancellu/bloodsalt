@@ -12,6 +12,8 @@ pub struct Ask {
     pub text: Option<str> = .None
     /// Settings for the result that come before those of `declare option output:...`.
     pub output: Vec<(str, str)> = []
+    /// Settings where neither the XQuery nor `output` says anything.
+    pub defaults: Vec<(str, str)> = []
 }
 
 /// Reads and compiles an XQuery. `import module ... at "x.xqm"` starts from where the XQuery is.
@@ -81,7 +83,11 @@ fn XQuery.answer_in(q: XQuery, source: SourceUri, ask: Ask) -> (World, Val) need
         if !source.text.is_empty() { fail err("", "there are two documents: $source, and a text") }
         on = w.parse_doc(t)?
     } else if !source.text.is_empty() { on = w.load_doc(source)? }
-    let v = w.run_xquery(on, ask.output)?
+    // What is in a parameter document is settled, and not listed here.
+    let said = w.pr.options
+    let output = if said.any({ o => o.0 == "parameter-document" }) { [] } else { [d.clone() for d in ask.defaults if !said.any({ o => o.0 == d.0 })] }
+    for o in ask.output { output.push(o.clone()) }
+    let v = w.run_xquery(on, output)?
     (w, v)
 }
 

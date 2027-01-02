@@ -142,7 +142,7 @@ let n = salt.XQuery.parse("count(//book)")?.answer(BOOKS)?.to_integer()?
 | `bytes(source)` | the same as bytes, in the encoding that it asks for: for files |
 | `answer(source)` | (or with `text: .Some(text)`) the value itself, for `to_text`, `to_number`, `to_integer`, `to_json` or `show` |
 
-The source is the context item, and can be left out. `output: [("indent", "yes")]` comes before what the XQuery says, as for a transformation.
+The source is the context item, and can be left out. `output: [("indent", "yes")]` comes before what the XQuery says, as for a transformation. `defaults` has settings of the same kind that count only where neither of the two says anything.
 
 `import module ... at "m.xqm"` goes through `fetch`, and starts from where the XQuery is. A module that the XQuery names without a place is looked for in `modules`, with its namespace:
 `salt.XQuery.load(MAIN, modules: [("urn:m", MODULE)])`. [XQUERY.md](XQUERY.md) says what is there and what is not.

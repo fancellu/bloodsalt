@@ -248,11 +248,11 @@ fn looks_like_path(text: str, found: str) -> bool {
     let t: str = text.clone()
     while t.starts_with("(") { t = salt.own(t[1..]) }
     let b: [u8] = t
-    b.len() > 2 && b[1] == ':' && b[2] == '/' || found.is_empty() && t.starts_with("/") && !t.starts_with("//")
+    b.len() > 2 && std.text.is_ascii_alpha(b[0]) && b[1] == ':' && b[2] == '/' || found.is_empty() && t.starts_with("/") && !t.starts_with("//")
 }
 
 test "cli: expressions that Git Bash took for a path" {
-    assert looks_like_path("/book", "") && looks_like_path("(/book) ! 1", "") && looks_like_path("C:/msys64/books", "x")
+    assert looks_like_path("/book", "") && looks_like_path("(/book) ! 1", "") && looks_like_path("C:/msys64/books", "x") && !looks_like_path("1:/foo", "x")
     assert !looks_like_path("/book", "x") && !looks_like_path("//book", "") && !looks_like_path(" /book", "") && !looks_like_path("a", "")
 }
 
@@ -293,7 +293,7 @@ fn run(o: Options, stack: u64) needs { salt.Outside, std.sys.FsSys, std.sys.Stdi
             },
         }
         path_hint(text, found)
-        return print("$found\n")?
+        return print(if found.is_empty() { "" } else { "$found\n" })?
     }
 
     let output: Vec<(str, str)> = []

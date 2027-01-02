@@ -13,8 +13,9 @@ Usage: bloodquery XQUERY [FILE] [name=value]... [options]
 
   -o:FILE           where the result goes; standard output without it
   -as:METHOD        how the result is written: xml, html, xhtml, text, json or adaptive.
-                    Without it, one in a file is written as it says itself, and one
-                    written here as adaptive: each item on a line, texts in quotes
+                    Without it, it is what the XQuery says itself. When that says nothing,
+                    one in a file is written as xml, and one written here as adaptive:
+                    each item on a line, texts in quotes
   !name=value       another serialization parameter, such as !indent=yes
   -external:off     do not read external entities and DTDs of documents
   -net:on           read http: and https: URIs, with curl, and files on other computers
@@ -103,28 +104,37 @@ fn read_options(args: Vec<str>) -> Options fails { salt.Err } {
     // With `-q:` there is no other XQuery, wherever it stands.
     let asked = args.any { a => a.starts_with("-q:") }
     for a in args {
+        bloodsalt.bloodpath.check_empty(a, asked)?
         if !is_option(a) && (!asked || a == "-" || !a.starts_with("-")) {
             if !asked {
                 o.text = a.clone()
                 asked = true
-            } else if bloodsalt.bloodpath.variable(a) is .Some(v) { o.variables.push(v) } else if o.source.is_empty() { o.source = a.clone() } else {
+            } else if bloodsalt.bloodpath.variable(a) is .Some(v) { o.variables.push(v) } else if bloodsalt.bloodpath.has_prefix(a) {
+                fail salt.err("", "the name of a variable in a namespace is Q{URI}local, so what is $a? For a file, say ./$a")
+            } else if o.source.is_empty() { o.source = a.clone() } else {
                 fail salt.err("", "one document at a time: ${o.source} or $a")
             }
             continue
         }
         if a.starts_with("!") {
             let k = bloodsalt.equals_at(a) ?? { fail salt.err("", "$a needs a value, as in !indent=yes") }
+            if k == 1 { fail salt.err("", "the parameter $a has no name") }
             o.output.push((salt.own(a[1..k]), salt.own(a[k + 1..])))
             continue
         }
         let (name, value): (str, str) = match (try a.find(":")).ok() { .Some(i) => (salt.own(a[1..i]), salt.own(a[i + 1..])), .None => (salt.own(a[1..]), "") }
+        if (name == "q" || name == "o") && value.is_empty() { fail salt.err("", "-$name: needs a file") }
         match name {
             "q" => {
                 if !o.at.is_empty() { fail salt.err("", "one XQuery at a time: ${o.at} or $value") }
                 o.at = value
             },
             "o" => { o.out = value },
-            "as" => o.output.push(("method", value)),
+            "as" => {
+                let methods: Vec<str> = ["xml", "html", "xhtml", "text", "json", "adaptive"]
+                if !methods.contains(value) { fail salt.err("", "-as: is xml, html, xhtml, text, json or adaptive") }
+                o.output.push(("method", value))
+            },
             "t" => { o.timing = true },
             "external" | "xi" | "net" => {
                 if value != "on" && value != "off" { fail salt.err("", "-$name is on or off") }
@@ -154,9 +164,9 @@ fn run(o: Options, stack: u64) needs { salt.Outside, std.sys.FsSys, std.sys.Stdi
             fail bloodsalt.with_hint(e, [o.text.clone()])
         },
     }
+    if o.at.is_empty() { bloodsalt.path_hint(o.text, if bytes.len() == 0 { "" } else { "something" }) }
     if !o.out.is_empty() { return salt.Outside.store(bloodsalt.destination(o.out)?, bytes)? }
     if o.at.is_empty() {
-        bloodsalt.path_hint(o.text, if bytes.len() == 0 { "" } else { "something" })
         // For people, so the next prompt gets a line of its own.
         if bytes.len() > 0 && bytes[bytes.len() - 1] != '\n' { bytes.push('\n') }
     }
@@ -165,19 +175,27 @@ fn run(o: Options, stack: u64) needs { salt.Outside, std.sys.FsSys, std.sys.Stdi
 
 fn result(o: Options, how: salt.Setup, at: salt.SourceUri, move text: Option<str>) -> Vec<u8> needs { salt.Outside, std.sys.FsSys } fails { salt.Err } {
     if !o.at.is_empty() { return salt.XQuery.load(bloodsalt.source(o.at)?, how)?.bytes(at, salt.Ask { output: o.output.clone(), text })? }
-    let output: Vec<(str, str)> = [("method", "adaptive"), ("omit-xml-declaration", "yes")]
-    for p in o.output { output.push(p.clone()) }
-    salt.XQuery.parse(declared(o.text, o.variables), salt.SourceUri.NONE, how)?.bytes(at, salt.Ask { output, text })?
+    compiled(o, how)?.bytes(at, salt.Ask { output: o.output.clone(), defaults: [("method", "adaptive"), ("omit-xml-declaration", "yes")], text })?
 }
 
-/// An XQuery without a prolog, with one that declares the variables. All on one line, so that errors name the right one.
-fn declared(text: str, variables: Vec<(str, str)>) -> str {
-    let t = salt.trim_ws(text)
-    for word in ["xquery ", "declare ", "import ", "module "] { if t.starts_with(word) { return text.clone() } }
-    let out: str = ""
-    for v in variables { out.push("declare variable $$${v.0} external; ") }
-    out.push(text)
-    out
+/// The XQuery from the command line. When it does not declare a variable that it uses, that is done for it.
+fn compiled(o: Options, how: salt.Setup) -> salt.XQuery needs { salt.Outside } fails { salt.Err } {
+    salt.XQuery.parse(o.text, salt.SourceUri.NONE, how) catch {
+        e => {
+            if e.code != "XPST0008" || o.variables.len() == 0 { fail e }
+            // All on one line, so that errors name the right one. After a prolog that has more than variables and functions this is a mistake, and then the first error is the one to show.
+            let text: str = ""
+            let said: Vec<str> = []
+            for v in o.variables {
+                let name = if v.0.starts_with("Q{}") { salt.own(v.0[3..]) } else { v.0.clone() }
+                if said.contains(name) { continue }
+                text.push("declare variable $$$name external; ")
+                said.push(name)
+            }
+            text.push(o.text)
+            salt.XQuery.parse(text, salt.SourceUri.NONE, how) catch { again => { fail if again.code == "XPST0008" { again } else { e } } }
+        },
+    }
 }
 
 test "cli: what bloodquery is asked" {
@@ -186,19 +204,4 @@ test "cli: what bloodquery is asked" {
     let p = read_options(["a.xml", "-q:b.xq"])?
     assert p.at == "b.xq" && p.source == "a.xml" && p.text.is_empty()
     assert (try read_options(["-t"])).is_err() && (try read_options(["-q:a", "-q:b"])).is_err() && (try read_options(["1", "-x"])).is_err()
-}
-
-test "cli: what bloodquery answers" {
-    provide { salt.Outside.Nothing, Querying } { provide { std.sys.FsSys } {
-        let doc: str = "<a><b y='2'>x</b><b y='1'>z</b></a>"
-        let o = Options { text: "for $$b in //b where $$b/@y < $$max order by $$b/@y return <c>{$$b/text()}</c>", variables: [("max", "3")] }
-        let how = salt.Setup { params: [("max", .Text("3"))] }
-        assert std.text.from_utf8(result(o, how, salt.SourceUri.NONE, .Some(doc))?)? == "<c>z</c>\n<c>x</c>"
-        // What the XQuery says itself can only be at its beginning, so nothing comes before that.
-        let p = Options { text: "declare variable $$n external; $$n + 1", variables: [("n", "2")], output: [("method", "text")] }
-        assert std.text.from_utf8(result(p, salt.Setup { params: [("n", .Text("2"))] }, salt.SourceUri.NONE, .None)?)? == "3"
-        // There is no XSLT here.
-        let t = Options { text: "transform(map { 'stylesheet-text': '<a/>' })" }
-        assert (try result(t, salt.Setup {}, salt.SourceUri.NONE, .None)) is .Err(e) && e.code == "FOXT0001"
-    } }
 }

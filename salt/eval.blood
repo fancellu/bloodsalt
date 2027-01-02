@@ -1873,7 +1873,7 @@ fn World.invoke(mut w: World, f: u32, bound: u32, lb: u64, vs0: u64) needs { Out
                 .Node(k) => k.to_u64() + 1,
                 .Map(_) | .Arr(_) | .Fun(_) | .Ns { .. } => { known = false; 5 },
                 .Range { a, b } => mix(a.to_u64()) ^ b.to_u64(),
-                x => w.key_hash(x),
+                x => w.exact_hash(x),
             }
             h = mix(h ^ y)
         }

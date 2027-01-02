@@ -129,7 +129,8 @@ fn hash_str(s: str) -> u64 {
     mix(h)
 }
 
-/// Equal keys have equal hashes.
+/// For `eq`, where a number is rounded before it is compared with a double: what may be equal has the same hash. So big integers next to each other have the same one too, and where no
+/// double can come, [[World.exact_hash]] is the one to take.
 fn World.key_hash(w: World, x: Item) -> u64 {
     match x {
         .Str { at, n, .. } => hash_str(w.view(at, n)),
@@ -152,6 +153,33 @@ fn World.key_hash(w: World, x: Item) -> u64 {
         },
     }
 }
+
+/// For `op:same-key`, which rounds nothing: a number that no double can hold has a hash of its own. All others have that of their double, as a double can be the same key.
+fn World.exact_hash(w: World, x: Item) -> u64 {
+    match x {
+        .Int { v, .. } => if v >= -MAX_EXACT && v <= MAX_EXACT { w.key_hash(x) } else { w.digits_hash(x) },
+        // Up to 15 digits, different decimals have different doubles.
+        .Dec { m, .. } => if m >= -DIGITS_15 && m <= DIGITS_15 { w.key_hash(x) } else { w.digits_hash(x) },
+        .BigInt { .. } | .BigDec { .. } => w.digits_hash(x),
+        _ => w.key_hash(x),
+    }
+}
+
+/// All integers up to this are doubles.
+const MAX_EXACT: i64 = 9_007_199_254_740_992
+const DIGITS_15: i64 = 999_999_999_999_999
+
+@inline(never)
+priv fn World.digits_hash(w: World, x: Item) -> u64 {
+    // The same value can have been written with more zeros.
+    let d = BigDec.trimmed(w.exact(x))
+    let f = d.to_f64()
+    let few = d.s < 256 && d.cmp(BigDec { m: std.bigint.BigInt.from_i64(DIGITS_15), s: d.s }) != .Greater && d.cmp(BigDec { m: std.bigint.BigInt.from_i64(-DIGITS_15), s: d.s }) != .Less
+    if few || !f.is_infinite() && BigDec.from_f64(f).cmp(d) is .Equal { w.key_hash(.Dbl(f)) } else { hash_str(d.to_str()) }
+}
+
+/// Is this a number that others are rounded for?
+fn rounds(x: Item) -> bool { num_kind(x) is .Dbl | .Flt }
 
 /// `op:same-key`.
 fn World.same_key(w: World, a: Item, b: Item) -> bool {
@@ -187,7 +215,7 @@ fn World.exact(w: World, x: Item) -> BigDec {
 fn World.map_find(w: World, m: u32, key: Item) -> u32 {
     let v = w.maps[m]
     if v.n == 0 { return NONE }
-    w.entry_of(v, key, w.key_hash(key))
+    w.entry_of(v, key, w.exact_hash(key))
 }
 
 priv fn World.entry_of(w: World, v: MapVal, key: Item, h: u64) -> u32 {
@@ -252,7 +280,7 @@ fn World.new_map(mut w: World) -> u32 {
 /// Adds an entry to a map that nobody else has seen yet. If there is one with this key, that stays, and the answer is its number. Otherwise it is [[NONE]].
 fn World.map_add(mut w: World, m: u32, key: Item, val: Val) -> u32 {
     let v = w.maps[m]
-    let h = w.key_hash(key)
+    let h = w.exact_hash(key)
     if v.n > 0 {
         let old = w.entry_of(v, key, h)
         if old != NONE { return old }
@@ -410,7 +438,7 @@ fn World.map_put(mut w: World, m: u32, key: Item, val: Val) -> u32 {
     }
     w.slim(m)
     let v = w.maps[m]
-    let h = w.key_hash(key)
+    let h = w.exact_hash(key)
     let old = if v.top == NONE { NONE } else { w.changed(v.top, key, h) }
     let hides = w.hidden_by(v, old, key, h)
     let there = if old == NONE { hides != NONE } else { !w.entries[old].gone }
@@ -454,7 +482,7 @@ fn World.map_del(mut w: World, m: u32, key: Item) -> u32 {
     }
     w.slim(m)
     let v = w.maps[m]
-    let h = w.key_hash(key)
+    let h = w.exact_hash(key)
     let old = if v.top == NONE { NONE } else { w.changed(v.top, key, h) }
     let hides = w.hidden_by(v, old, key, h)
     if hides == NONE { v.top = w.without_change(v.top, 0, old) } else {

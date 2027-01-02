@@ -1,0 +1,43 @@
+namespace bloodsalt.bloodquery
+
+// XQueries as they are typed on the command line.
+
+/// What comes out for an XQuery from the command line, as text, or the code of the error.
+fn answers(text: str, args: Vec<str>, doc: str = "<a/>") -> str needs { std.sys.FsSys } {
+    let all: Vec<str> = [text.clone()]
+    for a in args { all.push(a.clone()) }
+    provide { salt.Outside.Nothing, Querying } {
+        try {
+            let o = read_options(all)?
+            let how = salt.Setup { params: [(v.0.clone(), .Text(v.1.clone())) for v in o.variables] }
+            std.text.from_utf8(result(o, how, salt.SourceUri.NONE, .Some(doc.clone()))?) ?? "?"
+        } catch { e => if e.code.is_empty() { e.msg } else { e.code } }
+    }
+}
+
+test "cli: what bloodquery answers" {
+    provide { std.sys.FsSys } {
+        let doc = "<a><b y='2'>x</b><b y='1'>z</b></a>"
+        assert answers("for $$b in //b where $$b/@y < $$max order by $$b/@y return <c>{$$b/text()}</c>", ["max=3"], doc) == "<c>z</c>\n<c>x</c>"
+        // There is no XSLT here.
+        assert answers("transform(map { 'stylesheet-text': '<a/>' })", []) == "FOXT0001"
+    }
+}
+
+test "cli: variables that an XQuery declares, or not" {
+    provide { std.sys.FsSys } {
+        for q in ["$$x + 1", "declare variable $$x external; $$x + 1", "(: c :) declare variable $$x external; $$x + 1", "declare\nvariable $$x external; $$x + 1", "declare(: c :)variable $$x external; $$x + 1",
+            "(: c :) xquery version '3.1'; declare variable $$x external; $$x + 1", "declare function local:f($$n) { $$n + 1 }; local:f($$x)"] { assert answers(q, ["x=5", "x=2", "-as:text"]) == "3" }
+        assert answers("declare /a = $$x", ["x=1", "-as:text"], "<declare><a>1</a></declare>") == "true"
+        assert answers("$$Q{u}x", ["Q{u}x=1", "-as:text"]) == "1" && answers("$$x", ["Q{}x=1", "x=2", "-as:text"]) == "2"
+        assert answers("$$x + $$y", ["x=1"]) == "XPST0008" && answers("declare boundary-space strip; $$x", ["x=1"]) == "XPST0008" && answers("$$x +", ["x=1"]) == "XPST0003"
+    }
+}
+
+test "cli: what an XQuery says about its result counts more than what we would do" {
+    provide { std.sys.FsSys } {
+        assert answers("map { 'a': 1 }", []) == "map{\"a\":1}" && answers("declare option output:method 'json'; map { 'a': 1 }", []) == "{\"a\":1}"
+        assert answers("declare option output:method 'html'; <br/>", []) == "<br>" && answers("declare option output:method 'html'; <br/>", ["-as:xml"]) == "<br/>"
+        assert answers("declare option output:omit-xml-declaration 'no'; declare option output:method 'xml'; <a/>", []).starts_with("<?xml ")
+    }
+}

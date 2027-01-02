@@ -181,6 +181,9 @@ fn World.evaluate_op(mut w: World, at: u32, x: u32) needs { Outside } fails { Er
 @derive(Copy)
 struct KeyHit { v: Val, it: Item, n: u32 }
 
+/// For groups: `exact` while there is no double among the keys.
+fn World.group_hash(w: World, x: Item, coll: u32, exact: bool) -> u64 { if exact && !(x is .Str { .. }) { w.exact_hash(x) } else { w.hash_key(x, coll) } }
+
 fn World.hash_key(w: World, x: Item, coll: u32) -> u64 {
     if coll != 0 && x is .Str { at, n, .. } {
         let h: u64 = 17

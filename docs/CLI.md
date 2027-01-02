@@ -132,7 +132,7 @@ $ curl -s https://example.com/feed.xml | build/bloodpath '//a:entry/a:title' - -
 | --- | --- |
 | `EXPR` | the question. It comes first, and may begin with `-`, as in `-(2 + 3)` |
 | `FILE` | the XML document that it is about, `-` for standard input. JSON is read by a function: `json-doc("examples/data/orders.json")?*` |
-| `name=value` | a variable, which is that text: `number($max)` makes a number of it. [Without that](#texts-and-numbers), texts are compared. A file with `=` in its name is `./a=b.xml` |
+| `name=value` | a variable, which is that text: `number($max)` makes a number of it. [Without that](#texts-and-numbers), texts are compared. A file with `=` in its name is `./a=b.xml`. `p:name=value` needs `-ns:p=URI`, and `Q{URI}name=value` does not |
 | `-ns:PREFIX=URI` | a prefix. `-ns:=URI` is for elements without one |
 | `-as:text` | each item on a line, as what it says. Maps and arrays say nothing, so they are shown as with `adaptive`. You get this without `-as` |
 | `-as:adaptive` | each item as what it is: nodes as XML, strings with quotes. This is how `bloodsalt -xpath:` writes |
@@ -163,9 +163,9 @@ $ build/bloodquery -q:examples/xqueries/invoices.xq examples/data/books.xml free
 | `XQUERY` | an XQuery, written here. It comes first |
 | `-q:FILE` | or one in a file |
 | `FILE` | the XML document that it is about, `-` for standard input |
-| `name=value` | an external variable. One that is written here and has no prolog need not declare it. A prolog has to, as in `declare variable $after as xs:integer external;`, which also makes a number of it. Otherwise it is a [text](#texts-and-numbers) |
+| `name=value` | an external variable. An XQuery that is written here need not declare it, unless its prolog has more than variables and functions. `declare variable $after as xs:integer external;` also makes a number of it, and otherwise it is a [text](#texts-and-numbers). In a namespace it is `Q{URI}name=value` |
 | `-o:FILE` | where the result goes |
-| `-as:METHOD` | how it is written: `xml`, `html`, `xhtml`, `text`, `json` or `adaptive`. Without it, an XQuery in a file is written as it says itself, and one that is written here as `adaptive`, which is good to look at |
+| `-as:METHOD` | how it is written: `xml`, `html`, `xhtml`, `text`, `json` or `adaptive`. Without it, `declare option output:method` counts. When the XQuery does not say anything, one in a file is written as `xml`, and one that is written here as `adaptive`, which is good to look at |
 | `!name=value` | another [serialization parameter](#parameters) |
 | `-external`, `-net`, `-xi`, `-t`, `-version` | as [above](#options) |
 
@@ -189,9 +189,9 @@ How big they are on Windows, built with the same options:
 
 | | Languages | Program |
 | --- | --- | --- |
-| `bloodsalt` | XSLT, XQuery, XPath | 3.40 MB |
-| `bloodquery` | XQuery, XPath | 2.61 MB |
-| `bloodpath` | XPath | 2.33 MB |
+| `bloodsalt` | XSLT, XQuery, XPath | 3.41 MB |
+| `bloodquery` | XQuery, XPath | 2.62 MB |
+| `bloodpath` | XPath | 2.35 MB |
 
 What they share is the engine for expressions, reading and writing XML, HTML and JSON, regular expressions, dates and Unicode. `bloodpath` also has about 80 KB with the grammar of XQuery, which shares a parser with XPath, and
 never uses it. `blood build bloodsalt.bloodpath.main --opt z --lto thin` gives 1.54 MB, and is a fifth slower.

@@ -75,6 +75,8 @@ fn World.fn_sequence(mut w: World, g: Builtin, sc: u32, a: Args) fails { Err } {
             }
             // By hash for the codepoint collation, by collation key otherwise.
             let seen: Map<u64, Vec<Item>> = Map.new()
+            let exact = true
+            for i in 0..n { if rounds(w.nth_from_arg(a, i)) { exact = false } }
             for i in 0..n {
                 let x = w.nth_from_arg(a, i)
                 let h: u64 = if coll != 0 && x is .Str { at, n: m, .. } {
@@ -82,7 +84,7 @@ fn World.fn_sequence(mut w: World, g: Builtin, sc: u32, a: Args) fails { Err } {
                     let h: u64 = 17
                     for k in key { h = h.wrapping_mul(1_099_511_628_211) ^ k.to_u64() }
                     h
-                } else { w.key_hash(x) }
+                } else if exact { w.exact_hash(x) } else { w.key_hash(x) }
                 let dup = false
                 if seen.get_view(h) is .Some(list) {
                     for y in list {

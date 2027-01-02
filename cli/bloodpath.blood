@@ -99,13 +99,15 @@ fn perform(o: Options, vars: Vec<str>, stack: u64) -> u8 needs { std.sys.Fs, std
 fn read_options(args: Vec<str>) -> Options fails { salt.Err } {
     let o = Options {}
     let asked = false
+    let prefixed: Vec<str> = []
     for a in args {
+        check_empty(a, asked)?
         // The question can look like anything, also like `-1`. After it, only an option begins with `-`.
         if !is_option(a) && (!asked || a == "-" || !a.starts_with("-")) {
             if !asked {
                 o.ask = a.clone()
                 asked = true
-            } else if variable(a) is .Some(v) { o.variables.push(v) } else if o.source.is_empty() { o.source = a.clone() } else {
+            } else if variable(a) is .Some(v) { o.variables.push(v) } else if has_prefix(a) { prefixed.push(a.clone()) } else if o.source.is_empty() { o.source = a.clone() } else {
                 fail salt.err("", "one document at a time: ${o.source} or $a")
             }
             continue
@@ -114,7 +116,7 @@ fn read_options(args: Vec<str>) -> Options fails { salt.Err } {
         match name {
             "ns" => {
                 let k = (try value.find("=")).ok() ?? { fail salt.err("", "-ns: needs a prefix and a URI, as in -ns:my=http://example.com/my") }
-                o.prefixes.push((salt.own(value[..k]), salt.own(value[k + 1..])))
+                o.prefixes.push(prefix(salt.own(value[..k]), salt.own(value[k + 1..]))?)
             },
             "as" => {
                 o.form = match value {
@@ -134,6 +136,13 @@ fn read_options(args: Vec<str>) -> Options fails { salt.Err } {
         }
     }
     if !asked { fail salt.err("", "the question is missing") }
+    for a in prefixed {
+        let k = (try a.find(":")).ok() ?? 0
+        let e = bloodsalt.equals_at(a) ?? 0
+        let uri: Option<str> = .None
+        for p in o.prefixes { if p.0 == a[..k] { uri = .Some(p.1.clone()) } }
+        o.variables.push(("Q{${uri ?? { fail salt.err("", "what is ${a[..k]} in $a? Say -ns:${a[..k]}=URI for a variable, or ./$a for a file") }}}${a[k + 1..e]}", salt.own(a[e + 1..])))
+    }
     o
 }
 
@@ -141,6 +150,28 @@ fn read_options(args: Vec<str>) -> Options fails { salt.Err } {
 fn is_option(a: str) -> bool {
     for o in ["-ns:", "-as:", "-external:", "-xi:", "-net:"] { if a.starts_with(o) { return true } }
     a == "-t"
+}
+
+/// An empty argument is mostly a variable of the shell that has no value.
+fn check_empty(a: str, asked: bool) fails { salt.Err } {
+    if salt.trim_ws(a).is_empty() { fail salt.err("", if asked { "an argument is empty" } else { "the question is empty" }) }
+}
+
+/// A prefix and its URI, by the rules of XML.
+fn prefix(name: str, uri: str) -> (str, str) fails { salt.Err } {
+    if !name.is_empty() && !is_name(name) { fail salt.err("", "$name is not a prefix") }
+    if name == "xmlns" || uri == "http://www.w3.org/2000/xmlns/" || (name == "xml") != (uri == "http://www.w3.org/XML/1998/namespace") { fail salt.err("", "the prefix $name cannot stand for $uri") }
+    if !name.is_empty() && uri.is_empty() { fail salt.err("", "the prefix $name needs a URI") }
+    (name.clone(), uri.clone())
+}
+
+fn is_name(a: str) -> bool { !a.starts_with("Q{") && (try salt.Name.parse(a)).is_ok() }
+
+/// `p:name=value`. A file in the current folder of a drive, `c:a=b.xml`, looks the same, and is asked about.
+fn has_prefix(a: str) -> bool {
+    let e = bloodsalt.equals_at(a) ?? return false
+    let k = (try a.find(":")).ok() ?? return false
+    k < e && is_name(salt.own(a[..k])) && is_name(salt.own(a[k + 1..e]))
 }
 
 /// `name=value`, when what comes before the `=` is a name. `./a=b.xml` is a file.
@@ -189,7 +220,8 @@ test "cli: what bloodpath is asked" {
     assert p.ask == "a=b" && p.source == "./a=b.xml"
     assert read_options(["1", "-"])?.source == "-"
     assert (try read_options(["-t"])).is_err() && (try read_options(["1", "a.xml", "b.xml"])).is_err()
-    for bad in ["-x", "-as:xml", "-net:yes", "-ns:f"] { assert (try read_options(["1", bad.clone()])).is_err() }
+    assert read_options(["1", "p:a=42", "-ns:p=u"])?.variables == [("Q{u}a", "42")] && read_options(["1", "./p:a=42"])?.source == "./p:a=42"
+    for bad in ["", "p:a=42", "-ns:xmlns=u", "-ns:xml=u", "-ns:1=u", "-ns:p=", "-x", "-as:xml", "-net:yes", "-ns:f"] { assert (try read_options(["1", bad.clone()])).is_err() }
 }
 
 test "cli: what bloodpath answers" {

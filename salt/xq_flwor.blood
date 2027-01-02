@@ -501,7 +501,7 @@ fn World.group_rows(mut w: World, at: u32, x: u32) needs { Outside } fails { Err
     let index: Map<u64, Vec<u64>> = Map.new()
     for i in 0..r.ends.len() / width {
         let h: u64 = 3
-        for j in 0..s.keys.len() { h = mix(h ^ (match r.first(i * width + live + j) { .Some(y) => w.hash_key(w.typed(y), s.keys[j].coll), .None => 17 })) }
+        for j in 0..s.keys.len() { h = mix(h ^ (match r.first(i * width + live + j) { .Some(y) => w.group_hash(w.typed(y), s.keys[j].coll, true), .None => 17 })) }
         let hit: Option<u64> = .None
         if index.get_view(h) is .Some(l) { for g in l { if hit is .None && w.same_group(r, groups[g][0] * width + live, i * width + live, s.keys) { hit = .Some(g) } } }
         if hit is .Some(g) { groups[g].push(i) } else {

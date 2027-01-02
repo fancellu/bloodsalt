@@ -93,6 +93,8 @@ every file, and [docs/XQUERY.md](docs/XQUERY.md#how-it-works) says how XQueries 
 * **Ask for no more than is needed.** A step with a position, or in a question like `exists` or `not`, goes from node to node and stops (`World.nth_node`). It used to collect the whole axis first, so `following-sibling::b[$i]` for each `b` was quadratic.
   `Filter.plain` says that a predicate does not ask for a position. A reverse axis is in a `Sorted`, which only yes or no questions may look into (`any_of`).
 * **Joining one by one is quadratic too.** `map:merge` with `combine` copied all earlier values for each new one, and took 40 GB for 500,000. Collect, and join once.
+* **A hash is only as good as what it is made from.** Numbers were hashed by their double, so all integers within 16,384 of each other at 10^20 had one hash, and a map of 4,000 of them took 100 times as long. `exact_hash` is for
+  `op:same-key` and wherever no double can come, and `key_hash` for `eq`, which rounds. `key()` and joins still have the second one.
 * **Count the bytes that a change copies.** `map:put` copied a path of 25 entries with 80 bytes each. That was fast enough to go unnoticed, and took 1.3 GB for 600,000 changes to one map. Now it is 0.2 GB, and three times as fast.
   Look at the memory too when you look for what is slow.
 * **No quadratic surprises.** `base_uri`, `root_of` and `path_of` walk up the tree. Calling one for each node made the

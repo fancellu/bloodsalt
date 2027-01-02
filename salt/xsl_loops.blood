@@ -150,6 +150,18 @@ fn World.key_eq(w: World, a: Val, b: Val, coll: u32) -> bool {
     true
 }
 
+/// The hash of a key of a group, which can have several values.
+fn World.group_key(w: World, v: Val, coll: u32, exact: bool) -> u64 {
+    let h: u64 = 3
+    for j in 0..v.n { h = mix(h ^ w.group_hash(w.val_at(v, j), coll, exact)) }
+    h
+}
+
+fn World.any_rounds(w: World, v: Val) -> bool {
+    for j in 0..v.n { if rounds(w.val_at(v, j)) { return true } }
+    false
+}
+
 @inline(never)
 fn World.group_op(mut w: World, at: u32, x: u32) needs { Outside } fails { Err } {
     let how = x & 3
@@ -172,6 +184,7 @@ fn World.group_op(mut w: World, at: u32, x: u32) needs { Outside } fails { Err }
     let xc = w.xc
     let groups: Vec<Grp> = []
     let index: Map<u64, Vec<u32>> = Map.new()
+    let exact = true
     for i in 0..n {
         let it = w.st[b + i]
         w.cx = Focus { it, has: true, pos: i + 1, last: n }
@@ -212,8 +225,13 @@ fn World.group_op(mut w: World, at: u32, x: u32) needs { Outside } fails { Err }
         }
         let mine: Vec<u32> = []
         for v in vals {
-            let h: u64 = 3
-            for j in 0..v.n { h = mix(h ^ w.hash_key(w.val_at(v, j), coll)) }
+            if exact && w.any_rounds(v) {
+                // From here on the groups so far can be equal to others too.
+                exact = false
+                index = Map.new()
+                for g in 0..groups.len() { index.push_entry(w.group_key(groups[g].key, coll, false), g.to_u32()) }
+            }
+            let h = w.group_key(v, coll, exact)
             let found = NONE
             if index.get_view(h) is .Some(l) { for g in l { if w.key_eq(groups[g].key, v, coll) { found = g } } }
             if found == NONE {
