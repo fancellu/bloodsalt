@@ -43,7 +43,7 @@ Saxon does not have these. They are short names for what comes after them:
 
 They are in [`cli/aliases.blood`](../cli/aliases.blood). To have one of your own, add a line there and build: `-?` lists it too. What you write out yourself counts more.
 
-Files can be paths or URIs. A path is relative to the working directory. The examples on this page are for the top folder of the repository.
+Files can be paths or URIs. A path is relative to the working directory. The examples on this page are for the top folder of the repository. They work with a [release](../README.md#getting-it) too, which has the folder `examples`: go to where you have unpacked it, and write `./bloodsalt` instead of `build/bloodsalt`.
 
 ## Parameters
 
@@ -54,7 +54,7 @@ Files can be paths or URIs. A path is relative to the working directory. The exa
 | `+name=FILE` | a document |
 | `!name=value` | a serialization parameter, such as `!indent=yes` |
 
-A name in a namespace is `Q{uri}local`. Static parameters are given in the same way.
+A name in a namespace is `Q{uri}local`. Static parameters are given in the same way. In Windows PowerShell 5.1, double quotes inside the single ones have to be [written differently](#quotes).
 
 ```sh
 build/bloodsalt -xsl:examples/sheets/books.xsl -s:examples/data/books.xml -o:build/books.html title="My books" '?genres="horror", "science"' '!indent=no'
@@ -123,9 +123,9 @@ $ build/bloodpath 'count(//book)' examples/data/books.xml
 5
 $ build/bloodpath '//book[year > number($after)]/title' examples/data/books.xml after=1950
 Salt & Smoke
-$ build/bloodpath '//book[year < 1880] ! map { "title": string(title), "year": number(year) }' examples/data/books.xml -as:json
-{"title":"Carmilla","year":1872}
-{"title":"On the Motion of the Heart and Blood","year":1628}
+$ build/bloodpath '//book[year < 1880] ! [string(title), number(year)]' examples/data/books.xml -as:json
+["Carmilla",1872]
+["On the Motion of the Heart and Blood",1628]
 $ curl -s https://github.com/fancellu/bloodsalt/commits/main.atom | build/bloodpath '//a:entry[1]/a:title ! normalize-space()' - -ns:a=http://www.w3.org/2005/Atom
 The cellar has the engine of 0.14.0
 ```

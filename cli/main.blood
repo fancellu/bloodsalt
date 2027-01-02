@@ -22,7 +22,8 @@ Usage: bloodsalt -xsl:STYLESHEET [-s:SOURCE] [options] [parameters]
   -t                show how long it takes
   -xpath:EXPR       evaluate an XPath expression, with the source as the context item;
                     in single quotes, as shells replace $$name in double quotes
-                    (cmd.exe is the exception: there it has to be double quotes)
+                    (cmd.exe is the exception: there it has to be double quotes,
+                    and Windows PowerShell 5.1 drops double quotes that are inside)
   -version          show the version
 
 Parameters, which are external variables for an XQuery
@@ -59,13 +60,11 @@ struct Options {
 pub fn main() -> u8 needs { std.sys.Threads } {
     provide { std.sys.Host } {
         let args = written_out(std.os.args(), aliases(ALIASES))
-        if args.len() == 0 || args[0] == "-?" || args[0] == "-help" || args[0] == "--help" {
-            std.sys.Stdio.eprintln("${salt.trim_ws(USAGE)}\n\n${aliases_help(aliases(ALIASES))}")
-            return if args.len() == 0 { 2 } else { 0 }
+        if args.len() == 0 || args[0] == "-?" || args[0] == "-h" || args[0] == "-help" || args[0] == "--help" {
+            return told("${salt.trim_ws(USAGE)}\n\n${aliases_help(aliases(ALIASES))}", args.len() > 0)
         }
         if args[0] == "-version" || args[0] == "--version" {
-            std.sys.Stdio.eprintln("Bloodsalt ${salt.VERSION} (XSLT 3.0, XPath 3.1, XQuery 3.1)")
-            return 0
+            return told("Bloodsalt ${salt.VERSION} (XSLT 3.0, XQuery 3.1, XPath 3.1)", true)
         }
         let o = read_options(args) catch {
             salt.Err { msg, .. } => {
@@ -110,6 +109,16 @@ fn perform(asked: Options, vars: Vec<str>, stack: u64) -> u8 needs { std.sys.Fs,
         if o.timing { std.sys.Stdio.eprintln(took(std.sys.Clock.now() - from)) }
         0
     }
+}
+
+/// Help, or the version: on standard output for who asked for it, so that a pipe gets it, and with the errors for who did not. The answer is the exit status.
+fn told(text: str, asked: bool) -> u8 needs { std.sys.Stdio } {
+    if !asked {
+        std.sys.Stdio.eprintln(text)
+        return 2
+    }
+    std.sys.Stdio.write_out("$text\n") catch { std.sys.IoError { .. } => { return 1 } }
+    0
 }
 
 /// How far the clock on the wall is from UTC now, in minutes, or 0 when the system does not say.

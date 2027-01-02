@@ -97,12 +97,18 @@ Version 1.0 behaviour of XSLT is there too, with `exsl:node-set`. XInclude works
 
 ## Getting it
 
-[Releases](https://github.com/fancellu/bloodsalt/releases) have the programs for Windows 10 and 11 and for Linux, on x86-64. Unpack the archive, and put them wherever you like: they are single files.
+[Releases](https://github.com/fancellu/bloodsalt/releases) have the programs for Windows 10 and 11 and for Linux, on x86-64. Each archive has three: `bloodsalt`, and the smaller `bloodquery` and `bloodpath`. They are single files, so put them wherever you like. The
+folder `examples` is there too. To try it, go to where you have unpacked it:
+
+```sh
+./bloodpath "count(//book)" examples/data/books.xml
+```
+
 
 | | Most computers | Processors without AVX2, from before about 2013 |
 | --- | --- | --- |
-| Windows | `windows-x64.zip` | `windows-x64-no-avx2.zip` |
-| Linux, any distribution | `linux-x64.tar.gz` | `linux-x64-no-avx2.tar.gz` |
+| Windows | `bloodsalt-VERSION-windows-x64.zip` | `bloodsalt-VERSION-windows-x64-no-avx2.zip` |
+| Linux, any distribution | `bloodsalt-VERSION-linux-x64.tar.gz` | `bloodsalt-VERSION-linux-x64-no-avx2.tar.gz` |
 
 A program that stops at once, with an "illegal instruction" on Linux, wants the one on the right. That runs everywhere, and is hardly slower.
 
@@ -152,7 +158,7 @@ rm -r "$BLOOD_CACHE_DIR"; unset BLOOD_CACHE_DIR
 
 ## Using it
 
-The options are Saxon's. These work as they are, from the top of this folder:
+The options are Saxon's. These work as they are from the top of this repository, and with a release when you write `./bloodsalt` instead of `build/bloodsalt`:
 
 ```sh
 build/bloodsalt -xsl:examples/sheets/books.xsl -s:examples/data/books.xml -o:build/books.html title="My books"

@@ -3,7 +3,7 @@
     python tools/release.py          everything has to be committed and pushed
     python tools/release.py --try    as things are, to look at the files
 
-There are four archives, for Windows and for Linux, each also for processors without AVX2. All have the three programs, the licences, and a README.txt. They come into
+There are four archives, for Windows and for Linux, each also for processors without AVX2. All have the three programs, the examples, the licences, and a README.txt. They come into
 build/release/VERSION. It has to run on Windows, as only that can build for both, with Docker for trying those for Linux, and with llvm-objdump.
 """
 import argparse
@@ -16,6 +16,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -59,8 +60,14 @@ def licences():
     path, sha = cross.PACKAGES["musl"][0]
     with cross.package(path, sha) as tar:
         musl = next(tar.extractfile(m).read() for m in tar if m.isfile() and m.name.endswith("/musl-dev/copyright"))
-    return {"LICENSE.txt": (HERE / "LICENSE").read_bytes(), "licences/blood.txt": (blood / "LICENSE").read_bytes(), "licences/blood-third-party.md": (blood / "THIRD-PARTY-NOTICES.md").read_bytes(),
+    return {"LICENSE.txt": (HERE / "LICENSE").read_bytes(), "licences/blood.txt": (blood / "LICENSE").read_bytes(), "licences/blood-third-party.md": (blood / "THIRD-PARTY-NOTICES.md").read_bytes().replace(b"(LICENSE)", b"(blood.txt)").replace(b"(UNICODE-LICENSE.txt)", b"(unicode.txt)"),
             "licences/unicode.txt": (blood / "UNICODE-LICENSE.txt").read_bytes(), "licences/musl.txt": musl}
+
+
+def examples():
+    """What the examples in the docs need, so that they work with a release too."""
+    names = run("git", "ls-files", "examples/sheets", "examples/data", "examples/xqueries").split()
+    return {n: (HERE / n).read_bytes() for n in names}
 
 
 def readme(version, commit, windows, generic):
@@ -70,6 +77,7 @@ or:  winget install Microsoft.VCRedist.2015+.x64
 
 The programs are not signed, so Windows may warn you about an unknown publisher.""" if windows else "They need nothing from the system, and run on any x86-64 Linux."
     cpu = "This build is for x86-64 processors without AVX2. It runs on all others too." if generic else "The processor needs AVX2: Intel since Haswell (2013), AMD since Zen (2017). If the programs stop at once, take the archive with no-avx2 in its name."
+    here = ".\\" if windows else "./"
     return f"""Bloodsalt {version}: XSLT 3.0, XQuery 3.1 and XPath 3.1. This is alpha software.
 
   bloodsalt    all three languages
@@ -77,6 +85,10 @@ The programs are not signed, so Windows may warn you about an unknown publisher.
   bloodpath    XPath
 
 Each shows its options with -?. Put them wherever you like: they are single files.
+To try them, go to this folder and type
+
+  {here}bloodpath "count(//book)" examples/data/books.xml
+  {here}bloodsalt -xsl:examples/sheets/books.xsl -s:examples/data/books.xml
 
 {cpu}
 
@@ -108,7 +120,9 @@ def pack(folder, name, windows, files, when):
         path = folder / f"{name}.zip"
         with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
             for to, data in files.items():
-                z.writestr(f"{name}/{to}", data.replace(b"\r\n", b"\n").replace(b"\n", b"\r\n") if to.endswith(".txt") else data)
+                entry = zipfile.ZipInfo(f"{name}/{to}", time.gmtime(when)[:6])
+                entry.compress_type, entry.external_attr = zipfile.ZIP_DEFLATED, (0o100755 if to.endswith(".exe") else 0o100644) << 16
+                z.writestr(entry, data.replace(b"\r\n", b"\n").replace(b"\n", b"\r\n") if to.endswith(".txt") else data)
         return path
     path = folder / f"{name}.tar.gz"
     with gzip.GzipFile(path, "wb", compresslevel=9, mtime=0) as g, tarfile.open(fileobj=g, mode="w") as t:
@@ -132,12 +146,12 @@ def tried(path, name, windows, version):
         for program, (options, want) in QUESTIONS.items():
             for args, text in ((["-version"], f"{program.capitalize()} {version} ("), (options, want)):
                 if windows:
-                    r = subprocess.run([str(Path(folder) / name / f"{program}.exe"), *args], cwd=HERE, capture_output=True, timeout=30)
+                    r = subprocess.run([str(Path(folder) / name / f"{program}.exe"), *args], cwd=Path(folder) / name, capture_output=True, timeout=30)
                 else:
                     # Nothing but what Alpine has, and no network.
-                    r = subprocess.run(["docker", "run", "--rm", "--network", "none", "-v", f"{path.as_posix()}:/a.tar.gz:ro", "-v", f"{(HERE / 'examples').as_posix()}:/w/examples:ro", "-w", "/w", "alpine:3.20",
-                                        "sh", "-c", 'tar xzf /a.tar.gz -C /tmp && p=$1 && shift && exec "$p" "$@"', "sh", f"/tmp/{name}/{program}", *args], capture_output=True, timeout=60)
-                said = (r.stdout + r.stderr).decode("utf-8", "replace")
+                    r = subprocess.run(["docker", "run", "--rm", "--network", "none", "-v", f"{path.as_posix()}:/a.tar.gz:ro", "alpine:3.20",
+                                        "sh", "-c", 'tar xzf /a.tar.gz -C /tmp && cd "/tmp/$1" && shift && exec "$@"', "sh", name, f"./{program}", *args], capture_output=True, timeout=60)
+                said = r.stdout.decode("utf-8", "replace")
                 if r.returncode != 0 or text not in said:
                     sys.exit(f"{program} in {path.name} should say {text!r}, and said, with status {r.returncode}:\n{said[:500]}")
 
@@ -156,7 +170,7 @@ def main():
     folder = HERE / "build" / "release" / version
     shutil.rmtree(folder, ignore_errors=True)
     folder.mkdir(parents=True)
-    given = licences()
+    given = licences() | examples()
     # What both need is made once, before several ask for it.
     cross.variables("musl")
     with ThreadPoolExecutor(3) as pool:
@@ -178,7 +192,7 @@ def main():
     print("\nAll programs in them run." + (" This was only a try, so do not publish it." if a.trying else f""" Read notes.md. Then this makes a draft that only you can see, and GitHub has the button to publish it:
 
 cd {folder.relative_to(HERE).as_posix()}
-gh release create v{version} --draft --prerelease --target {commit} --title "Bloodsalt {version}" --notes-file notes.md SHA256SUMS.txt {' '.join(p.name for p, _, _ in archives)}"""))
+gh release create v{version} --draft --target {commit} --title "Bloodsalt {version}" --notes-file notes.md SHA256SUMS.txt {' '.join(p.name for p, _, _ in archives)}"""))
     return 0
 
 
@@ -190,7 +204,11 @@ def notes(version):
 | **Windows** 10 and 11 | `bloodsalt-{version}-windows-x64.zip` | `bloodsalt-{version}-windows-x64-no-avx2.zip` |
 | **Linux**, any x86-64 one | `bloodsalt-{version}-linux-x64.tar.gz` | `bloodsalt-{version}-linux-x64-no-avx2.tar.gz` |
 
-Not sure? Those with `no-avx2` run everywhere, and are hardly slower. Each has three programs: `bloodsalt` for all three languages, `bloodquery` without XSLT, and `bloodpath` for XPath alone. They are single files, so there is nothing to install.
+Not sure? Those with `no-avx2` run everywhere, and are hardly slower. Each has three programs: `bloodsalt` for all three languages, `bloodquery` without XSLT, and `bloodpath` for XPath alone. They are single files, so there is nothing to install. To try one, go to where you have unpacked it:
+
+```sh
+./bloodpath "count(//book)" examples/data/books.xml
+```
 
 **Windows:** if it says that `VCRUNTIME140.dll` was not found, install the [Visual C++ Redistributable (x64)]({DLL}) from Microsoft, or `winget install Microsoft.VCRedist.2015+.x64`. The programs are not signed, so Windows may warn you about an unknown publisher.
 
